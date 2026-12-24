@@ -549,8 +549,9 @@ class SettingsActivity : AppCompatActivity() {
                 TvDarkModal.showTextInput(
                     context = this,
                     title = "添加标题屏蔽词",
+                    initialText = "",
                     hint = "输入词组（多个可用逗号分隔，如 营销号,八卦）",
-                    initialText = ""
+                    confirmLabel = "保存"
                 ) { input ->
                     input.split(",", "，").map { it.trim() }.filter { it.isNotEmpty() }.forEach {
                         authStorage.addBlockedTitleKeyword(it)
