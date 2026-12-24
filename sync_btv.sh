@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 在 BTV 项目根目录直接运行: ./sync_btv.sh
-# 1. 自动从 ~/Downloads 找到最新的 BTV-v*.zip 并覆盖解压到当前仓库
-# 2. 自动 git commit & push 代码
-# 3. 自动读取 app/build.gradle.kts 里的 versionName，打 vX.Y.Z 标签并推送，触发 GitHub Release 自动发布 APK
+# 用法:
+#   ./sync_btv.sh                                      # 自动从 ~/Downloads 选版本号最高的 BTV-v*.zip
+#   ./sync_btv.sh ~/Downloads/BTV-v5.4.1-AndroidTV.zip # 直接指定某个 zip 包
 
 REPO_DIR="$(cd "$(dirname "$0")" && pwd)"
-DOWNLOAD_DIR="${1:-$HOME/Downloads}"
+ARG="${1:-$HOME/Downloads}"
 
-LATEST_ZIP="$(ls -t "$DOWNLOAD_DIR"/BTV-v*.zip 2>/dev/null | head -n 1 || true)"
-if [ -z "$LATEST_ZIP" ]; then
-    echo "未在 $DOWNLOAD_DIR 找到 BTV-v*.zip，请先下载源码包或传入目录参数。"
+if [ -f "$ARG" ]; then
+    LATEST_ZIP="$ARG"
+else
+    LATEST_ZIP="$(ls -1 "$ARG"/BTV-v*.zip 2>/dev/null | sort -V | tail -n 1 || true)"
+fi
+
+if [ -z "$LATEST_ZIP" ] || [ ! -f "$LATEST_ZIP" ]; then
+    echo "未找到 BTV-v*.zip（检查目录: $ARG）。"
+    echo "提示：如果你用的是 Safari，浏览器可能自动解压了 zip，请去废纸篓或改用 Chrome 下载。"
     exit 1
 fi
 
@@ -42,5 +47,5 @@ if git rev-parse "$TAG" >/dev/null 2>&1; then
 else
     git tag "$TAG"
     git push origin "$TAG"
-    echo "已自动推送标签 $TAG，GitHub Actions 编译完成后将自动发布到 Releases，届时可在电视 App 内一键更新。"
+    echo "已自动推送标签 $TAG，GitHub Actions 编译完成后将自动发布到 Releases。"
 fi
