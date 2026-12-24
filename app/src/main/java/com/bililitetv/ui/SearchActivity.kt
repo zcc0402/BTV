@@ -261,7 +261,7 @@ class SearchActivity : AppCompatActivity() {
         lifecycleScope.launch {
             runCatching { biliApi.searchByType(keyword, activeType) }
                 .onSuccess { list ->
-                    binding.tvSearchStatus.text = "找到 ${list.size} 条$typeLabel结果"
+                    binding.tvSearchStatus.text = "找到 ${list.size} 条${typeLabel}结果"
                     resultAdapter.submitNewList(list)
                 }
                 .onFailure { err ->
