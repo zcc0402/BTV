@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tvChip"
+    android:layout_width="wrap_content"
+    android:layout_height="36dp"
+    android:layout_marginEnd="8dp"
+    android:background="@drawable/btn_focus_bg"
+    android:clickable="true"
+    android:focusable="true"
+    android:gravity="center"
+    android:maxWidth="220dp"
+    android:maxLines="1"
+    android:ellipsize="end"
+    android:paddingStart="14dp"
+    android:paddingEnd="14dp"
+    android:textColor="@color/pill_text_color"
+    android:textSize="13sp" />
