@@ -533,7 +533,7 @@ class PlayerActivity : AppCompatActivity() {
                     val meta = biliApi.fetchPlayerMeta(bvid, cid)
                     chapters = meta.chapters
                     subtitleManager.reset(meta.subtitles)
-                    if (authStorage.subtitleAutoEnabled) {
+                    if (authStorage.subtitleEnabled) {
                         subtitleManager.pickPreferredTrack()?.let { subtitleManager.selectTrack(it) }
                     }
                     if (resumeSec <= 3 && !isTvChannelMode && meta.lastPlayTimeMs > 5000L &&

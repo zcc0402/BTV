@@ -354,10 +354,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun isFocusInTopBar(): Boolean {
         val focused = currentFocus ?: return false
-        var p = focused.parent
+        var p: android.view.ViewParent? = focused.parent
         while (p is View) {
             if (p.id == binding.layoutTopBar.id) return true
-            p = p.parent
+            p = (p as View).parent
         }
         return false
     }

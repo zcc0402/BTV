@@ -142,11 +142,7 @@ class SearchActivity : AppCompatActivity() {
         phoneQrDialog = TvDarkModal.showQrPrompt(
             context = this,
             title = "📱 手机扫码快捷搜片",
-            subtitle = "用手机微信/浏览器扫描左侧二维码（需与电视在同一 Wi-Fi）：
-
-$url
-
-手机上打字点击发送，电视立即开始搜索！",
+            subtitle = "用手机微信/浏览器扫描左侧二维码（需与电视在同一 Wi-Fi）：\n\n$url\n\n手机上打字点击发送，电视立即开始搜索！",
             qrBitmap = qr
         ) {
             lanSearchServer?.stop()

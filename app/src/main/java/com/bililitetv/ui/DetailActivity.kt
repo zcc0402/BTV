@@ -94,7 +94,7 @@ class DetailActivity : AppCompatActivity() {
         binding.rvRelated.layoutManager = GridLayoutManager(this, 4)
         binding.rvRelated.adapter = relatedAdapter
 
-        commentAdapter = CommentAdapter { comment -> showCommentModal(comment) }
+        commentAdapter = CommentAdapter(onCommentClick = { comment -> showCommentModal(comment) })
         binding.rvComments.layoutManager = LinearLayoutManager(this)
         binding.rvComments.adapter = commentAdapter
     }

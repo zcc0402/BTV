@@ -231,7 +231,7 @@ object TvDarkModal {
         row.addView(subTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(row)
 
-        val closeBtn = createActionButton(context, "关闭", true) { dialog.dismiss() }
+        val closeBtn = makePillButton(context, "关闭") { dialog.dismiss() }
         root.addView(closeBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 42)))
 
         dialog.setOnDismissListener { onDismiss() }
