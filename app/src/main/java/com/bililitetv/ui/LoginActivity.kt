@@ -40,7 +40,7 @@ class LoginActivity : AppCompatActivity() {
             binding.btnLogout.visibility = View.VISIBLE
             binding.btnLogout.setOnClickListener {
                 authStorage.clearLogin()
-                Toast.makeText(this, "已退出当前账号", Toast.LENGTH_SHORT).show()
+                TvToast.show(this, "已退出当前账号")
                 setResult(RESULT_OK)
                 finish()
             }
@@ -75,7 +75,7 @@ class LoginActivity : AppCompatActivity() {
             binding.tvLoginStatus.text = result.message
             when (result.state) {
                 QrPollState.SUCCESS -> {
-                    Toast.makeText(this, "登录成功！", Toast.LENGTH_SHORT).show()
+                    TvToast.show(this, "登录成功！")
                     setResult(RESULT_OK)
                     finish()
                     return

@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/tv_bg"
+    android:background="@drawable/apple_ambient_bg"
     android:orientation="vertical"
     android:padding="24dp">
 
@@ -33,6 +33,20 @@
             android:layout_width="0dp"
             android:layout_height="1dp"
             android:layout_weight="1" />
+
+        <Button
+            android:id="@+id/btnSpaceHome"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:layout_marginEnd="10dp"
+            android:background="@drawable/btn_focus_bg"
+            android:focusable="true"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:text="⌂ 首页"
+            android:textAllCaps="false"
+            android:textColor="@color/pill_text_color"
+            android:textSize="13sp" />
 
         <Button
             android:id="@+id/btnSortSpace"

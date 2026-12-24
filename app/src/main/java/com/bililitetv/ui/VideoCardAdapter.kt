@@ -1,6 +1,9 @@
 package com.bililitetv.ui
 
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.drawable.GradientDrawable
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -15,8 +18,23 @@ class VideoCardAdapter(
     private val onClick: (VideoItem) -> Unit,
     private val onLongClick: (VideoItem) -> Unit = {},
     private val onNearEnd: () -> Unit = {},
-    private val onItemFocused: (VideoItem) -> Unit = {}
+    private val onItemFocused: (VideoItem) -> Unit = {},
+    private val onRequestHoverPreview: ((VideoItem, (List<Bitmap>) -> Unit) -> Unit)? = null
 ) : RecyclerView.Adapter<VideoCardAdapter.VideoViewHolder>() {
+
+    companion object {
+        // Harmonious low-saturation Morandi palette for rare endpoints without avatar URLs
+        private val FALLBACK_AVATAR_COLORS = intArrayOf(
+            Color.parseColor("#3A6EA5"),
+            Color.parseColor("#4B8B7B"),
+            Color.parseColor("#7C65A9"),
+            Color.parseColor("#B57354"),
+            Color.parseColor("#4E7D96"),
+            Color.parseColor("#9C637C"),
+            Color.parseColor("#6B8E55"),
+            Color.parseColor("#8A7254")
+        )
+    }
 
     private val items = mutableListOf<VideoItem>()
 
@@ -81,7 +99,61 @@ class VideoCardAdapter(
         private val binding: ItemVideoCardBinding
     ) : RecyclerView.ViewHolder(binding.root) {
 
+        private var previewFrames: List<Bitmap> = emptyList()
+        private var previewFrameIdx = 0
+        private var previewBoundBvid = ""
+        private var hoverStartRunnable: Runnable? = null
+        private var frameCycleRunnable: Runnable? = null
+
+        private fun stopHoverPreview(restoreCoverUrl: String?) {
+            hoverStartRunnable?.let { binding.root.removeCallbacks(it) }
+            frameCycleRunnable?.let { binding.root.removeCallbacks(it) }
+            hoverStartRunnable = null
+            frameCycleRunnable = null
+            previewFrames = emptyList()
+            previewFrameIdx = 0
+            binding.tvPreviewBadge.visibility = View.GONE
+            if (!restoreCoverUrl.isNullOrBlank()) {
+                binding.ivCover.load(restoreCoverUrl) { crossfade(false) }
+            }
+        }
+
+        private fun startHoverPreview(item: VideoItem) {
+            val provider = onRequestHoverPreview ?: return
+            if (item.bvid.isBlank() || item.roomId > 0L) return
+            val targetBvid = item.bvid
+            val startTask = Runnable {
+                if (!binding.root.hasFocus() || previewBoundBvid != targetBvid) return@Runnable
+                provider(item) { frames ->
+                    if (!binding.root.hasFocus() || previewBoundBvid != targetBvid || frames.isEmpty()) return@provider
+                    previewFrames = frames
+                    previewFrameIdx = 0
+                    binding.tvPreviewBadge.visibility = View.VISIBLE
+                    val cycle = object : Runnable {
+                        override fun run() {
+                            if (!binding.root.hasFocus() || previewBoundBvid != targetBvid || previewFrames.isEmpty()) return
+                            binding.ivCover.setImageBitmap(previewFrames[previewFrameIdx % previewFrames.size])
+                            previewFrameIdx++
+                            binding.root.postDelayed(this, 850L)
+                        }
+                    }
+                    frameCycleRunnable = cycle
+                    binding.root.post(cycle)
+                }
+            }
+            hoverStartRunnable = startTask
+            binding.root.postDelayed(startTask, 1500L)
+        }
+
+        private val fallbackCircleDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            val strokePx = (1.2f * binding.root.resources.displayMetrics.density).toInt().coerceAtLeast(1)
+            setStroke(strokePx, Color.parseColor("#55FFFFFF"))
+        }
+
         fun bind(item: VideoItem) {
+            previewBoundBvid = item.bvid
+            stopHoverPreview(null)
             val focused = binding.root.hasFocus()
             binding.root.animate().cancel()
             binding.root.scaleX = if (focused) 1.055f else 1.0f
@@ -89,14 +161,29 @@ class VideoCardAdapter(
             binding.root.elevation = if (focused) 18f else 0f
             binding.thumbContainer.isActivated = focused
 
+            binding.tvTitle.isSelected = false
+            binding.tvTitle.isSingleLine = false
+            binding.tvTitle.maxLines = 2
+            binding.tvTitle.ellipsize = android.text.TextUtils.TruncateAt.END
             binding.tvTitle.text = item.title
-            binding.tvAuthor.text = item.author.ifBlank { "哔哩哔哩" }
-            binding.tvAvatarLetter.text = item.author.trim().firstOrNull()?.toString() ?: "B"
+            val authorName = item.author.ifBlank { "哔哩哔哩" }
+            binding.tvAuthor.text = authorName
+            binding.tvAvatarLetter.text = authorName.trim().firstOrNull()?.toString() ?: "B"
+            val colorIdx = (authorName.hashCode() and 0x7fffffff) % FALLBACK_AVATAR_COLORS.size
+            fallbackCircleDrawable.setColor(FALLBACK_AVATAR_COLORS[colorIdx])
+            binding.tvAvatarLetter.background = fallbackCircleDrawable
+            binding.tvAvatarLetter.visibility = View.VISIBLE
+
+            binding.ivAvatar.setImageDrawable(null)
             if (item.avatarUrl.isNotBlank()) {
                 binding.ivAvatar.visibility = View.VISIBLE
                 binding.ivAvatar.load(item.avatarUrl) {
                     crossfade(true)
                     transformations(CircleCropTransformation())
+                    listener(
+                        onSuccess = { _, _ -> binding.tvAvatarLetter.visibility = View.GONE },
+                        onError = { _, _ -> binding.tvAvatarLetter.visibility = View.VISIBLE }
+                    )
                 }
             } else {
                 binding.ivAvatar.visibility = View.GONE
@@ -115,12 +202,20 @@ class VideoCardAdapter(
             binding.tvViews.text = formatViews(item.viewCount)
             binding.tvViews.visibility = if (item.viewCount > 0L) View.VISIBLE else View.GONE
 
-            if (item.progressSec > 0 && item.durationSec > 0) {
-                val pct = ((item.progressSec * 100L) / item.durationSec).toInt().coerceIn(1, 100)
+            val isFinished = item.progressSec == -1 ||
+                (item.progressSec > 0 && item.durationSec > 15 && item.progressSec >= item.durationSec - 10)
+            if (isFinished) {
+                binding.pbProgress.progress = 100
+                binding.pbProgress.visibility = View.VISIBLE
+                binding.tvWatchedBadge.visibility = View.VISIBLE
+            } else if (item.progressSec > 0 && item.durationSec > 0) {
+                val pct = ((item.progressSec * 100L) / item.durationSec).toInt().coerceIn(2, 100)
                 binding.pbProgress.progress = pct
                 binding.pbProgress.visibility = View.VISIBLE
+                binding.tvWatchedBadge.visibility = View.GONE
             } else {
                 binding.pbProgress.visibility = View.GONE
+                binding.tvWatchedBadge.visibility = View.GONE
             }
 
             binding.ivCover.load(item.coverUrl) { crossfade(true) }
@@ -134,7 +229,24 @@ class VideoCardAdapter(
                 v.animate().scaleX(scale).scaleY(scale).setDuration(120).start()
                 v.elevation = if (hasFocus) 18f else 0f
                 binding.thumbContainer.isActivated = hasFocus
-                if (hasFocus) onItemFocused(item)
+                if (hasFocus) {
+                    val layout = binding.tvTitle.layout
+                    val truncated = layout != null && layout.lineCount > 0 && layout.getEllipsisCount(layout.lineCount - 1) > 0
+                    if (truncated) {
+                        binding.tvTitle.isSingleLine = true
+                        binding.tvTitle.ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
+                        binding.tvTitle.marqueeRepeatLimit = -1
+                        binding.tvTitle.isSelected = true
+                    }
+                    onItemFocused(item)
+                    startHoverPreview(item)
+                } else {
+                    binding.tvTitle.isSelected = false
+                    binding.tvTitle.isSingleLine = false
+                    binding.tvTitle.maxLines = 2
+                    binding.tvTitle.ellipsize = android.text.TextUtils.TruncateAt.END
+                    stopHoverPreview(item.coverUrl)
+                }
             }
         }
     }

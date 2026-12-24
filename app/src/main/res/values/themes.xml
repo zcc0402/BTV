@@ -3,7 +3,17 @@
     <style name="Theme.BTV" parent="Theme.AppCompat.NoActionBar">
         <item name="android:windowBackground">@color/tv_bg</item>
         <item name="android:windowFullscreen">true</item>
-        <item name="colorPrimary">@color/tv_accent</item>
+        <item name="colorPrimary">@color/tv_text_primary</item>
         <item name="colorAccent">@color/tv_pink</item>
+        <item name="colorControlActivated">@color/tv_pink</item>
+        <item name="colorControlHighlight">#22FFFFFF</item>
+        <item name="android:colorEdgeEffect">#1FFFFFFF</item>
+        <item name="android:buttonStyle">@style/BtvFlatButton</item>
+    </style>
+
+    <style name="BtvFlatButton" parent="Widget.AppCompat.Button">
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:minHeight">0dp</item>
     </style>
 </resources>

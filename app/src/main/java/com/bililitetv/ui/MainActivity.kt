@@ -1,10 +1,13 @@
 package com.bililitetv.ui
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
@@ -23,9 +26,15 @@ import com.bililitetv.util.AmbientBackdropHelper
 import com.bililitetv.util.FeedSnapshotStack
 import com.bililitetv.util.UpdateManager
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : AppCompatActivity() {
+
+    companion object {
+        private var cachedRecommendItems: List<VideoItem> = emptyList()
+    }
 
     private enum class Section { RECOMMEND, DISCOVER, DYNAMIC, MEDIA, LIBRARY }
 
@@ -53,6 +62,7 @@ class MainActivity : AppCompatActivity() {
     private var isOpeningBangumi = false
     private var loadJob: Job? = null
     private var lastBackPressMs = 0L
+    private var recommendLastFocusedPos = 0
     private val recommendHistory = FeedSnapshotStack<VideoItem>(maxDepth = 10)
 
     private val subScreenLauncher =
@@ -71,11 +81,25 @@ class MainActivity : AppCompatActivity() {
 
         setupLists()
         setupTopNav()
+        setupBackNavigation()
         updateAccountLabel()
 
         lifecycleScope.launch {
             biliApi.ensureBuvid()
-            selectSection(Section.RECOMMEND)
+            if (cachedRecommendItems.isNotEmpty()) {
+                currentSection = Section.RECOMMEND
+                binding.navRecommend.isSelected = true
+                binding.rvFavFolders.visibility = View.GONE
+                binding.tvSectionHint.text = "菜单键 刷新推荐 · 顶部「回溯」按钮恢复上一批 · 长按不感兴趣或开启随心看"
+                adapter.submitNewList(cachedRecommendItems)
+                binding.rvVideos.post {
+                    binding.rvVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                        ?: binding.navRecommend.requestFocus()
+                }
+            } else {
+                binding.navRecommend.requestFocus()
+                selectSection(Section.RECOMMEND)
+            }
         }
         checkForUpdatesSilently()
     }
@@ -94,11 +118,11 @@ class MainActivity : AppCompatActivity() {
             ) {
                 lifecycleScope.launch {
                     val res = UpdateManager.downloadAndInstall(this@MainActivity, info) { pct ->
-                        Toast.makeText(this@MainActivity, "更新下载中 $pct%", Toast.LENGTH_SHORT).show()
+                        TvToast.show(this@MainActivity, "更新下载中 $pct%")
                     }
                     res.onFailure { err ->
                         CrashLogger.logError("UPDATE", "Auto update failed", err)
-                        Toast.makeText(this@MainActivity, "更新失败: ${err.message}", Toast.LENGTH_LONG).show()
+                        TvToast.show(this@MainActivity, "更新失败: ${err.message}", 3200L)
                     }
                 }
             }
@@ -111,10 +135,22 @@ class MainActivity : AppCompatActivity() {
             onClick = { item -> handleCardClick(item, forceDetail = false) },
             onLongClick = { item -> showCardContextMenu(item) },
             onNearEnd = { loadNextPage() },
-            onItemFocused = { item -> ambientBackdrop.onFocusCover(item.coverUrl) }
+            onItemFocused = { item ->
+                if (authStorage.ambientBackdropEnabled) ambientBackdrop.onFocusCover(item.coverUrl)
+                if (currentSection == Section.RECOMMEND) {
+                    val idx = adapter.currentItems().indexOfFirst { it.bvid == item.bvid }
+                    if (idx >= 0) recommendLastFocusedPos = idx
+                }
+            },
+            onRequestHoverPreview = { item, onReady ->
+                if (authStorage.hoverPreviewEnabled) {
+                    loadHoverPreviewFrames(item.bvid, onReady)
+                }
+            }
         )
-        binding.rvVideos.layoutManager = GridLayoutManager(this, 4)
+        binding.rvVideos.layoutManager = TvGridLayoutManager(this, 4)
         binding.rvVideos.adapter = adapter
+        (binding.rvVideos.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
         binding.btnMainRetry.setOnClickListener { reloadCurrentSection() }
         binding.btnUndoRefresh.setOnClickListener { undoRecommendRefresh() }
 
@@ -142,6 +178,7 @@ class MainActivity : AppCompatActivity() {
         }
         binding.rvFavFolders.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         binding.rvFavFolders.adapter = subTabAdapter
+        (binding.rvFavFolders.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
     }
 
     private fun setupTopNav() {
@@ -186,13 +223,14 @@ class MainActivity : AppCompatActivity() {
         when (section) {
             Section.RECOMMEND -> {
                 binding.rvFavFolders.visibility = View.GONE
-                binding.tvSectionHint.text = "菜单键/频道+ 刷新 · 频道-/回退键 回溯 · 长按不感兴趣或开启随心看"
+                binding.tvSectionHint.text = "菜单键 刷新推荐 · 顶部「回溯」按钮恢复上一批 · 长按不感兴趣或开启随心看"
             }
             Section.DISCOVER -> {
                 binding.rvFavFolders.visibility = View.VISIBLE
-                val chips = listOf("全站热门") + PartitionCatalog.items.map { it.name }
-                subTabAdapter.submit(chips, discoverSubIndex.coerceIn(0, chips.lastIndex))
-                binding.tvSectionHint.text = "全站热门与 15 个细分分区"
+                val enabledParts = authStorage.getEnabledDiscoverPartitions()
+                val chips = listOf("全站热门") + enabledParts.map { it.name }
+                discoverSubIndex = discoverSubIndex.coerceIn(0, chips.lastIndex)
+                subTabAdapter.submit(chips, discoverSubIndex)
             }
             Section.DYNAMIC -> {
                 selectedDynamicUpMid = 0L
@@ -202,8 +240,14 @@ class MainActivity : AppCompatActivity() {
                 lifecycleScope.launch {
                     val ups = biliApi.fetchDynamicPortalUps()
                     if (ups.isNotEmpty() && currentSection == Section.DYNAMIC) {
+                        val changed = ups != dynamicUps
                         dynamicUps = ups
-                        subTabAdapter.submit(listOf("全部动态") + ups.map { it.second }, 0)
+                        if (changed) {
+                            val keepIdx = if (selectedDynamicUpMid == 0L) 0 else {
+                                (ups.indexOfFirst { it.first == selectedDynamicUpMid } + 1).coerceAtLeast(0)
+                            }
+                            subTabAdapter.submit(listOf("全部动态") + ups.map { it.second }, keepIdx)
+                        }
                     }
                 }
             }
@@ -227,11 +271,28 @@ class MainActivity : AppCompatActivity() {
             }
         }
         updateUndoButton()
+        if (section == Section.RECOMMEND &&
+            !authStorage.autoRefreshRecommendOnSwitch &&
+            cachedRecommendItems.isNotEmpty()
+        ) {
+            loadJob?.cancel()
+            isLoading = false
+            binding.layoutSkeleton.visibility = View.GONE
+            binding.layoutLoading.visibility = View.GONE
+            binding.btnMainRetry.visibility = View.GONE
+            adapter.submitNewList(cachedRecommendItems)
+            val targetPos = recommendLastFocusedPos.coerceIn(0, (cachedRecommendItems.size - 1).coerceAtLeast(0))
+            binding.rvVideos.scrollToPosition(targetPos)
+            binding.rvVideos.post {
+                binding.rvVideos.findViewHolderForAdapterPosition(targetPos)?.itemView?.requestFocus()
+            }
+            return
+        }
         reloadCurrentSection()
     }
 
     private fun refreshLibraryChips() {
-        val chips = listOf("历史记录", "稍后再看", "我的关注") + favFolders.map { (if (it.isCollected) "📑 " else "") + "${it.title} (${it.mediaCount})" }
+        val chips = listOf("历史记录", "稍后再看", "我的关注") + favFolders.map { (if (it.isCollected) "" else "") + "${it.title} (${it.mediaCount})" }
         librarySubIndex = librarySubIndex.coerceIn(0, chips.lastIndex)
         subTabAdapter.submit(chips, librarySubIndex)
     }
@@ -258,10 +319,12 @@ class MainActivity : AppCompatActivity() {
         if (isLoading) return
         isLoading = true
         if (reset) {
-            binding.layoutLoading.visibility = View.VISIBLE
-            binding.pbMainLoading.visibility = View.VISIBLE
+            binding.rvVideos.visibility = View.INVISIBLE
+            binding.layoutSkeleton.visibility = View.VISIBLE
+            binding.layoutSkeleton.alpha = 0.45f
+            binding.layoutSkeleton.animate().alpha(0.85f).setDuration(260L).start()
+            binding.layoutLoading.visibility = View.GONE
             binding.btnMainRetry.visibility = View.GONE
-            binding.tvStatus.text = "正在加载…"
         }
 
         loadJob = lifecycleScope.launch {
@@ -269,15 +332,19 @@ class MainActivity : AppCompatActivity() {
                 when (currentSection) {
                     Section.RECOMMEND -> {
                         val (idx, idx1h) = BiliApp.recommendEngine.nextFreshPair()
+                        val blockedKws = authStorage.getBlockedTitleKeywordList()
                         BiliApp.recommendEngine.filterFresh(
                             biliApi.fetchWebRecommendations(freshIdx = idx, freshIdx1h = idx1h)
-                        )
+                        ).filter { v ->
+                            blockedKws.isEmpty() || blockedKws.none { kw -> v.title.contains(kw, ignoreCase = true) }
+                        }
                     }
                     Section.DISCOVER -> {
                         if (discoverSubIndex == 0) {
                             biliApi.fetchPopular(page = pageIndex)
                         } else {
-                            val rid = PartitionCatalog.items.getOrNull(discoverSubIndex - 1)?.rid ?: 1
+                            val enabledParts = authStorage.getEnabledDiscoverPartitions()
+                            val rid = enabledParts.getOrNull(discoverSubIndex - 1)?.rid ?: 1
                             biliApi.fetchPartitionVideos(rid, page = pageIndex)
                         }
                     }
@@ -317,6 +384,9 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }.onSuccess { videos ->
+                binding.layoutSkeleton.animate().cancel()
+                binding.layoutSkeleton.visibility = View.GONE
+                binding.rvVideos.visibility = View.VISIBLE
                 binding.layoutLoading.visibility = View.GONE
                 if (reset) {
                     adapter.submitNewList(videos)
@@ -334,7 +404,19 @@ class MainActivity : AppCompatActivity() {
                     if (videos.isEmpty()) hasMore = false
                     adapter.appendItems(videos)
                 }
+                if (currentSection == Section.RECOMMEND) {
+                    val wasEmpty = cachedRecommendItems.isEmpty()
+                    cachedRecommendItems = adapter.currentItems()
+                    if (wasEmpty && currentSection == Section.RECOMMEND && currentFocus === binding.navRecommend) {
+                        binding.rvVideos.post {
+                            binding.rvVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                        }
+                    }
+                }
             }.onFailure { err ->
+                binding.layoutSkeleton.animate().cancel()
+                binding.layoutSkeleton.visibility = View.GONE
+                binding.rvVideos.visibility = View.VISIBLE
                 if (err is AuthExpiredException) {
                     binding.layoutLoading.visibility = View.VISIBLE
                     binding.pbMainLoading.visibility = View.GONE
@@ -354,10 +436,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun isFocusInTopBar(): Boolean {
         val focused = currentFocus ?: return false
-        var p: android.view.ViewParent? = focused.parent
+        var p = focused.parent
         while (p is View) {
             if (p.id == binding.layoutTopBar.id) return true
-            p = (p as View).parent
+            p = p.parent
         }
         return false
     }
@@ -394,9 +476,9 @@ class MainActivity : AppCompatActivity() {
                 }
             )
             if (currentSection == Section.RECOMMEND) {
-                add("📺 从此视频开启「随心看」换台")
-                add("👎 不感兴趣（隐藏此视频）")
-                if (item.upMid > 0L) add("🚫 屏蔽此 UP 主 (${item.author.take(10)})")
+                add("从此视频开启「随心看」换台")
+                add("不感兴趣（隐藏此视频）")
+                if (item.upMid > 0L) add("屏蔽此 UP 主 (${item.author.take(10)})")
                 if (!recommendHistory.isEmpty()) add("↩ 回溯到上次刷新前的推荐")
             }
         }
@@ -415,24 +497,24 @@ class MainActivity : AppCompatActivity() {
                         !canDelete && ok -> "已加入稍后再看"
                         else -> "操作失败或未登录"
                     }
-                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                    TvToast.show(this@MainActivity, msg)
                     if (canDelete && ok) adapter.removeByBvid(item.bvid)
                 }
                 else -> {
                     val label = options.getOrNull(which).orEmpty()
                     when {
-                        label.startsWith("📺") -> startTvChannelFrom(item)
-                        label.startsWith("👎") -> {
+                        label.startsWith("从此视频") -> startTvChannelFrom(item)
+                        label.startsWith("不感兴趣") -> {
                             BiliApp.recommendEngine.dislikeVideo(item.bvid)
                             adapter.removeByBvid(item.bvid)
-                            Toast.makeText(this, "已标记不感兴趣，后续不再推荐", Toast.LENGTH_SHORT).show()
+                            TvToast.show(this, "已标记不感兴趣，后续不再推荐")
                         }
-                        label.startsWith("🚫") -> {
+                        label.startsWith("屏蔽此") -> {
                             BiliApp.recommendEngine.blockUp(item.upMid, item.author)
                             adapter.removeByUpMid(item.upMid)
-                            Toast.makeText(this, "已屏蔽 UP 主「${item.author}」", Toast.LENGTH_SHORT).show()
+                            TvToast.show(this, "已屏蔽 UP 主「${item.author}」")
                         }
-                        label.startsWith("↩") -> undoRecommendRefresh()
+                        label.contains("回溯") -> undoRecommendRefresh()
                     }
                 }
             }
@@ -479,12 +561,12 @@ class MainActivity : AppCompatActivity() {
         if (item.seasonId > 0L) {
             if (isOpeningBangumi) return
             isOpeningBangumi = true
-            Toast.makeText(this, "正在加载剧集…", Toast.LENGTH_SHORT).show()
+            TvToast.show(this, "正在加载剧集…")
             lifecycleScope.launch {
                 runCatching { biliApi.fetchBangumiEpisodes(item.seasonId) }
                     .onSuccess { eps ->
                         if (eps.isEmpty()) {
-                            Toast.makeText(this@MainActivity, "未找到可播放剧集", Toast.LENGTH_SHORT).show()
+                            TvToast.show(this@MainActivity, "未找到可播放剧集")
                         } else {
                             val first = eps.first()
                             startActivity(
@@ -504,7 +586,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                     .onFailure { err ->
-                        Toast.makeText(this@MainActivity, "加载剧集失败: ${err.message}", Toast.LENGTH_LONG).show()
+                        TvToast.show(this@MainActivity, "加载剧集失败: ${err.message}", 3200L)
                     }
                 isOpeningBangumi = false
             }
@@ -528,7 +610,7 @@ class MainActivity : AppCompatActivity() {
                     putExtra(PlayerActivity.EXTRA_CIDS, queue.map { it.cid }.toLongArray())
                     putExtra(PlayerActivity.EXTRA_PART_TITLES, queue.map { it.title }.toTypedArray())
                     putExtra(PlayerActivity.EXTRA_PART_INDEX, startIdx)
-                    putExtra(PlayerActivity.EXTRA_START_SEC, item.progressSec)
+                    putExtra(PlayerActivity.EXTRA_START_SEC, item.progressSec.coerceAtLeast(0))
                 }
             )
             return
@@ -543,7 +625,7 @@ class MainActivity : AppCompatActivity() {
                     putExtra(PlayerActivity.EXTRA_AUTHOR, item.author)
                     putExtra(PlayerActivity.EXTRA_COVER, item.coverUrl)
                     putExtra(PlayerActivity.EXTRA_CIDS, if (item.cid > 0L) longArrayOf(item.cid) else longArrayOf())
-                    putExtra(PlayerActivity.EXTRA_START_SEC, item.progressSec)
+                    putExtra(PlayerActivity.EXTRA_START_SEC, item.progressSec.coerceAtLeast(0))
                 }
             )
         } else {
@@ -567,13 +649,13 @@ class MainActivity : AppCompatActivity() {
             updateUndoButton()
         }
         reloadCurrentSection()
-        Toast.makeText(this, "已刷新推荐（可按回退/频道-键回溯）", Toast.LENGTH_SHORT).show()
+        TvToast.show(this, "已刷新推荐（可点击顶部「回溯」按钮恢复）")
     }
 
     private fun undoRecommendRefresh() {
         val prev = recommendHistory.pop()
         if (prev == null) {
-            Toast.makeText(this, "没有更早的刷新记录了", Toast.LENGTH_SHORT).show()
+            TvToast.show(this, "没有更早的刷新记录了")
             updateUndoButton()
             return
         }
@@ -581,10 +663,11 @@ class MainActivity : AppCompatActivity() {
         isLoading = false
         binding.layoutLoading.visibility = View.GONE
         adapter.submitNewList(prev)
+        cachedRecommendItems = prev
         binding.rvVideos.scrollToPosition(0)
         binding.rvVideos.post { binding.rvVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
         updateUndoButton()
-        Toast.makeText(this, "已回溯到上次刷新前的推荐（剩余可回溯 ${recommendHistory.size} 次）", Toast.LENGTH_SHORT).show()
+        TvToast.show(this, "已回溯到上次刷新前的推荐（剩余可回溯 ${recommendHistory.size} 次）")
     }
 
     private fun updateUndoButton() {
@@ -595,13 +678,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun launchTvChannelMode() {
         val seedList = if (currentSection == Section.RECOMMEND) adapter.currentItems() else emptyList()
-        BiliApp.tvChannelFeed.seed(seedList, 0)
-        Toast.makeText(this, "正在进入「随心看」无缝换台模式…", Toast.LENGTH_SHORT).show()
+        BiliApp.tvChannelFeed.seed(seedList, 0, shuffleAll = true)
+        TvToast.show(this, "正在进入「随心看」无缝换台模式…")
         lifecycleScope.launch {
             val ready = BiliApp.tvChannelFeed.ensureSeeded(biliApi)
             val first = BiliApp.tvChannelFeed.current()
             if (!ready || first == null) {
-                Toast.makeText(this@MainActivity, "获取推荐频道失败，请稍后重试", Toast.LENGTH_SHORT).show()
+                TvToast.show(this@MainActivity, "获取推荐频道失败，请稍后重试")
                 return@launch
             }
             startActivity(
@@ -618,38 +701,140 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        binding.root.setBackgroundResource(authStorage.homeThemeDrawableRes())
+        binding.tvMainClock.visibility = if (authStorage.showClockEnabled) View.VISIBLE else View.GONE
+        if (currentSection == Section.DISCOVER) {
+            val enabledParts = authStorage.getEnabledDiscoverPartitions()
+            val chips = listOf("全站热门") + enabledParts.map { it.name }
+            discoverSubIndex = discoverSubIndex.coerceIn(0, chips.lastIndex)
+            subTabAdapter.submit(chips, discoverSubIndex)
+        }
+        val d = resources.displayMetrics.density
+        if (authStorage.overscanSafeMarginEnabled) {
+            binding.root.setPadding((52 * d).toInt(), (30 * d).toInt(), (52 * d).toInt(), (24 * d).toInt())
+        } else {
+            binding.root.setPadding((28 * d).toInt(), (16 * d).toInt(), (28 * d).toInt(), (10 * d).toInt())
+        }
+    }
+
+    private fun switchSectionByDelta(delta: Int): Boolean {
+        val browsable = listOf(Section.RECOMMEND, Section.DISCOVER, Section.DYNAMIC, Section.MEDIA, Section.LIBRARY)
+        val curIdx = browsable.indexOf(currentSection)
+        if (curIdx < 0) return false
+        val nextIdx = curIdx + delta
+        if (nextIdx !in browsable.indices) return false
+        selectSection(browsable[nextIdx])
+        binding.rvVideos.post {
+            binding.rvVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                ?: getActiveNavView().requestFocus()
+        }
+        return true
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_CHANNEL_UP) {
+        if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT || keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+            val focused = currentFocus
+            val holder = focused?.let { binding.rvVideos.findContainingViewHolder(it) }
+            if (holder != null) {
+                val pos = holder.bindingAdapterPosition
+                val count = adapter.itemCount
+                if (pos >= 0 && count > 0) {
+                    val col = pos % 4
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && (col == 3 || pos == count - 1)) {
+                        if (switchSectionByDelta(+1)) return true
+                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT && col == 0) {
+                        if (switchSectionByDelta(-1)) return true
+                    }
+                }
+            }
+        }
+        if (keyCode == KeyEvent.KEYCODE_MENU) {
             if (currentSection == Section.RECOMMEND) {
                 quickRefreshRecommend()
             } else {
                 reloadCurrentSection()
-                Toast.makeText(this, "已刷新列表", Toast.LENGTH_SHORT).show()
+                TvToast.show(this, "已刷新列表")
             }
             return true
         }
-        if ((keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN || keyCode == KeyEvent.KEYCODE_MEDIA_REWIND) && currentSection == Section.RECOMMEND) {
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_REWIND && currentSection == Section.RECOMMEND) {
             undoRecommendRefresh()
             return true
         }
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
-            if (!isFocusInTopBar()) {
-                binding.rvVideos.scrollToPosition(0)
-                getActiveNavView().requestFocus()
-                return true
-            }
-            val now = System.currentTimeMillis()
-            if (now - lastBackPressMs > 2000L) {
-                lastBackPressMs = now
-                Toast.makeText(this, "再按一次返回键退出", Toast.LENGTH_SHORT).show()
-                return true
-            }
-        }
         return super.onKeyDown(keyCode, event)
+    }
+
+    private fun setupBackNavigation() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (!isFocusInTopBar()) {
+                    binding.rvVideos.scrollToPosition(0)
+                    getActiveNavView().requestFocus()
+                    return
+                }
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressMs > 2000L) {
+                    lastBackPressMs = now
+                    TvToast.show(this@MainActivity, "再按一次返回键退出")
+                } else {
+                    finish()
+                }
+            }
+        })
     }
 
     override fun onDestroy() {
         ambientBackdrop.release()
         super.onDestroy()
+    }
+
+    private val hoverPreviewCache = android.util.LruCache<String, List<Bitmap>>(12)
+
+    private fun loadHoverPreviewFrames(bvid: String, onReady: (List<Bitmap>) -> Unit) {
+        hoverPreviewCache.get(bvid)?.let {
+            onReady(it)
+            return
+        }
+        lifecycleScope.launch {
+            val frames = withContext(Dispatchers.IO) {
+                runCatching {
+                    val meta = biliApi.fetchVideoshot(bvid) ?: return@runCatching emptyList<Bitmap>()
+                    val sheetUrl = meta.imageUrls.firstOrNull() ?: return@runCatching emptyList<Bitmap>()
+                    val req = okhttp3.Request.Builder()
+                        .url(sheetUrl)
+                        .header("Referer", com.bililitetv.network.BiliHttpClient.REFERER)
+                        .build()
+                    val bytes = com.bililitetv.BiliApp.httpClient.okHttpClient.newCall(req).execute().use { it.body?.bytes() }
+                        ?: return@runCatching emptyList<Bitmap>()
+                    val sheet = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching emptyList<Bitmap>()
+                    val cols = meta.xLen.coerceAtLeast(1)
+                    val rows = meta.yLen.coerceAtLeast(1)
+                    val cellW = (sheet.width / cols).coerceAtLeast(1)
+                    val cellH = (sheet.height / rows).coerceAtLeast(1)
+                    val total = (cols * rows).coerceAtMost(meta.timestampsSec.size.coerceAtLeast(1))
+                    val step = (total / 6).coerceAtLeast(1)
+                    val out = mutableListOf<Bitmap>()
+                    var idx = 0
+                    while (idx < total && out.size < 6) {
+                        val r = idx / cols
+                        val c = idx % cols
+                        val x = c * cellW
+                        val y = r * cellH
+                        if (x + cellW <= sheet.width && y + cellH <= sheet.height) {
+                            out.add(Bitmap.createBitmap(sheet, x, y, cellW, cellH))
+                        }
+                        idx += step
+                    }
+                    sheet.recycle()
+                    out
+                }.getOrDefault(emptyList())
+            }
+            if (frames.isNotEmpty()) {
+                hoverPreviewCache.put(bvid, frames)
+                onReady(frames)
+            }
+        }
     }
 }

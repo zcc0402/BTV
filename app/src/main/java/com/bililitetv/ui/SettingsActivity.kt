@@ -3,27 +3,31 @@ package com.bililitetv.ui
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Bundle
+import android.view.View
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.bililitetv.BiliApp
 import com.bililitetv.data.AuthStorage
+import com.bililitetv.data.PartitionCatalog
 import com.bililitetv.databinding.ActivitySettingsBinding
 import com.bililitetv.util.CrashLogger
 import com.bililitetv.util.LanLogServer
 import com.bililitetv.util.UpdateManager
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class SettingsActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivitySettingsBinding
     private lateinit var authStorage: AuthStorage
     private lateinit var accountAdapter: ChipAdapter
+    private var activeCategory = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -31,17 +35,75 @@ class SettingsActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         authStorage = BiliApp.authStorage
+        setupCategories()
+        setupActions()
+        setupAccounts()
 
-        fun selectCategory(idx: Int) {
-            binding.catInteraction.isSelected = (idx == 0)
-            binding.catDanmaku.isSelected = (idx == 1)
-            binding.catStorage.isSelected = (idx == 2)
+        selectCategory(0, focusRight = false)
+        refreshLabels()
+        refreshCacheLabelAsync()
+        binding.catPlayback.requestFocus()
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val cats = listOf(binding.catPlayback, binding.catDanmaku, binding.catAppearance, binding.catAccount)
+                val focused = currentFocus
+                val inLeftRail = focused != null && cats.any { it === focused }
+                if (!inLeftRail) {
+                    cats.getOrElse(activeCategory) { binding.catPlayback }.requestFocus()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
+    }
+
+    private fun setupCategories() {
+        val cats = listOf(
+            binding.catPlayback,
+            binding.catDanmaku,
+            binding.catAppearance,
+            binding.catAccount
+        )
+        cats.forEachIndexed { idx, view ->
+            view.setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus && activeCategory != idx) selectCategory(idx, focusRight = false)
+            }
+            view.setOnClickListener { selectCategory(idx, focusRight = true) }
         }
-        selectCategory(0)
-        binding.catInteraction.setOnClickListener { selectCategory(0); binding.btnSettingClickMode.requestFocus() }
-        binding.catDanmaku.setOnClickListener { selectCategory(1); binding.btnSettingSponsor.requestFocus() }
-        binding.catStorage.setOnClickListener { selectCategory(2); binding.btnSettingClearCache.requestFocus() }
+    }
 
+    private fun selectCategory(idx: Int, focusRight: Boolean) {
+        activeCategory = idx
+        binding.catPlayback.isSelected = (idx == 0)
+        binding.catDanmaku.isSelected = (idx == 1)
+        binding.catAppearance.isSelected = (idx == 2)
+        binding.catAccount.isSelected = (idx == 3)
+
+        binding.panelPlayback.visibility = if (idx == 0) View.VISIBLE else View.GONE
+        binding.panelDanmaku.visibility = if (idx == 1) View.VISIBLE else View.GONE
+        binding.panelAppearance.visibility = if (idx == 2) View.VISIBLE else View.GONE
+        binding.panelAccount.visibility = if (idx == 3) View.VISIBLE else View.GONE
+
+        binding.tvSettingsCategoryTitle.text = when (idx) {
+            0 -> "播放与画质"
+            1 -> "弹幕与空降"
+            2 -> "界面与清理"
+            else -> "账号与更新"
+        }
+        binding.scrollSettings.scrollTo(0, 0)
+
+        if (focusRight) {
+            when (idx) {
+                0 -> binding.btnSettingClickMode.requestFocus()
+                1 -> binding.btnSettingSponsor.requestFocus()
+                2 -> binding.btnSettingSidebarAlpha.requestFocus()
+                else -> binding.btnSettingUpdateRepo.requestFocus()
+            }
+        }
+    }
+
+    private fun setupActions() {
         binding.btnSettingClickMode.setOnClickListener {
             authStorage.directPlayOnClick = !authStorage.directPlayOnClick
             refreshLabels()
@@ -62,26 +124,35 @@ class SettingsActivity : AppCompatActivity() {
             authStorage.cyclePlayEndMode()
             refreshLabels()
         }
+        binding.btnSettingUpNextCountdown.setOnClickListener {
+            authStorage.upNextCountdownEnabled = !authStorage.upNextCountdownEnabled
+            refreshLabels()
+        }
+        binding.btnSettingOnlineWatching.setOnClickListener {
+            authStorage.showOnlineWatchingEnabled = !authStorage.showOnlineWatchingEnabled
+            refreshLabels()
+        }
+        binding.btnSettingChapterMarkers.setOnClickListener {
+            authStorage.showChapterMarkersEnabled = !authStorage.showChapterMarkersEnabled
+            refreshLabels()
+        }
+        binding.btnSettingMiniProgress.setOnClickListener {
+            authStorage.miniProgressBarEnabled = !authStorage.miniProgressBarEnabled
+            refreshLabels()
+        }
         binding.btnSettingSubtitle.setOnClickListener {
-            authStorage.subtitleEnabled = !authStorage.subtitleEnabled
+            authStorage.cycleSubtitleAutoMode()
+            refreshLabels()
+        }
+        binding.btnSettingRememberSpeed.setOnClickListener {
+            authStorage.rememberPlaybackSpeed = !authStorage.rememberPlaybackSpeed
             refreshLabels()
         }
         binding.btnSettingIpPref.setOnClickListener {
             authStorage.cycleIpPreference()
             refreshLabels()
         }
-        binding.btnSettingDanmakuColor.setOnClickListener {
-            authStorage.danmakuBlockColorful = !authStorage.danmakuBlockColorful
-            refreshLabels()
-        }
-        binding.btnSettingDanmakuMerge.setOnClickListener {
-            authStorage.danmakuMergeRepeat = !authStorage.danmakuMergeRepeat
-            refreshLabels()
-        }
-        binding.btnSettingDanmakuCloud.setOnClickListener {
-            authStorage.danmakuCloudBlockEnabled = !authStorage.danmakuCloudBlockEnabled
-            refreshLabels()
-        }
+
         binding.btnSettingSponsor.setOnClickListener {
             authStorage.sponsorBlockEnabled = !authStorage.sponsorBlockEnabled
             refreshLabels()
@@ -116,12 +187,66 @@ class SettingsActivity : AppCompatActivity() {
             }
             refreshLabels()
         }
-        binding.btnSettingSidebarAlpha.setOnClickListener {
-            authStorage.playerSidebarAlpha = when {
-                authStorage.playerSidebarAlpha < 0.7f -> 0.85f
-                authStorage.playerSidebarAlpha < 0.92f -> 0.96f
-                else -> 0.65f
+        binding.btnSettingDanmakuSpeed.setOnClickListener {
+            authStorage.danmakuSpeedFactor = when {
+                authStorage.danmakuSpeedFactor < 0.85f -> 1.0f
+                authStorage.danmakuSpeedFactor < 1.15f -> 1.3f
+                authStorage.danmakuSpeedFactor < 1.45f -> 1.6f
+                else -> 0.7f
             }
+            refreshLabels()
+        }
+        binding.btnSettingDanmakuDensity.setOnClickListener {
+            authStorage.danmakuMaxCount = when (authStorage.danmakuMaxCount) {
+                15 -> 30
+                30 -> 45
+                45 -> 80
+                else -> 15
+            }
+            refreshLabels()
+        }
+        binding.btnSettingDanmakuStroke.setOnClickListener {
+            authStorage.danmakuStrokeWidth = when {
+                authStorage.danmakuStrokeWidth < 2.2f -> 3.0f
+                authStorage.danmakuStrokeWidth < 3.8f -> 4.5f
+                else -> 1.5f
+            }
+            refreshLabels()
+        }
+        binding.btnSettingDanmakuBold.setOnClickListener {
+            authStorage.danmakuBold = !authStorage.danmakuBold
+            refreshLabels()
+        }
+        binding.btnSettingDanmakuSpacing.setOnClickListener {
+            authStorage.danmakuLineSpacing = when {
+                authStorage.danmakuLineSpacing < 1.24f -> 1.32f
+                authStorage.danmakuLineSpacing < 1.44f -> 1.55f
+                else -> 1.15f
+            }
+            refreshLabels()
+        }
+        binding.btnSettingDanmakuBlockTop.setOnClickListener {
+            authStorage.danmakuBlockTop = !authStorage.danmakuBlockTop
+            refreshLabels()
+        }
+        binding.btnSettingDanmakuBlockBottom.setOnClickListener {
+            authStorage.danmakuBlockBottom = !authStorage.danmakuBlockBottom
+            refreshLabels()
+        }
+        binding.btnSettingDanmakuBlockScroll.setOnClickListener {
+            authStorage.danmakuBlockScroll = !authStorage.danmakuBlockScroll
+            refreshLabels()
+        }
+        binding.btnSettingDanmakuColor.setOnClickListener {
+            authStorage.danmakuBlockColorful = !authStorage.danmakuBlockColorful
+            refreshLabels()
+        }
+        binding.btnSettingDanmakuMerge.setOnClickListener {
+            authStorage.danmakuMergeRepeat = !authStorage.danmakuMergeRepeat
+            refreshLabels()
+        }
+        binding.btnSettingDanmakuCloud.setOnClickListener {
+            authStorage.danmakuCloudBlockEnabled = !authStorage.danmakuCloudBlockEnabled
             refreshLabels()
         }
         binding.btnSettingDanmakuBlock.setOnClickListener {
@@ -136,46 +261,85 @@ class SettingsActivity : AppCompatActivity() {
                 refreshLabels()
             }
         }
-        binding.btnSettingUpdateRepo.setOnClickListener {
-            TvDarkModal.showTextInput(
-                context = this,
-                title = "设置自动更新 GitHub 仓库",
-                initialText = authStorage.githubRepo,
-                hint = "格式：你的用户名/仓库名，例如 zhangsan/BTV",
-                confirmLabel = "保存"
-            ) { repo ->
-                authStorage.githubRepo = repo
-                refreshLabels()
+
+        binding.btnSettingSidebarAlpha.setOnClickListener {
+            authStorage.playerSidebarAlpha = when {
+                authStorage.playerSidebarAlpha < 0.7f -> 0.85f
+                authStorage.playerSidebarAlpha < 0.92f -> 0.96f
+                else -> 0.65f
             }
+            refreshLabels()
         }
-        binding.btnSettingCheckUpdate.setOnClickListener {
-            checkForUpdateInteractive()
+        binding.btnSettingHoverPreview.setOnClickListener {
+            authStorage.hoverPreviewEnabled = !authStorage.hoverPreviewEnabled
+            refreshLabels()
         }
-        binding.btnSettingLogs.setOnClickListener {
-            openDiagnosticLogs()
+        binding.btnSettingAmbientBackdrop.setOnClickListener {
+            authStorage.ambientBackdropEnabled = !authStorage.ambientBackdropEnabled
+            refreshLabels()
         }
+        binding.btnSettingAutoRefreshRecommend.setOnClickListener {
+            authStorage.autoRefreshRecommendOnSwitch = !authStorage.autoRefreshRecommendOnSwitch
+            refreshLabels()
+        }
+        binding.btnSettingShowClock.setOnClickListener {
+            authStorage.showClockEnabled = !authStorage.showClockEnabled
+            refreshLabels()
+        }
+        binding.btnSettingOverscanMargin.setOnClickListener {
+            authStorage.overscanSafeMarginEnabled = !authStorage.overscanSafeMarginEnabled
+            refreshLabels()
+        }
+        binding.btnSettingHomeTheme.setOnClickListener {
+            authStorage.cycleHomeThemeMode()
+            binding.root.setBackgroundResource(authStorage.homeThemeDrawableRes())
+            refreshLabels()
+        }
+        binding.btnSettingBlurEffect.setOnClickListener {
+            authStorage.blurEffectEnabled = !authStorage.blurEffectEnabled
+            refreshLabels()
+        }
+        binding.btnSettingDiscoverPartitions.setOnClickListener { showDiscoverPartitionsManager() }
+        binding.btnSettingTitleFilter.setOnClickListener { showTitleFilterManager() }
         binding.btnSettingClearDislike.setOnClickListener {
             authStorage.clearNegativeFeedback()
             BiliApp.recommendEngine.clearSeenSession()
             refreshLabels()
-            Toast.makeText(this, "已清空不感兴趣与屏蔽 UP 列表", Toast.LENGTH_SHORT).show()
+            TvToast.show(this, "已清空不感兴趣与屏蔽 UP 列表")
         }
         binding.btnSettingClearCache.setOnClickListener {
             lifecycleScope.launch {
                 withContext(Dispatchers.IO) {
                     cacheDir.resolve("coil_image_cache").deleteRecursively()
                 }
-                Toast.makeText(this@SettingsActivity, "图片缓存已清理", Toast.LENGTH_SHORT).show()
+                TvToast.show(this@SettingsActivity, "图片缓存已清理")
                 refreshCacheLabelAsync()
             }
         }
 
+        binding.btnSettingUpdateRepo.setOnClickListener {
+            TvDarkModal.showTextInput(
+                context = this,
+                title = "设置自动更新 GitHub 仓库",
+                initialText = authStorage.githubRepo,
+                hint = "格式：你的用户名/仓库名，例如 zcc0402/BTV",
+                confirmLabel = "保存"
+            ) { repo ->
+                authStorage.githubRepo = repo
+                refreshLabels()
+            }
+        }
+        binding.btnSettingCheckUpdate.setOnClickListener { checkForUpdateInteractive() }
+        binding.btnSettingLogs.setOnClickListener { openDiagnosticLogs() }
+    }
+
+    private fun setupAccounts() {
         val accounts = authStorage.getSavedAccounts()
         accountAdapter = ChipAdapter { idx, _ ->
             val acc = accounts.getOrNull(idx) ?: return@ChipAdapter
             authStorage.switchAccount(acc)
             accountAdapter.setSelected(idx)
-            Toast.makeText(this, "已切换账号: ${acc.uname}", Toast.LENGTH_SHORT).show()
+            TvToast.show(this, "已切换账号: ${acc.uname}")
             setResult(RESULT_OK)
         }
         binding.rvAccounts.layoutManager =
@@ -187,53 +351,97 @@ class SettingsActivity : AppCompatActivity() {
         } else {
             accountAdapter.submit(accounts.map { "${it.uname} (${it.uid.takeLast(4)})" }, currentIdx)
         }
-
-        refreshLabels()
-        refreshCacheLabelAsync()
-        binding.btnSettingClickMode.requestFocus()
     }
 
     private fun refreshLabels() {
         binding.btnSettingClickMode.text =
-            "点击视频卡片行为：${if (authStorage.directPlayOnClick) "直接秒播（长按看详情）" else "先进入详情页"}"
-        binding.btnSettingQuality.text = "默认画质：${authStorage.preferredQualityLabel()}"
-        binding.btnSettingCodec.text = "优先硬解编码：${authStorage.preferredCodecLabel()}"
+            "点击视频卡片行为  ·  ${if (authStorage.directPlayOnClick) "直接秒播（长按看详情）" else "先进入详情页"}"
+        binding.btnSettingQuality.text = "默认画质  ·  ${authStorage.preferredQualityLabel()}"
+        binding.btnSettingCodec.text = "优先硬解编码  ·  ${authStorage.preferredCodecLabel()}"
         binding.btnSettingAudioPolicy.text =
-            "音轨输出策略：${if (authStorage.preferDolbyAudio) "杜比音效 / Hi-Res 优先（异常自动降级 AAC）" else "仅标准立体声 AAC（外接蓝牙/老功放推荐）"}"
-        binding.btnSettingAutoPlayNext.text =
-            "单 P 播完自动连播相关推荐：${if (authStorage.autoPlayRelated) "开" else "关"}"
-        binding.btnSettingSponsor.text =
-            "空降助手 (自动跳过广告)：${if (authStorage.sponsorBlockEnabled) "开" else "关"}"
-        binding.btnSettingDanmaku.text =
-            "分段弹幕显示：${if (authStorage.danmakuEnabled) "开" else "关"}"
-        binding.btnSettingDanmakuSize.text =
-            "弹幕字号：${authStorage.danmakuTextSizeSp.toInt()} sp"
-        binding.btnSettingDanmakuAlpha.text =
-            "弹幕透明度：${(authStorage.danmakuAlpha * 100).toInt()}%"
-        binding.btnSettingDanmakuArea.text =
-            "弹幕显示区域：前 ${(authStorage.danmakuAreaRatio * 100).toInt()}% 屏幕"
+            "音轨输出策略  ·  ${if (authStorage.preferDolbyAudio) "杜比 / Hi-Res 优先" else "仅标准立体声 AAC"}"
+        binding.btnSettingAutoPlayNext.text = "播完后行为  ·  ${authStorage.playEndModeLabel()}"
+        binding.btnSettingUpNextCountdown.text = "播完前 5 秒连播倒计时浮窗  ·  ${if (authStorage.upNextCountdownEnabled) "开启" else "关闭"}"
+        binding.btnSettingOnlineWatching.text = "进度条下方显示「多少人在看」  ·  ${if (authStorage.showOnlineWatchingEnabled) "开启" else "关闭"}"
+        binding.btnSettingChapterMarkers.text = "进度条视频章节节点标记  ·  ${if (authStorage.showChapterMarkersEnabled) "开启" else "关闭"}"
+        binding.btnSettingMiniProgress.text = "播放器底部极细迷你进度条  ·  ${if (authStorage.miniProgressBarEnabled) "开启" else "关闭"}"
+        binding.btnSettingSubtitle.text = "CC / AI 字幕自动策略  ·  ${authStorage.subtitleAutoModeLabel()}"
+        binding.btnSettingRememberSpeed.text = "记住上次播放倍速  ·  ${if (authStorage.rememberPlaybackSpeed) "开启 (${authStorage.lastPlaybackSpeed}x)" else "关闭（默认 1.0x）"}"
+        binding.btnSettingIpPref.text = "网络 IP 偏好  ·  ${authStorage.ipPreferenceLabel()}"
+
+        binding.btnSettingSponsor.text = "空降助手（自动跳过广告）  ·  ${if (authStorage.sponsorBlockEnabled) "开启" else "关闭"}"
+        binding.btnSettingDanmaku.text = "分段弹幕显示  ·  ${if (authStorage.danmakuEnabled) "开启" else "关闭"}"
+        binding.btnSettingDanmakuSize.text = "弹幕字号  ·  ${authStorage.danmakuTextSizeSp.toInt()} sp"
+        binding.btnSettingDanmakuAlpha.text = "弹幕不透明度  ·  ${(authStorage.danmakuAlpha * 100).toInt()}%"
+        binding.btnSettingDanmakuArea.text = "弹幕显示区域  ·  前 ${(authStorage.danmakuAreaRatio * 100).toInt()}% 屏幕"
+        val speedLabel = when {
+            authStorage.danmakuSpeedFactor < 0.85f -> "慢速 (0.7x)"
+            authStorage.danmakuSpeedFactor < 1.15f -> "正常 (1.0x)"
+            authStorage.danmakuSpeedFactor < 1.45f -> "较快 (1.3x)"
+            else -> "极速 (1.6x)"
+        }
+        binding.btnSettingDanmakuSpeed.text = "弹幕滚动速度  ·  $speedLabel"
+        val densityLabel = when (authStorage.danmakuMaxCount) {
+            15 -> "稀疏 (最多15条)"
+            30 -> "适中 (最多30条)"
+            45 -> "标准 (最多45条)"
+            else -> "密集 (最多80条)"
+        }
+        binding.btnSettingDanmakuDensity.text = "同屏弹幕密度  ·  $densityLabel"
+        val strokeLabel = when {
+            authStorage.danmakuStrokeWidth < 2.2f -> "细描边"
+            authStorage.danmakuStrokeWidth < 3.8f -> "标准描边"
+            else -> "粗描边（高亮画面推荐）"
+        }
+        binding.btnSettingDanmakuStroke.text = "弹幕描边粗细  ·  $strokeLabel"
+        binding.btnSettingDanmakuBold.text = "弹幕字体加粗  ·  ${if (authStorage.danmakuBold) "开启" else "关闭"}"
+        val spacingLabel = when {
+            authStorage.danmakuLineSpacing < 1.24f -> "紧凑"
+            authStorage.danmakuLineSpacing < 1.44f -> "标准"
+            else -> "宽松"
+        }
+        binding.btnSettingDanmakuSpacing.text = "弹幕行间距  ·  $spacingLabel"
+        binding.btnSettingDanmakuBlockTop.text = "屏蔽顶部固定弹幕  ·  ${if (authStorage.danmakuBlockTop) "开启" else "关闭"}"
+        binding.btnSettingDanmakuBlockBottom.text = "屏蔽底部固定弹幕  ·  ${if (authStorage.danmakuBlockBottom) "开启" else "关闭"}"
+        binding.btnSettingDanmakuBlockScroll.text = "屏蔽滚动弹幕  ·  ${if (authStorage.danmakuBlockScroll) "开启" else "关闭"}"
+        binding.btnSettingDanmakuColor.text = "屏蔽彩色弹幕  ·  ${if (authStorage.danmakuBlockColorful) "开启" else "关闭"}"
+        binding.btnSettingDanmakuMerge.text = "合并刷屏重复弹幕  ·  ${if (authStorage.danmakuMergeRepeat) "开启" else "关闭"}"
+        binding.btnSettingDanmakuCloud.text = "同步 B 站云端弹幕屏蔽  ·  ${if (authStorage.danmakuCloudBlockEnabled) "开启" else "关闭"}"
         val kwCount = authStorage.getBlockedKeywordList().size
         binding.btnSettingDanmakuBlock.text =
-            "弹幕屏蔽词：${if (kwCount == 0) "未设置（点击添加）" else "已设置 $kwCount 个词"}"
-        binding.btnSettingSidebarAlpha.text =
-            "播放评论侧栏不透明度：${(authStorage.playerSidebarAlpha * 100).toInt()}%"
+            "本地弹幕屏蔽词  ·  ${if (kwCount == 0) "未设置（点击添加）" else "已设置 $kwCount 个词"}"
+
+        binding.btnSettingSidebarAlpha.text = "评论侧栏不透明度  ·  ${(authStorage.playerSidebarAlpha * 100).toInt()}%"
+        binding.btnSettingHoverPreview.text = "首页焦点悬停动态预览  ·  ${if (authStorage.hoverPreviewEnabled) "开启 (1.5秒触发)" else "关闭"}"
+        binding.btnSettingAmbientBackdrop.text = "首页动态背景流光取色  ·  ${if (authStorage.ambientBackdropEnabled) "开启" else "关闭"}"
+        binding.btnSettingAutoRefreshRecommend.text = "切回「推荐」自动刷新  ·  ${if (authStorage.autoRefreshRecommendOnSwitch) "开启" else "关闭（保留上次列表）"}"
+        binding.btnSettingShowClock.text = "右上角极简时钟显示  ·  ${if (authStorage.showClockEnabled) "开启" else "关闭"}"
+        binding.btnSettingOverscanMargin.text = "电视边缘防裁切安全边距  ·  ${if (authStorage.overscanSafeMarginEnabled) "开启（5% 安全区）" else "标准边距"}"
+        binding.btnSettingHomeTheme.text = "主页暗色主题配色  ·  ${authStorage.homeThemeLabel()}"
+        binding.btnSettingBlurEffect.text = "弹窗实时毛玻璃模糊（Android 12+）  ·  ${if (authStorage.blurEffectEnabled) "开启" else "关闭"}"
+        val enabledCnt = authStorage.getEnabledDiscoverPartitions().size
+        binding.btnSettingDiscoverPartitions.text = "「发现」页分区显示与置顶  ·  已启用 $enabledCnt/${PartitionCatalog.items.size} 个"
+        val titleKwCnt = authStorage.getBlockedTitleKeywordList().size
+        binding.btnSettingTitleFilter.text = "首页推荐标题关键词屏蔽  ·  ${if (titleKwCnt == 0) "未设置" else "已屏蔽 $titleKwCnt 个词"}"
+        binding.btnSettingClearDislike.text = "清空「不感兴趣」与屏蔽 UP 列表"
+
         val repoLabel = authStorage.githubRepo.ifBlank { "未设置（点击填写 owner/repo）" }
-        binding.btnSettingUpdateRepo.text = "自动更新仓库：$repoLabel"
-        binding.btnSettingCheckUpdate.text = "检查软件更新（当前 v${UpdateManager.getCurrentVersionName(this)}）"
-        binding.btnSettingLogs.text = "诊断与崩溃日志（扫码手机查看 / 导出）"
+        binding.btnSettingUpdateRepo.text = "自动更新 GitHub 仓库  ·  $repoLabel"
+        binding.btnSettingCheckUpdate.text = "检查软件更新  ·  当前 v${UpdateManager.getCurrentVersionName(this)}"
+        binding.btnSettingLogs.text = "诊断与崩溃日志  ·  手机扫码查看 / 导出"
     }
 
     private fun checkForUpdateInteractive() {
         val repo = authStorage.githubRepo
         if (repo.isBlank()) {
-            Toast.makeText(this, "请先填写自动更新 GitHub 仓库（owner/repo）", Toast.LENGTH_SHORT).show()
+            TvToast.show(this, "请先填写自动更新 GitHub 仓库（owner/repo）")
             return
         }
-        Toast.makeText(this, "正在检查更新…", Toast.LENGTH_SHORT).show()
+        TvToast.show(this, "正在检查更新…")
         lifecycleScope.launch {
             val info = runCatching { UpdateManager.checkLatestRelease(this@SettingsActivity, repo) }.getOrNull()
             if (info == null) {
-                Toast.makeText(this@SettingsActivity, "当前已是最新版本（或暂无 Release 包）", Toast.LENGTH_SHORT).show()
+                TvToast.show(this@SettingsActivity, "当前已是最新版本（或暂无 Release 包）")
                 return@launch
             }
             TvDarkModal.showMessage(
@@ -243,13 +451,13 @@ class SettingsActivity : AppCompatActivity() {
                 positiveLabel = "立即下载并安装"
             ) {
                 lifecycleScope.launch {
-                    Toast.makeText(this@SettingsActivity, "开始下载 ${info.assetName}…", Toast.LENGTH_SHORT).show()
+                    TvToast.show(this@SettingsActivity, "开始下载 ${info.assetName}…")
                     val res = UpdateManager.downloadAndInstall(this@SettingsActivity, info) { pct ->
-                        Toast.makeText(this@SettingsActivity, "下载进度 $pct%", Toast.LENGTH_SHORT).show()
+                        TvToast.show(this@SettingsActivity, "下载进度 $pct%")
                     }
                     res.onFailure { err ->
                         CrashLogger.logError("UPDATE", "Install failed", err)
-                        Toast.makeText(this@SettingsActivity, "更新失败: ${err.message}", Toast.LENGTH_LONG).show()
+                        TvToast.show(this@SettingsActivity, "更新失败: ${err.message}", 3200L)
                     }
                 }
             }
@@ -289,13 +497,72 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun refreshCacheLabelAsync() {
-        binding.btnSettingClearCache.text = "清理图片缓存（统计中… / 上限 200 MB）"
+        binding.btnSettingClearCache.text = "清理图片缓存  ·  统计中…"
         lifecycleScope.launch {
             val cacheMb = withContext(Dispatchers.IO) {
                 val bytes = cacheDir.resolve("coil_image_cache").walkTopDown().filter { it.isFile }.sumOf { it.length() }
                 bytes / (1024.0 * 1024.0)
             }
-            binding.btnSettingClearCache.text = "清理图片缓存（当前 %.1f MB / 上限 200 MB）".format(cacheMb)
+            binding.btnSettingClearCache.text = "清理图片缓存  ·  当前 %.1f MB / 上限 200 MB".format(cacheMb)
+        }
+    }
+
+    private fun showDiscoverPartitionsManager() {
+        val all = PartitionCatalog.items
+        val items = listOf("恢复默认分区顺序与全部显示") + all.map { part ->
+            val hidden = authStorage.isPartitionHidden(part.rid)
+            "${part.name}  ·  ${if (hidden) "已隐藏（点击显示）" else "显示中（点击管理）"}"
+        }
+        TvDarkModal.showChoiceList(this, "「发现」页分区管理", items) { which ->
+            if (which == 0) {
+                authStorage.resetDiscoverPartitions()
+                refreshLabels()
+                TvToast.show(this, "已恢复默认分区设置")
+            } else {
+                val part = all[which - 1]
+                val hidden = authStorage.isPartitionHidden(part.rid)
+                val actions = listOf(
+                    if (hidden) "显示「${part.name}」分区" else "隐藏「${part.name}」分区",
+                    "将「${part.name}」置顶到最前"
+                )
+                TvDarkModal.showChoiceList(this, "分区 · ${part.name}", actions) { act ->
+                    if (act == 0) {
+                        authStorage.togglePartitionHidden(part.rid)
+                    } else {
+                        authStorage.pinPartitionFirst(part.rid)
+                        TvToast.show(this, "已将「${part.name}」置顶")
+                    }
+                    refreshLabels()
+                }
+            }
+        }
+    }
+
+    private fun showTitleFilterManager() {
+        val cur = authStorage.getBlockedTitleKeywordList()
+        val items = listOf(
+            "添加屏蔽关键词…",
+            if (cur.isEmpty()) "当前无屏蔽词" else "清空全部屏蔽词（${cur.joinToString("、").take(24)}）"
+        )
+        TvDarkModal.showChoiceList(this, "首页推荐标题关键词屏蔽", items) { which ->
+            if (which == 0) {
+                TvDarkModal.showTextInput(
+                    context = this,
+                    title = "添加标题屏蔽词",
+                    hint = "输入词组（多个可用逗号分隔，如 营销号,八卦）",
+                    initialText = ""
+                ) { input ->
+                    input.split(",", "，").map { it.trim() }.filter { it.isNotEmpty() }.forEach {
+                        authStorage.addBlockedTitleKeyword(it)
+                    }
+                    refreshLabels()
+                    TvToast.show(this, "已更新标题屏蔽词，刷新推荐后生效")
+                }
+            } else if (cur.isNotEmpty()) {
+                authStorage.clearBlockedTitleKeywords()
+                refreshLabels()
+                TvToast.show(this, "已清空标题屏蔽词")
+            }
         }
     }
 }

@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
@@ -77,6 +78,7 @@ class DetailActivity : AppCompatActivity() {
 
         setupLists()
         setupActions()
+        setupBackNavigation()
         loadDetailData(bvid)
     }
 
@@ -89,14 +91,16 @@ class DetailActivity : AppCompatActivity() {
         binding.rvPages.layoutManager =
             LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         binding.rvPages.adapter = pageAdapter
+        (binding.rvPages.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
 
         relatedAdapter = VideoCardAdapter(onClick = { item -> openRelated(item) })
-        binding.rvRelated.layoutManager = GridLayoutManager(this, 4)
+        binding.rvRelated.layoutManager = TvGridLayoutManager(this, 4)
         binding.rvRelated.adapter = relatedAdapter
 
         commentAdapter = CommentAdapter(onCommentClick = { comment -> showCommentModal(comment) })
         binding.rvComments.layoutManager = LinearLayoutManager(this)
         binding.rvComments.adapter = commentAdapter
+        (binding.rvComments.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
     }
 
     private fun setupActions() {
@@ -120,14 +124,14 @@ class DetailActivity : AppCompatActivity() {
             val aid = detail?.aid ?: return@setOnClickListener
             lifecycleScope.launch {
                 val ok = biliApi.likeVideo(aid)
-                Toast.makeText(this@DetailActivity, if (ok) "点赞成功" else "请先登录", Toast.LENGTH_SHORT).show()
+                TvToast.show(this@DetailActivity, if (ok) "点赞成功" else "请先登录")
             }
         }
         binding.btnCoin.setOnClickListener {
             val aid = detail?.aid ?: return@setOnClickListener
             lifecycleScope.launch {
                 val ok = biliApi.coinVideo(aid, 1)
-                Toast.makeText(this@DetailActivity, if (ok) "投币成功" else "投币失败或未登录", Toast.LENGTH_SHORT).show()
+                TvToast.show(this@DetailActivity, if (ok) "投币成功" else "投币失败或未登录")
             }
         }
         binding.btnFav.setOnClickListener { showFavFolderPicker() }
@@ -135,20 +139,26 @@ class DetailActivity : AppCompatActivity() {
             val aid = detail?.aid ?: return@setOnClickListener
             lifecycleScope.launch {
                 val ok = biliApi.tripleVideo(aid)
-                Toast.makeText(this@DetailActivity, if (ok) "一键三连成功！" else "三连失败或未登录", Toast.LENGTH_SHORT).show()
+                TvToast.show(this@DetailActivity, if (ok) "一键三连成功！" else "三连失败或未登录")
             }
         }
         binding.btnToView.setOnClickListener {
             val aid = detail?.aid ?: return@setOnClickListener
             lifecycleScope.launch {
                 val ok = biliApi.addToView(aid)
-                Toast.makeText(this@DetailActivity, if (ok) "已加入稍后再看" else "操作失败或未登录", Toast.LENGTH_SHORT).show()
+                TvToast.show(this@DetailActivity, if (ok) "已加入稍后再看" else "操作失败或未登录")
             }
+        }
+        binding.btnDetailHome.setOnClickListener {
+            startActivity(Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            })
+            finish()
         }
         binding.btnOpenComments.setOnClickListener {
             if (commentAdapter.itemCount == 0) {
                 val msg = if (isLoadingComments) "正在加载评论，请稍候…" else "暂无评论或评论区已关闭"
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                TvToast.show(this, msg)
                 return@setOnClickListener
             }
             binding.layoutDetailMain.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
@@ -193,7 +203,7 @@ class DetailActivity : AppCompatActivity() {
                     loadCommentsPage(d.aid, reset = true)
                 }
                 .onFailure { err ->
-                    Toast.makeText(this@DetailActivity, "详情加载失败: ${err.message}", Toast.LENGTH_LONG).show()
+                    TvToast.show(this@DetailActivity, "详情加载失败: ${err.message}", 3200L)
                 }
         }
     }
@@ -219,55 +229,11 @@ class DetailActivity : AppCompatActivity() {
 
     private fun showCommentModal(comment: CommentItem) {
         val aid = detail?.aid ?: return
-        if (comment.images.isNotEmpty()) {
-            if (comment.replyCount <= 0) {
-                ImagePreviewDialog.show(this, comment.images)
-                return
-            }
-            TvDarkModal.showChoiceList(
-                context = this,
-                title = "评论操作",
-                items = listOf("🖼 查看评论图片 (${comment.images.size}张)", "💬 查看楼中楼回复 (${comment.replyCount}条)")
-            ) { which ->
-                if (which == 0) ImagePreviewDialog.show(this, comment.images)
-                else openDetailCommentModal(aid, comment)
-            }
+        if (comment.images.isNotEmpty() && comment.replyCount <= 0) {
+            ImagePreviewDialog.show(this, comment.images)
             return
         }
-        openDetailCommentModal(aid, comment)
-    }
-
-    private fun openDetailCommentModal(aid: Long, comment: CommentItem) {
-        lifecycleScope.launch {
-            val subReplies = if (comment.replyCount > 0) biliApi.fetchSubReplies(aid, comment.rpid) else emptyList()
-            val msg = buildString {
-                appendLine("${comment.author}：")
-                appendLine(comment.content)
-                if (subReplies.isNotEmpty()) {
-                    appendLine()
-                    appendLine("—— 楼中楼回复 ——")
-                    subReplies.forEach {
-                        appendLine()
-                        appendLine("${it.author} (赞 ${it.likes})：")
-                        appendLine(it.content)
-                    }
-                } else {
-                    appendLine()
-                    append("（暂无更多楼中楼回复）")
-                }
-            }
-            TvDarkModal.showMessage(
-                context = this@DetailActivity,
-                title = "评论与楼中楼",
-                message = msg,
-                positiveLabel = "点赞此评论"
-            ) {
-                lifecycleScope.launch {
-                    val ok = biliApi.likeComment(aid, comment.rpid)
-                    Toast.makeText(this@DetailActivity, if (ok) "评论点赞成功" else "请先登录", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
+        CommentThreadDialog.show(this, biliApi, aid, comment)
     }
 
     private fun showFavFolderPicker() {
@@ -276,7 +242,7 @@ class DetailActivity : AppCompatActivity() {
             runCatching { biliApi.fetchFavFolders() }
                 .onSuccess { folders ->
                     if (folders.isEmpty()) {
-                        Toast.makeText(this@DetailActivity, "未找到收藏夹", Toast.LENGTH_SHORT).show()
+                        TvToast.show(this@DetailActivity, "未找到收藏夹")
                         return@onSuccess
                     }
                     TvDarkModal.showChoiceList(
@@ -287,16 +253,12 @@ class DetailActivity : AppCompatActivity() {
                         val folder = folders[which]
                         lifecycleScope.launch {
                             val ok = biliApi.addVideoToFavFolder(aid, folder.id)
-                            Toast.makeText(
-                                this@DetailActivity,
-                                if (ok) "已收藏到「${folder.title}」" else "收藏失败",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            TvToast.show(this@DetailActivity, if (ok) "已收藏到「${folder.title}」" else "收藏失败")
                         }
                     }
                 }
                 .onFailure {
-                    Toast.makeText(this@DetailActivity, it.message ?: "请先登录", Toast.LENGTH_SHORT).show()
+                    TvToast.show(this@DetailActivity, it.message ?: "请先登录")
                 }
         }
     }
@@ -350,13 +312,17 @@ class DetailActivity : AppCompatActivity() {
         )
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BACK && binding.layoutDetailCommentsDrawer.visibility == View.VISIBLE) {
-            binding.layoutDetailCommentsDrawer.visibility = View.GONE
-            binding.layoutDetailMain.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-            binding.btnOpenComments.requestFocus()
-            return true
-        }
-        return super.onKeyDown(keyCode, event)
+    private fun setupBackNavigation() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (binding.layoutDetailCommentsDrawer.visibility == View.VISIBLE) {
+                    binding.layoutDetailCommentsDrawer.visibility = View.GONE
+                    binding.layoutDetailMain.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+                    binding.btnOpenComments.requestFocus()
+                } else {
+                    finish()
+                }
+            }
+        })
     }
 }

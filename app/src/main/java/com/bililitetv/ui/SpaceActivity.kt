@@ -69,9 +69,15 @@ class SpaceActivity : AppCompatActivity() {
             onLongClick = { item -> openDetail(item) },
             onNearEnd = { loadPage(reset = false) }
         )
-        binding.rvUpVideos.layoutManager = GridLayoutManager(this, 4)
+        binding.rvUpVideos.layoutManager = TvGridLayoutManager(this, 4)
         binding.rvUpVideos.adapter = adapter
 
+        binding.btnSpaceHome.setOnClickListener {
+            startActivity(Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            })
+            finish()
+        }
         binding.btnSortSpace.setOnClickListener {
             sortIndex = (sortIndex + 1) % sortOptions.size
             binding.btnSortSpace.text = "排序: ${sortOptions[sortIndex].second}"
@@ -85,13 +91,9 @@ class SpaceActivity : AppCompatActivity() {
                 if (ok) {
                     isFollowing = target
                     updateFollowButton()
-                    Toast.makeText(
-                        this@SpaceActivity,
-                        if (isFollowing) "已关注" else "已取消关注",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    TvToast.show(this@SpaceActivity, if (isFollowing) "已关注" else "已取消关注")
                 } else {
-                    Toast.makeText(this@SpaceActivity, "操作失败或未登录", Toast.LENGTH_SHORT).show()
+                    TvToast.show(this@SpaceActivity, "操作失败或未登录")
                 }
             }
         }
@@ -132,7 +134,16 @@ class SpaceActivity : AppCompatActivity() {
             runCatching { biliApi.fetchUpSpaceVideos(mid, page, sortOptions[sortIndex].first) }
                 .onSuccess { list ->
                     binding.tvSpaceStatus.text = "全部投稿"
-                    if (reset) adapter.submitNewList(list) else { if (list.isEmpty()) hasMore = false; adapter.appendItems(list) }
+                    if (reset) {
+                        adapter.submitNewList(list)
+                        binding.rvUpVideos.post {
+                            binding.rvUpVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                                ?: binding.btnFollowUp.requestFocus()
+                        }
+                    } else {
+                        if (list.isEmpty()) hasMore = false
+                        adapter.appendItems(list)
+                    }
                 }
                 .onFailure { err ->
                     if (reset) binding.tvSpaceStatus.text = "加载投稿失败: ${err.message}"

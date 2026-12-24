@@ -1,16 +1,70 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- Deep obsidian squircle background -->
+    <path android:pathData="M24,8 L84,8 C92.8,8 100,15.2 100,24 L100,84 C100,92.8 92.8,100 84,100 L24,100 C15.2,100 8,92.8 8,84 L8,24 C8,15.2 15.2,8 24,8 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="16"
+                android:startY="10"
+                android:endX="94"
+                android:endY="98"
+                android:type="linear">
+                <item android:offset="0" android:color="#1D2434" />
+                <item android:offset="0.55" android:color="#10141E" />
+                <item android:offset="1" android:color="#080A0F" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle top-left glass specular highlight -->
     <path
-        android:fillColor="#0E1117"
-        android:pathData="M0,0h108v108h-108z" />
+        android:fillColor="#16FFFFFF"
+        android:pathData="M24,9 L84,9 C92,9 99,16 99,24 L99,40 C78,48 44,50 9,38 L9,24 C9,16 16,9 24,9 Z" />
+
+    <!-- Fine metallic border -->
     <path
-        android:fillColor="#00AEEC"
-        android:pathData="M24,34h60a10,10 0 0,1 10,10v32a10,10 0 0,1 -10,10h-60a10,10 0 0,1 -10,-10v-32a10,10 0 0,1 10,-10z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#2EFFFFFF"
+        android:strokeWidth="1.2"
+        android:pathData="M24,8.6 L84,8.6 C92.5,8.6 99.4,15.5 99.4,24 L99.4,84 C99.4,92.5 92.5,99.4 84,99.4 L24,99.4 C15.5,99.4 8.6,92.5 8.6,84 L8.6,24 C8.6,15.5 15.5,8.6 24,8.6 Z" />
+
+    <!-- Minimalist twin antennas -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#F479A0"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.6"
+        android:pathData="M37,25 L45,34" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#F479A0"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.6"
+        android:pathData="M71,25 L63,34" />
+
+    <!-- Inner frosted cinema screen bezel -->
+    <path android:pathData="M29,34 L79,34 C84.5,34 89,38.5 89,44 L89,73 C89,78.5 84.5,83 79,83 L29,83 C23.5,83 19,78.5 19,73 L19,44 C19,38.5 23.5,34 29,34 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="19"
+                android:startY="34"
+                android:endX="89"
+                android:endY="83"
+                android:type="linear">
+                <item android:offset="0" android:color="#FF6B9D" />
+                <item android:offset="1" android:color="#D9467A" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Crisp pure-white rounded play glyph -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M46,48l22,12l-22,12z" />
+        android:pathData="M47,47.5 C47,45.8 48.9,44.8 50.3,45.7 L67.2,56.7 C68.5,57.5 68.5,59.5 67.2,60.3 L50.3,71.3 C48.9,72.2 47,71.2 47,69.5 Z" />
 </vector>

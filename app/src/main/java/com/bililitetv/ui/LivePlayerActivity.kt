@@ -8,8 +8,11 @@ import android.view.KeyEvent
 import android.view.View
 import android.widget.Toast
 import androidx.annotation.OptIn
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -74,6 +77,7 @@ class LivePlayerActivity : AppCompatActivity() {
 
         authStorage = BiliApp.authStorage
         biliApi = BiliApp.biliApi
+        setupBackNavigation()
 
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         anchorName = intent.getStringExtra(EXTRA_UNAME).orEmpty()
@@ -81,7 +85,14 @@ class LivePlayerActivity : AppCompatActivity() {
         binding.tvLiveMeta.text = "直播中 · 上键/菜单键切换画质与关注 · 返回键退出"
 
         val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
-        val exo = ExoPlayer.Builder(this, renderers).build()
+        val liveAudioAttrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+        val exo = ExoPlayer.Builder(this, renderers)
+            .setAudioAttributes(liveAudioAttrs, true)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
@@ -90,18 +101,34 @@ class LivePlayerActivity : AppCompatActivity() {
                 }
             }
 
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                binding.root.keepScreenOn = isPlaying
+                if (isPlaying) {
+                    binding.pbLiveLoading.visibility = View.GONE
+                    scheduleHideHud()
+                }
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 binding.pbLiveLoading.visibility = View.GONE
-                Toast.makeText(this@LivePlayerActivity, "直播流异常: ${error.message}", Toast.LENGTH_LONG).show()
+                TvToast.show(this@LivePlayerActivity, "直播流异常: ${error.message}", 3200L)
             }
         })
         player = exo
         binding.livePlayerView.player = exo
 
         binding.liveDanmakuView.configureStyle(
-            authStorage.danmakuTextSizeSp,
-            authStorage.danmakuAlpha,
-            authStorage.danmakuAreaRatio
+            sizeSp = authStorage.danmakuTextSizeSp,
+            alphaRatio = authStorage.danmakuAlpha,
+            displayAreaRatio = authStorage.danmakuAreaRatio,
+            speedFactor = authStorage.danmakuSpeedFactor,
+            maxOnScreen = authStorage.danmakuMaxCount,
+            strokeWidthPx = authStorage.danmakuStrokeWidth,
+            bold = authStorage.danmakuBold,
+            lineSpacing = authStorage.danmakuLineSpacing,
+            blockTop = authStorage.danmakuBlockTop,
+            blockBottom = authStorage.danmakuBlockBottom,
+            blockScroll = authStorage.danmakuBlockScroll
         )
         binding.liveDanmakuView.isDanmakuVisible = authStorage.danmakuEnabled
 
@@ -110,6 +137,7 @@ class LivePlayerActivity : AppCompatActivity() {
         }
         startLiveDanmaku(authStorage.dedeUserId.toLongOrNull() ?: 0L)
         loadLiveStream(currentLiveQn)
+        scheduleHideHud()
     }
 
     private fun scheduleHideHud() {
@@ -181,7 +209,7 @@ class LivePlayerActivity : AppCompatActivity() {
                 }
                 .onFailure { err ->
                     binding.pbLiveLoading.visibility = View.GONE
-                    Toast.makeText(this@LivePlayerActivity, "获取直播地址失败: ${err.message}", Toast.LENGTH_LONG).show()
+                    TvToast.show(this@LivePlayerActivity, "获取直播地址失败: ${err.message}", 3200L)
                 }
         }
     }
@@ -229,7 +257,7 @@ class LivePlayerActivity : AppCompatActivity() {
                     val next = !binding.liveDanmakuView.isDanmakuVisible
                     authStorage.danmakuEnabled = next
                     binding.liveDanmakuView.isDanmakuVisible = next
-                    Toast.makeText(this, if (next) "已开启直播弹幕" else "已关闭直播弹幕", Toast.LENGTH_SHORT).show()
+                    TvToast.show(this, if (next) "已开启直播弹幕" else "已关闭直播弹幕")
                 }
                 2 -> {
                     binding.layoutLiveHud.visibility = View.VISIBLE
@@ -237,15 +265,15 @@ class LivePlayerActivity : AppCompatActivity() {
                 }
                 3 -> {
                     if (anchorUid <= 0L) {
-                        Toast.makeText(this, "未获取到主播信息", Toast.LENGTH_SHORT).show()
+                        TvToast.show(this, "未获取到主播信息")
                     } else {
                         lifecycleScope.launch {
                             val target = !isFollowingAnchor
                             if (biliApi.modifyFollow(anchorUid, target)) {
                                 isFollowingAnchor = target
-                                Toast.makeText(this@LivePlayerActivity, if (target) "已关注 $anchorName" else "已取消关注", Toast.LENGTH_SHORT).show()
+                                TvToast.show(this@LivePlayerActivity, if (target) "已关注 $anchorName" else "已取消关注")
                             } else {
-                                Toast.makeText(this@LivePlayerActivity, "操作失败或未登录", Toast.LENGTH_SHORT).show()
+                                TvToast.show(this@LivePlayerActivity, "操作失败或未登录")
                             }
                         }
                     }
@@ -286,7 +314,17 @@ class LivePlayerActivity : AppCompatActivity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_DPAD_UP) {
             binding.layoutLiveHud.visibility = View.VISIBLE
+            scheduleHideHud()
             showLiveMenu()
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+            if (binding.layoutLiveHud.visibility == View.VISIBLE) {
+                binding.layoutLiveHud.visibility = View.GONE
+            } else {
+                binding.layoutLiveHud.visibility = View.VISIBLE
+                scheduleHideHud()
+            }
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
@@ -295,20 +333,66 @@ class LivePlayerActivity : AppCompatActivity() {
             player?.let { if (it.isPlaying) it.pause() else it.play() }
             return true
         }
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
-            val now = System.currentTimeMillis()
-            if (now - lastBackPressMs > 2000L) {
-                lastBackPressMs = now
-                Toast.makeText(this, "再按一次返回键退出直播间", Toast.LENGTH_SHORT).show()
-                return true
-            }
-        }
         return super.onKeyDown(keyCode, event)
+    }
+
+    private fun setupBackNavigation() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (binding.layoutLiveHud.visibility == View.VISIBLE) {
+                    binding.layoutLiveHud.visibility = View.GONE
+                    return
+                }
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressMs > 2000L) {
+                    lastBackPressMs = now
+                    TvToast.show(this@LivePlayerActivity, "再按一次返回键退出直播间")
+                } else {
+                    releaseLivePlayerSilently()
+                    finish()
+                }
+            }
+        })
+    }
+
+    private fun releaseLivePlayerSilently() {
+        binding.root.keepScreenOn = false
+        val exo = player ?: return
+        player = null
+        runCatching {
+            exo.volume = 0f
+            exo.playWhenReady = false
+            exo.pause()
+            exo.stop()
+            exo.clearMediaItems()
+        }
+        binding.livePlayerView.player = null
+        runCatching { exo.release() }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (isFinishing) releaseLivePlayerSilently()
+    }
+
+    private var wasLivePlayingBeforeStop = false
+
+    override fun onStart() {
+        super.onStart()
+        if (wasLivePlayingBeforeStop && !isFinishing) {
+            wasLivePlayingBeforeStop = false
+            player?.play()
+        }
     }
 
     override fun onStop() {
         super.onStop()
-        player?.pause()
+        if (isFinishing) {
+            releaseLivePlayerSilently()
+        } else {
+            wasLivePlayingBeforeStop = player?.isPlaying == true
+            player?.pause()
+        }
     }
 
     override fun onDestroy() {
@@ -316,9 +400,7 @@ class LivePlayerActivity : AppCompatActivity() {
         dmTickJob?.cancel()
         liveDanmakuClient?.disconnect()
         liveDanmakuClient = null
-        binding.livePlayerView.player = null
-        player?.release()
-        player = null
+        releaseLivePlayerSilently()
         super.onDestroy()
     }
 }

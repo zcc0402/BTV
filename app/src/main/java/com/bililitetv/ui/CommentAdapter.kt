@@ -55,6 +55,29 @@ class CommentAdapter(
             holder.binding.layoutCommentImages.visibility = View.GONE
         }
 
+        val previews = item.previewReplies
+        if (previews.isNotEmpty() || item.replyCount > 0) {
+            holder.binding.layoutPreviewReplies.visibility = View.VISIBLE
+            val p1 = previews.getOrNull(0)
+            if (p1 != null) {
+                holder.binding.tvPreviewReply1.visibility = View.VISIBLE
+                holder.binding.tvPreviewReply1.text = "${p1.author}：${p1.content}"
+            } else {
+                holder.binding.tvPreviewReply1.visibility = View.GONE
+            }
+            val p2 = previews.getOrNull(1)
+            if (p2 != null) {
+                holder.binding.tvPreviewReply2.visibility = View.VISIBLE
+                holder.binding.tvPreviewReply2.text = "${p2.author}：${p2.content}"
+            } else {
+                holder.binding.tvPreviewReply2.visibility = View.GONE
+            }
+            val count = item.replyCount.coerceAtLeast(previews.size)
+            holder.binding.tvPreviewMore.text = "💬 共 $count 条回复 · 按确认展开楼中楼 ›"
+        } else {
+            holder.binding.layoutPreviewReplies.visibility = View.GONE
+        }
+
         holder.binding.root.setOnClickListener { onCommentClick(item) }
         if (position >= items.size - 4) {
             onNearEnd()

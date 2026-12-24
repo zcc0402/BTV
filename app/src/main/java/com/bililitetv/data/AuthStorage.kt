@@ -105,6 +105,36 @@ class AuthStorage(context: Context) {
         get() = prefs.getBoolean("subtitle_enabled", true)
         set(value) = prefs.edit().putBoolean("subtitle_enabled", value).apply()
 
+    // 0 = 智能开启(人工CC优先, 外语自动开AI中字, 普通中文不叠AI字), 1 = 总是开启(含AI), 2 = 仅人工CC, 3 = 默认关闭
+    var subtitleAutoMode: Int
+        get() = prefs.getInt("subtitle_auto_mode", if (subtitleEnabled) 0 else 3)
+        set(value) {
+            prefs.edit()
+                .putInt("subtitle_auto_mode", value)
+                .putBoolean("subtitle_enabled", value != 3)
+                .apply()
+        }
+
+    fun subtitleAutoModeLabel(): String = when (subtitleAutoMode) {
+        0 -> "智能（人工CC优先 · 外语自动开AI）"
+        1 -> "总是自动开启（含 AI 字幕）"
+        2 -> "仅开启人工 CC 字幕"
+        else -> "默认关闭"
+    }
+
+    fun cycleSubtitleAutoMode(): Int {
+        subtitleAutoMode = (subtitleAutoMode + 1) % 4
+        return subtitleAutoMode
+    }
+
+    var rememberPlaybackSpeed: Boolean
+        get() = prefs.getBoolean("remember_playback_speed", false)
+        set(value) = prefs.edit().putBoolean("remember_playback_speed", value).apply()
+
+    var lastPlaybackSpeed: Float
+        get() = prefs.getFloat("last_playback_speed", 1.0f)
+        set(value) = prefs.edit().putFloat("last_playback_speed", value).apply()
+
     // 0 = 连播下一集/相关, 1 = 单集循环, 2 = 播完暂停
     var playEndMode: Int
         get() = prefs.getInt("play_end_mode", if (autoPlayRelated) 0 else 2)
@@ -131,6 +161,181 @@ class AuthStorage(context: Context) {
     var danmakuCloudBlockEnabled: Boolean
         get() = prefs.getBoolean("danmaku_cloud_block_enabled", true)
         set(value) = prefs.edit().putBoolean("danmaku_cloud_block_enabled", value).apply()
+
+    // 0.7f=慢, 1.0f=正常, 1.3f=快, 1.6f=极速
+    var danmakuSpeedFactor: Float
+        get() = prefs.getFloat("danmaku_speed_factor", 1.0f)
+        set(value) = prefs.edit().putFloat("danmaku_speed_factor", value).apply()
+
+    // 15=稀疏, 30=适中, 45=标准, 80=密集
+    var danmakuMaxCount: Int
+        get() = prefs.getInt("danmaku_max_count", 45)
+        set(value) = prefs.edit().putInt("danmaku_max_count", value).apply()
+
+    // 1.5f=细, 3.0f=标准, 4.5f=粗
+    var danmakuStrokeWidth: Float
+        get() = prefs.getFloat("danmaku_stroke_width", 3.0f)
+        set(value) = prefs.edit().putFloat("danmaku_stroke_width", value).apply()
+
+    var danmakuBold: Boolean
+        get() = prefs.getBoolean("danmaku_bold", true)
+        set(value) = prefs.edit().putBoolean("danmaku_bold", value).apply()
+
+    // 1.15f=紧凑, 1.32f=标准, 1.55f=宽松
+    var danmakuLineSpacing: Float
+        get() = prefs.getFloat("danmaku_line_spacing", 1.32f)
+        set(value) = prefs.edit().putFloat("danmaku_line_spacing", value).apply()
+
+    var danmakuBlockTop: Boolean
+        get() = prefs.getBoolean("danmaku_block_top", false)
+        set(value) = prefs.edit().putBoolean("danmaku_block_top", value).apply()
+
+    var danmakuBlockBottom: Boolean
+        get() = prefs.getBoolean("danmaku_block_bottom", false)
+        set(value) = prefs.edit().putBoolean("danmaku_block_bottom", value).apply()
+
+    var danmakuBlockScroll: Boolean
+        get() = prefs.getBoolean("danmaku_block_scroll", false)
+        set(value) = prefs.edit().putBoolean("danmaku_block_scroll", value).apply()
+
+    var hoverPreviewEnabled: Boolean
+        get() = prefs.getBoolean("hover_preview_enabled", true)
+        set(value) = prefs.edit().putBoolean("hover_preview_enabled", value).apply()
+
+    var upNextCountdownEnabled: Boolean
+        get() = prefs.getBoolean("up_next_countdown_enabled", true)
+        set(value) = prefs.edit().putBoolean("up_next_countdown_enabled", value).apply()
+
+    var showOnlineWatchingEnabled: Boolean
+        get() = prefs.getBoolean("show_online_watching_enabled", true)
+        set(value) = prefs.edit().putBoolean("show_online_watching_enabled", value).apply()
+
+    var showChapterMarkersEnabled: Boolean
+        get() = prefs.getBoolean("show_chapter_markers_enabled", true)
+        set(value) = prefs.edit().putBoolean("show_chapter_markers_enabled", value).apply()
+
+    var ambientBackdropEnabled: Boolean
+        get() = prefs.getBoolean("ambient_backdrop_enabled", true)
+        set(value) = prefs.edit().putBoolean("ambient_backdrop_enabled", value).apply()
+
+    var autoRefreshRecommendOnSwitch: Boolean
+        get() = prefs.getBoolean("auto_refresh_recommend_on_switch", false)
+        set(value) = prefs.edit().putBoolean("auto_refresh_recommend_on_switch", value).apply()
+
+    var showClockEnabled: Boolean
+        get() = prefs.getBoolean("show_clock_enabled", true)
+        set(value) = prefs.edit().putBoolean("show_clock_enabled", value).apply()
+
+    var miniProgressBarEnabled: Boolean
+        get() = prefs.getBoolean("mini_progress_bar_enabled", true)
+        set(value) = prefs.edit().putBoolean("mini_progress_bar_enabled", value).apply()
+
+    // 0 = 深黑, 1 = 高级灰, 2 = 蓝灰
+    var homeThemeMode: Int
+        get() = prefs.getInt("home_theme_mode", 0)
+        set(value) = prefs.edit().putInt("home_theme_mode", value.coerceIn(0, 2)).apply()
+
+    fun homeThemeLabel(): String = when (homeThemeMode) {
+        1 -> "高级灰"
+        2 -> "深海蓝灰"
+        else -> "深邃炭黑（默认）"
+    }
+
+    fun cycleHomeThemeMode(): Int {
+        homeThemeMode = (homeThemeMode + 1) % 3
+        return homeThemeMode
+    }
+
+    fun homeThemeDrawableRes(): Int = when (homeThemeMode) {
+        1 -> com.bililitetv.R.drawable.bg_theme_graphite
+        2 -> com.bililitetv.R.drawable.bg_theme_slate
+        else -> com.bililitetv.R.drawable.apple_ambient_bg
+    }
+
+    var blurEffectEnabled: Boolean
+        get() = prefs.getBoolean("blur_effect_enabled", true)
+        set(value) = prefs.edit().putBoolean("blur_effect_enabled", value).apply()
+
+    var blockedTitleKeywords: String
+        get() = prefs.getString("blocked_title_keywords", "").orEmpty()
+        set(value) = prefs.edit().putString("blocked_title_keywords", value).apply()
+
+    fun getBlockedTitleKeywordList(): List<String> =
+        blockedTitleKeywords.split(",", "，", "\n").map { it.trim() }.filter { it.isNotEmpty() }
+
+    fun addBlockedTitleKeyword(kw: String) {
+        val clean = kw.trim()
+        if (clean.isEmpty()) return
+        val cur = getBlockedTitleKeywordList().toMutableList()
+        if (cur.none { it.equals(clean, ignoreCase = true) }) {
+            cur.add(clean)
+            blockedTitleKeywords = cur.joinToString(",")
+        }
+    }
+
+    fun clearBlockedTitleKeywords() {
+        blockedTitleKeywords = ""
+    }
+
+    private var hiddenPartitionRids: Set<Int>
+        get() = prefs.getString("hidden_partition_rids", "").orEmpty()
+            .split(",").mapNotNull { it.trim().toIntOrNull() }.toSet()
+        set(value) = prefs.edit().putString("hidden_partition_rids", value.joinToString(",")).apply()
+
+    private var pinnedPartitionRids: List<Int>
+        get() = prefs.getString("pinned_partition_rids", "").orEmpty()
+            .split(",").mapNotNull { it.trim().toIntOrNull() }
+        set(value) = prefs.edit().putString("pinned_partition_rids", value.joinToString(",")).apply()
+
+    fun isPartitionHidden(rid: Int): Boolean = rid in hiddenPartitionRids
+
+    fun togglePartitionHidden(rid: Int): Boolean {
+        val cur = hiddenPartitionRids.toMutableSet()
+        return if (rid in cur) {
+            cur.remove(rid)
+            hiddenPartitionRids = cur
+            false
+        } else {
+            // Keep at least 1 partition enabled
+            if (cur.size >= PartitionCatalog.items.size - 1) return false
+            cur.add(rid)
+            hiddenPartitionRids = cur
+            true
+        }
+    }
+
+    fun pinPartitionFirst(rid: Int) {
+        val cur = pinnedPartitionRids.toMutableList()
+        cur.remove(rid)
+        cur.add(0, rid)
+        pinnedPartitionRids = cur
+        val hidden = hiddenPartitionRids.toMutableSet()
+        if (hidden.remove(rid)) hiddenPartitionRids = hidden
+    }
+
+    fun resetDiscoverPartitions() {
+        hiddenPartitionRids = emptySet()
+        pinnedPartitionRids = emptyList()
+    }
+
+    fun getEnabledDiscoverPartitions(): List<PartitionItem> {
+        val hidden = hiddenPartitionRids
+        val pinned = pinnedPartitionRids
+        val all = PartitionCatalog.items
+        val ordered = buildList {
+            for (rid in pinned) {
+                all.firstOrNull { it.rid == rid && it.rid !in hidden }?.let { add(it) }
+            }
+            for (item in all) {
+                if (item.rid !in hidden && none { it.rid == item.rid }) add(item)
+            }
+        }
+        return ordered.ifEmpty { listOf(all.first()) }
+    }
+
+    var overscanSafeMarginEnabled: Boolean
+        get() = prefs.getBoolean("overscan_safe_margin_enabled", false)
+        set(value) = prefs.edit().putBoolean("overscan_safe_margin_enabled", value).apply()
 
     // 0 = 自动, 1 = IPv4 优先, 2 = 仅 IPv4
     var ipPreference: Int

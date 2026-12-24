@@ -56,7 +56,8 @@ data class CommentItem(
     val isTop: Boolean = false,
     val upLiked: Boolean = false,
     val ctimeSec: Long = 0L,
-    val images: List<CommentImage> = emptyList()
+    val images: List<CommentImage> = emptyList(),
+    val previewReplies: List<CommentItem> = emptyList()
 )
 
 data class CommentPageResult(
@@ -73,6 +74,11 @@ data class FavFolder(
     val isSeason: Boolean = false
 )
 
+data class AudioTrackOption(
+    val label: String,
+    val urls: List<String>
+)
+
 data class PlayStreamInfo(
     val videoUrls: List<String>,
     val audioUrls: List<String>,
@@ -80,7 +86,9 @@ data class PlayStreamInfo(
     val qualityLabel: String,
     val actualQn: Int,
     val availableQns: List<Int>,
-    val isDash: Boolean
+    val isDash: Boolean,
+    val audioTracks: List<AudioTrackOption> = emptyList(),
+    val activeAudioIndex: Int = 0
 )
 
 class AuthExpiredException(message: String) : IllegalStateException(message)

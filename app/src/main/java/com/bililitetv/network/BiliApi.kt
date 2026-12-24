@@ -134,7 +134,9 @@ class BiliApi(
                             coverUrl = normalizeUrl(obj.optString("pic")),
                             author = obj.optJSONObject("owner")?.optString("name").orEmpty(),
                             durationSec = obj.optInt("duration", 0),
-                            viewCount = obj.optJSONObject("stat")?.optLong("view", 0L) ?: 0L
+                            viewCount = obj.optJSONObject("stat")?.optLong("view", 0L) ?: 0L,
+                            upMid = obj.optJSONObject("owner")?.optLong("mid", 0L) ?: 0L,
+                            avatarUrl = normalizeUrl(obj.optJSONObject("owner")?.optString("face").orEmpty())
                         )
                     )
                 }
@@ -180,7 +182,8 @@ class BiliApi(
                 for (i in 0 until arr.length()) {
                     val item = arr.optJSONObject(i) ?: continue
                     val modules = item.optJSONObject("modules") ?: continue
-                    val author = modules.optJSONObject("module_author")?.optString("name").orEmpty()
+                    val authorObj = modules.optJSONObject("module_author")
+                    val author = authorObj?.optString("name").orEmpty()
                     val archive = modules.optJSONObject("module_dynamic")
                         ?.optJSONObject("major")
                         ?.optJSONObject("archive") ?: continue
@@ -195,7 +198,9 @@ class BiliApi(
                             coverUrl = normalizeUrl(archive.optString("cover")),
                             author = author,
                             durationSec = parseDurationText(archive.optString("duration_text")),
-                            viewCount = parseChineseCount(archive.optJSONObject("stat")?.optString("play").orEmpty())
+                            viewCount = parseChineseCount(archive.optJSONObject("stat")?.optString("play").orEmpty()),
+                            upMid = authorObj?.optLong("mid", 0L) ?: 0L,
+                            avatarUrl = normalizeUrl(authorObj?.optString("face").orEmpty())
                         )
                     )
                 }
@@ -230,7 +235,9 @@ class BiliApi(
                             author = obj.optString("author_name"),
                             durationSec = obj.optInt("duration", 0),
                             viewCount = 0L,
-                            progressSec = obj.optInt("progress", 0).coerceAtLeast(0)
+                            progressSec = obj.optInt("progress", 0).let { if (it < 0) -1 else it },
+                            upMid = obj.optLong("author_mid", 0L),
+                            avatarUrl = normalizeUrl(obj.optString("author_face"))
                         )
                     )
                 }
@@ -265,7 +272,9 @@ class BiliApi(
                         author = obj.optJSONObject("owner")?.optString("name").orEmpty(),
                         durationSec = obj.optInt("duration", 0),
                         viewCount = obj.optJSONObject("stat")?.optLong("view", 0L) ?: 0L,
-                        progressSec = obj.optInt("progress", 0).coerceAtLeast(0)
+                        progressSec = obj.optInt("progress", 0).coerceAtLeast(0),
+                        upMid = obj.optJSONObject("owner")?.optLong("mid", 0L) ?: 0L,
+                        avatarUrl = normalizeUrl(obj.optJSONObject("owner")?.optString("face").orEmpty())
                     )
                 )
             }
@@ -392,7 +401,9 @@ class BiliApi(
                             coverUrl = normalizeUrl(obj.optString("cover")),
                             author = obj.optJSONObject("upper")?.optString("name").orEmpty(),
                             durationSec = obj.optInt("duration", 0),
-                            viewCount = obj.optJSONObject("cnt_info")?.optLong("play", 0L) ?: 0L
+                            viewCount = obj.optJSONObject("cnt_info")?.optLong("play", 0L) ?: 0L,
+                            upMid = obj.optJSONObject("upper")?.optLong("mid", 0L) ?: 0L,
+                            avatarUrl = normalizeUrl(obj.optJSONObject("upper")?.optString("face").orEmpty())
                         )
                     )
                 }
@@ -528,7 +539,9 @@ class BiliApi(
                             coverUrl = normalizeUrl(obj.optString("pic")),
                             author = obj.optJSONObject("owner")?.optString("name").orEmpty(),
                             durationSec = obj.optInt("duration", 0),
-                            viewCount = obj.optJSONObject("stat")?.optLong("view", 0L) ?: 0L
+                            viewCount = obj.optJSONObject("stat")?.optLong("view", 0L) ?: 0L,
+                            upMid = obj.optJSONObject("owner")?.optLong("mid", 0L) ?: 0L,
+                            avatarUrl = normalizeUrl(obj.optJSONObject("owner")?.optString("face").orEmpty())
                         )
                     )
                 }
@@ -678,6 +691,7 @@ class BiliApi(
                         var bestVideo: JSONObject? = null
                         var bestScore = Long.MIN_VALUE
                         var bestBandwidth = -1L
+                        val playableQns = linkedSetOf<Int>()
 
                         for (i in 0 until videos.length()) {
                             val v = videos.optJSONObject(i) ?: continue
@@ -691,6 +705,7 @@ class BiliApi(
                             if (isDvStream && !canDv) continue
                             if (codecId == 13 && !canAv1) continue
                             if (codecId == 12 && !canHevc) continue
+                            if (id > 0) playableQns.add(id)
 
                             val qnScore = if (id <= targetQn) id * 100L else (targetQn - (id - targetQn)) * 50L
                             val codecBonus = when {
@@ -733,13 +748,28 @@ class BiliApi(
                         val chosenAudio = if (authStorage.preferDolbyAudio) {
                             when {
                                 dolbyAudio != null && actualQn >= 125 -> dolbyAudio
-                                flacAudio != null && actualQn >= 120 -> flacAudio
+                                flacAudio != null -> flacAudio
                                 else -> bestAac ?: audios?.optJSONObject(0)
                             }
                         } else {
                             bestAac ?: audios?.optJSONObject(0)
                         }
+                        val audioTracks = mutableListOf<com.bililitetv.model.AudioTrackOption>()
+                        val dolbyUrls = collectStreamUrls(dolbyAudio)
+                        if (dolbyUrls.isNotEmpty()) {
+                            audioTracks.add(com.bililitetv.model.AudioTrackOption("杜比全景声 (E-AC-3)", dolbyUrls))
+                        }
+                        val flacUrls = collectStreamUrls(flacAudio)
+                        if (flacUrls.isNotEmpty()) {
+                            audioTracks.add(com.bililitetv.model.AudioTrackOption("Hi-Res 无损 (FLAC)", flacUrls))
+                        }
+                        if (aacFallbackUrls.isNotEmpty()) {
+                            val bwKbps = (bestAudioBw / 1000L).coerceAtLeast(0L)
+                            val aacLabel = if (bwKbps > 0L) "标准立体声 AAC (${bwKbps}k)" else "标准立体声 AAC"
+                            audioTracks.add(com.bililitetv.model.AudioTrackOption(aacLabel, aacFallbackUrls))
+                        }
                         val audioUrls = collectStreamUrls(chosenAudio)
+                        val activeAudioIndex = audioTracks.indexOfFirst { it.urls == audioUrls }.coerceAtLeast(0)
                         val fallbackAudioUrls = if (chosenAudio !== bestAac && aacFallbackUrls.isNotEmpty()) {
                             aacFallbackUrls
                         } else {
@@ -766,8 +796,10 @@ class BiliApi(
                                 fallbackAudioUrls = fallbackAudioUrls,
                                 qualityLabel = displayLabel,
                                 actualQn = actualQn,
-                                availableQns = acceptQns.distinct().sortedDescending(),
-                                isDash = true
+                                availableQns = (if (playableQns.isNotEmpty()) playableQns.toList() else acceptQns).distinct().sortedDescending(),
+                                isDash = true,
+                                audioTracks = audioTracks,
+                                activeAudioIndex = activeAudioIndex
                             )
                         }
                     }
@@ -1037,14 +1069,7 @@ class BiliApi(
                     val out = mutableListOf<CommentItem>()
                     for (i in 0 until arr.length()) {
                         val obj = arr.optJSONObject(i) ?: continue
-                        out.add(
-                            CommentItem(
-                                rpid = obj.optLong("rpid", 0L),
-                                author = obj.optJSONObject("member")?.optString("uname").orEmpty(),
-                                content = obj.optJSONObject("content")?.optString("message").orEmpty(),
-                                likes = obj.optInt("like", 0)
-                            )
-                        )
+                        out.add(parseCommentObj(obj, isTop = false, parsePreviews = false))
                     }
                     out
                 }
@@ -1170,6 +1195,7 @@ class BiliApi(
                             title = obj.optString("title"),
                             coverUrl = normalizeUrl(obj.optString("pic")),
                             author = obj.optString("author"),
+                            upMid = mid,
                             durationSec = parseDurationText(obj.optString("length")),
                             viewCount = obj.optLong("play", 0L)
                         )
@@ -1207,7 +1233,9 @@ class BiliApi(
                             author = obj.optString("uname"),
                             durationSec = 0,
                             viewCount = obj.optLong("online", 0L),
-                            roomId = roomId
+                            roomId = roomId,
+                            upMid = obj.optLong("uid", 0L),
+                            avatarUrl = normalizeUrl(obj.optString("face"))
                         )
                     )
                 }
@@ -1647,7 +1675,8 @@ class BiliApi(
                                     author = "UP 主 · 粉丝 ${o.optLong("fans")}",
                                     durationSec = 0,
                                     viewCount = o.optLong("fans"),
-                                    upMid = mid
+                                    upMid = mid,
+                                    avatarUrl = normalizeUrl(o.optString("upic"))
                                 )
                             )
                         }
@@ -1666,7 +1695,8 @@ class BiliApi(
                                     durationSec = 0,
                                     viewCount = o.optLong("online"),
                                     roomId = rid,
-                                    upMid = o.optLong("uid")
+                                    upMid = o.optLong("uid"),
+                                    avatarUrl = normalizeUrl(o.optString("uface"))
                                 )
                             )
                         }
@@ -1754,7 +1784,11 @@ class BiliApi(
         }
 
     
-    private fun parseCommentObj(obj: JSONObject, isTop: Boolean): CommentItem {
+    private fun parseCommentObj(
+        obj: JSONObject,
+        isTop: Boolean,
+        parsePreviews: Boolean = true
+    ): CommentItem {
         val contentObj = obj.optJSONObject("content")
         val picsArr = contentObj?.optJSONArray("pictures")
         val pics = mutableListOf<CommentImage>()
@@ -1767,6 +1801,18 @@ class BiliApi(
                 }
             }
         }
+        val previews = mutableListOf<CommentItem>()
+        if (parsePreviews) {
+            val subArr = obj.optJSONArray("replies")
+            if (subArr != null) {
+                val limit = minOf(subArr.length(), 2)
+                for (i in 0 until limit) {
+                    subArr.optJSONObject(i)?.let { sub ->
+                        previews.add(parseCommentObj(sub, isTop = false, parsePreviews = false))
+                    }
+                }
+            }
+        }
         return CommentItem(
             rpid = obj.optLong("rpid", 0L),
             author = obj.optJSONObject("member")?.optString("uname").orEmpty(),
@@ -1776,7 +1822,8 @@ class BiliApi(
             isTop = isTop,
             upLiked = obj.optJSONObject("up_action")?.optBoolean("like", false) == true,
             ctimeSec = obj.optLong("ctime", 0L),
-            images = pics
+            images = pics,
+            previewReplies = previews
         )
     }
 

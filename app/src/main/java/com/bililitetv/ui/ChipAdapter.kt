@@ -9,10 +9,21 @@ class ChipAdapter(
     private val onClick: (Int, String) -> Unit
 ) : RecyclerView.Adapter<ChipAdapter.ChipHolder>() {
 
+    companion object {
+        private const val PAYLOAD_SELECT = "payload_select"
+    }
+
     private val labels = mutableListOf<String>()
     private var selectedPos = -1
 
+    init {
+        setHasStableIds(true)
+    }
+
+    override fun getItemId(position: Int): Long = position.toLong()
+
     fun submit(list: List<String>, selected: Int = -1) {
+        if (labels == list && selectedPos == selected) return
         labels.clear()
         labels.addAll(list)
         selectedPos = selected
@@ -20,8 +31,11 @@ class ChipAdapter(
     }
 
     fun setSelected(pos: Int) {
+        if (pos == selectedPos) return
+        val prev = selectedPos
         selectedPos = pos
-        notifyDataSetChanged()
+        if (prev in labels.indices) notifyItemChanged(prev, PAYLOAD_SELECT)
+        if (pos in labels.indices) notifyItemChanged(pos, PAYLOAD_SELECT)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ChipHolder {
@@ -33,6 +47,14 @@ class ChipAdapter(
         holder.bind(position, labels[position], position == selectedPos)
     }
 
+    override fun onBindViewHolder(holder: ChipHolder, position: Int, payloads: MutableList<Any>) {
+        if (payloads.contains(PAYLOAD_SELECT)) {
+            holder.bindSelectionOnly(position == selectedPos)
+        } else {
+            super.onBindViewHolder(holder, position, payloads)
+        }
+    }
+
     override fun getItemCount(): Int = labels.size
 
     inner class ChipHolder(
@@ -42,6 +64,10 @@ class ChipAdapter(
             binding.tvChip.text = text
             binding.tvChip.isSelected = isSelected
             binding.tvChip.setOnClickListener { onClick(pos, text) }
+        }
+
+        fun bindSelectionOnly(isSelected: Boolean) {
+            binding.tvChip.isSelected = isSelected
         }
     }
 }

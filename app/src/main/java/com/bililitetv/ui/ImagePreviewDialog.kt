@@ -16,6 +16,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import coil.load
 import coil.size.Precision
+import com.bililitetv.R
 import com.bililitetv.model.CommentImage
 
 /**
@@ -63,16 +64,17 @@ object ImagePreviewDialog {
         root.addView(scrollView)
 
         val progressBar = ProgressBar(context).apply {
+            indeterminateDrawable = context.getDrawable(R.drawable.tv_spinner_ring)
             layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
+                (38 * context.resources.displayMetrics.density).toInt(),
+                (38 * context.resources.displayMetrics.density).toInt(),
                 Gravity.CENTER
             )
         }
         root.addView(progressBar)
 
         val hud = TextView(context).apply {
-            setBackgroundColor(Color.parseColor("#B8101622"))
+            setBackgroundResource(R.drawable.toast_pill_bg)
             setTextColor(Color.WHITE)
             textSize = 13f
             setPadding(24, 12, 24, 12)

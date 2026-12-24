@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/tv_bg"
+    android:background="@drawable/apple_ambient_bg"
     android:gravity="center"
     android:orientation="vertical"
     android:padding="28dp">
@@ -19,7 +19,7 @@
         android:layout_width="244dp"
         android:layout_height="244dp"
         android:layout_marginTop="20dp"
-        android:background="#FFFFFF"
+        android:background="@drawable/qr_card_bg"
         android:padding="10dp">
 
         <ImageView

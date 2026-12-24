@@ -11,7 +11,7 @@ import android.view.View
 import com.bililitetv.model.DanmakuItem
 
 /**
- * Lightweight 60fps native Android View danmaku renderer (scrolling + top/bottom fixed).
+ * Lightweight 60fps native Android View danmaku renderer with rich TV customization.
  */
 class DanmakuOverlayView @JvmOverloads constructor(
     context: Context,
@@ -53,17 +53,55 @@ class DanmakuOverlayView @JvmOverloads constructor(
 
     var areaRatio: Float = 0.5f
     var playbackSpeed: Float = 1.0f
+    private var speedFactor: Float = 1.0f
+    private var maxOnScreen: Int = 45
+    private var lineSpacingFactor: Float = 1.32f
+    private var blockTop: Boolean = false
+    private var blockBottom: Boolean = false
+    private var blockScroll: Boolean = false
 
-    fun configureStyle(sizeSp: Float, alphaRatio: Float, displayAreaRatio: Float) {
+    fun configureStyle(
+        sizeSp: Float,
+        alphaRatio: Float,
+        displayAreaRatio: Float,
+        speedFactor: Float = this.speedFactor,
+        maxOnScreen: Int = this.maxOnScreen,
+        strokeWidthPx: Float = strokePaint.strokeWidth,
+        bold: Boolean = true,
+        lineSpacing: Float = this.lineSpacingFactor,
+        blockTop: Boolean = this.blockTop,
+        blockBottom: Boolean = this.blockBottom,
+        blockScroll: Boolean = this.blockScroll
+    ) {
         val px = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_SP,
             sizeSp,
             resources.displayMetrics
         )
+        val tf = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        textPaint.typeface = tf
+        strokePaint.typeface = tf
         textPaint.textSize = px
         strokePaint.textSize = px
+        strokePaint.strokeWidth = strokeWidthPx.coerceIn(1f, 8f)
         alpha = alphaRatio.coerceIn(0.2f, 1.0f)
         areaRatio = displayAreaRatio.coerceIn(0.25f, 1.0f)
+        this.speedFactor = speedFactor.coerceIn(0.5f, 2.0f)
+        this.maxOnScreen = maxOnScreen.coerceIn(10, 100)
+        this.lineSpacingFactor = lineSpacing.coerceIn(1.05f, 1.8f)
+        this.blockTop = blockTop
+        this.blockBottom = blockBottom
+        this.blockScroll = blockScroll
+        if (blockTop || blockBottom || blockScroll) {
+            active.removeAll { isModeBlocked(it.item.mode) }
+        }
+        invalidate()
+    }
+
+    private fun isModeBlocked(mode: Int): Boolean = when (mode) {
+        5 -> blockTop
+        4 -> blockBottom
+        else -> blockScroll
     }
 
     fun setDanmakuList(items: List<DanmakuItem>) {
@@ -74,7 +112,6 @@ class DanmakuOverlayView @JvmOverloads constructor(
         invalidate()
     }
 
-
     fun updateDanmakuListKeepActive(items: List<DanmakuItem>, positionSec: Double) {
         allItems = items
         nextIndex = allItems.indexOfFirst { it.timeSec >= positionSec }.let {
@@ -83,13 +120,14 @@ class DanmakuOverlayView @JvmOverloads constructor(
     }
 
     fun pushLiveDanmaku(item: DanmakuItem) {
-        if (!isDanmakuVisible || width <= 0 || height <= 0 || active.size >= 45) return
-        val lineHeight = textPaint.textSize * 1.32f
+        if (!isDanmakuVisible || width <= 0 || height <= 0 || active.size >= maxOnScreen) return
+        if (isModeBlocked(item.mode)) return
+        val lineHeight = textPaint.textSize * lineSpacingFactor
         val maxRows = ((height * areaRatio) / lineHeight).toInt().coerceAtLeast(3)
         val tw = textPaint.measureText(item.text)
         val row = pickAvailableRow(item.mode, maxRows)
         if (row >= 0) {
-            val durationSec = 7.5f
+            val durationSec = 7.5f / speedFactor
             active.add(
                 ActiveDanmaku(
                     item = item,
@@ -116,7 +154,6 @@ class DanmakuOverlayView @JvmOverloads constructor(
     fun updatePlayback(positionSec: Double, isPlaying: Boolean) {
         if (!isDanmakuVisible || width <= 0 || height <= 0) return
 
-        // Detect seek jump
         if (kotlin.math.abs(positionSec - lastPositionSec) > 2.5) {
             onSeekTo(positionSec)
         }
@@ -128,14 +165,14 @@ class DanmakuOverlayView @JvmOverloads constructor(
 
         if (!isPlaying) return
 
-        // Emit new danmaku up to current time
-        val lineHeight = textPaint.textSize * 1.32f
+        val lineHeight = textPaint.textSize * lineSpacingFactor
         val maxRows = ((height * areaRatio) / lineHeight).toInt().coerceAtLeast(3)
 
         while (nextIndex < allItems.size && allItems[nextIndex].timeSec <= positionSec) {
             val item = allItems[nextIndex]
             nextIndex++
-            if (positionSec - item.timeSec > 1.0 || active.size >= 45) continue
+            if (positionSec - item.timeSec > 1.0 || active.size >= maxOnScreen) continue
+            if (isModeBlocked(item.mode)) continue
 
             val tw = textPaint.measureText(item.text)
             val row = pickAvailableRow(item.mode, maxRows)
@@ -148,11 +185,11 @@ class DanmakuOverlayView @JvmOverloads constructor(
                             textWidth = tw,
                             x = (width - tw) / 2f,
                             speedPxPerSec = 0f,
-                            remainingSec = 3.6f
+                            remainingSec = 3.6f / speedFactor.coerceAtMost(1.3f)
                         )
                     )
                 } else {
-                    val durationSec = 7.5f
+                    val durationSec = 7.5f / speedFactor
                     val speed = (width + tw) / durationSec
                     active.add(
                         ActiveDanmaku(
@@ -198,7 +235,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (!isDanmakuVisible || active.isEmpty()) return
-        val lineHeight = textPaint.textSize * 1.32f
+        val lineHeight = textPaint.textSize * lineSpacingFactor
         val topMargin = textPaint.textSize + 12f
         for (d in active) {
             val y = if (d.item.mode == 4) {

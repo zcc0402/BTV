@@ -27,16 +27,26 @@ class TvChannelFeed {
         private set
 
     @Synchronized
-    fun seed(initialItems: List<VideoItem>, startIndex: Int = 0) {
+    fun seed(initialItems: List<VideoItem>, startIndex: Int = 0, shuffleAll: Boolean = false) {
         queue.clear()
         seenBvids.clear()
         prefetchedStreams.clear()
         prefetchedCids.clear()
         val playable = initialItems.filter { it.roomId == 0L && it.seasonId == 0L && it.bvid.isNotBlank() && !it.bvid.startsWith("up_") }
-        for (item in playable) {
+        val ordered = when {
+            playable.isEmpty() -> emptyList()
+            shuffleAll -> playable.shuffled()
+            else -> {
+                val safeIdx = startIndex.coerceIn(0, playable.lastIndex)
+                val first = playable[safeIdx]
+                val rest = playable.filterIndexed { i, _ -> i != safeIdx }.shuffled()
+                listOf(first) + rest
+            }
+        }
+        for (item in ordered) {
             if (seenBvids.add(item.bvid)) queue.add(item)
         }
-        currentIndex = startIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
+        currentIndex = 0
     }
 
     @Synchronized

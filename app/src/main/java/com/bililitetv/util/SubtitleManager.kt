@@ -56,11 +56,27 @@ class SubtitleManager(private val httpClient: BiliHttpClient) {
         loaded.isNotEmpty()
     }
 
-    fun pickPreferredTrack(): SubtitleTrack? {
-        return tracks.firstOrNull { it.lang.equals("zh-CN", ignoreCase = true) }
-            ?: tracks.firstOrNull { it.lang.equals("zh-Hans", ignoreCase = true) }
-            ?: tracks.firstOrNull { it.lang.startsWith("ai-zh", ignoreCase = true) }
-            ?: tracks.firstOrNull()
+    fun pickPreferredTrack(mode: Int = 0, videoTitle: String = ""): SubtitleTrack? {
+        if (tracks.isEmpty() || mode == 3) return null
+        val humanTracks = tracks.filterNot { it.lang.startsWith("ai-", ignoreCase = true) }
+        val humanZh = humanTracks.firstOrNull {
+            it.lang.startsWith("zh", ignoreCase = true) || it.langDoc.contains("中文")
+        }
+        val aiZh = tracks.firstOrNull { it.lang.startsWith("ai-zh", ignoreCase = true) }
+        val hasForeignAi = tracks.any {
+            it.lang.startsWith("ai-", ignoreCase = true) && !it.lang.startsWith("ai-zh", ignoreCase = true)
+        }
+        val titleLooksForeign = videoTitle.isNotBlank() && videoTitle.none { it in '一'..'鿿' }
+
+        return when (mode) {
+            // 0: Smart mode — always prefer human CC; auto-enable AI zh only for foreign videos
+            0 -> humanZh ?: humanTracks.firstOrNull() ?: if (hasForeignAi || titleLooksForeign) aiZh else null
+            // 1: Always auto-enable (including AI zh)
+            1 -> humanZh ?: aiZh ?: humanTracks.firstOrNull() ?: tracks.firstOrNull()
+            // 2: Human CC only
+            2 -> humanZh ?: humanTracks.firstOrNull()
+            else -> null
+        }
     }
 
     fun cueAt(posSec: Double): String? {

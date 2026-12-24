@@ -6,7 +6,10 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
 import android.view.ViewGroup
+import android.os.Build
 import android.view.Window
+import android.view.WindowManager
+import com.bililitetv.BiliApp
 import android.widget.Button
 import android.graphics.Bitmap
 import android.widget.EditText
@@ -14,6 +17,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import com.bililitetv.R
 
 /**
@@ -42,11 +46,14 @@ object TvDarkModal {
             val btn = Button(context).apply {
                 text = label
                 isAllCaps = false
-                setTextColor(Color.parseColor("#F5F8FC"))
+                setTextColor(ContextCompat.getColorStateList(context, R.color.setting_row_text_color))
                 setBackgroundResource(R.drawable.setting_row_bg)
                 gravity = Gravity.CENTER_VERTICAL or Gravity.START
                 setPadding(dp(context, 18), dp(context, 12), dp(context, 18), dp(context, 12))
                 isFocusable = true
+                setOnFocusChangeListener { v, hasFocus ->
+                    v.animate().scaleX(if (hasFocus) 1.02f else 1f).scaleY(if (hasFocus) 1.02f else 1f).setDuration(120L).start()
+                }
                 setOnClickListener {
                     dialog.dismiss()
                     onSelect(idx)
@@ -61,8 +68,12 @@ object TvDarkModal {
         }
         scroll.addView(listBox)
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 300)))
+        root.alpha = 0f
+        root.scaleX = 0.96f
+        root.scaleY = 0.96f
         dialog.setContentView(root)
         dialog.show()
+        root.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160L).start()
         targetBtn?.let { btn ->
             scroll.post {
                 btn.requestFocus()
@@ -133,7 +144,7 @@ object TvDarkModal {
             this.hint = hint
             setTextColor(Color.parseColor("#F5F8FC"))
             setHintTextColor(Color.parseColor("#8899B0"))
-            setBackgroundResource(R.drawable.setting_row_bg)
+            setBackgroundResource(R.drawable.edit_pill_bg)
             setPadding(dp(context, 16), dp(context, 12), dp(context, 16), dp(context, 12))
             isSingleLine = true
         }
@@ -165,6 +176,14 @@ object TvDarkModal {
         return Dialog(context).apply {
             requestWindowFeature(Window.FEATURE_NO_TITLE)
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            window?.setDimAmount(0.66f)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && BiliApp.authStorage.blurEffectEnabled) {
+                runCatching {
+                    window?.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    window?.attributes = window?.attributes?.apply { blurBehindRadius = 36 }
+                    window?.setBackgroundBlurRadius(36)
+                }
+            }
         }
     }
 
@@ -231,7 +250,7 @@ object TvDarkModal {
         row.addView(subTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(row)
 
-        val closeBtn = makePillButton(context, "关闭") { dialog.dismiss() }
+        val closeBtn = createActionButton(context, "关闭", true) { dialog.dismiss() }
         root.addView(closeBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 42)))
 
         dialog.setOnDismissListener { onDismiss() }

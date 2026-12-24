@@ -24,7 +24,7 @@
 
         <activity
             android:name=".ui.MainActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|colorMode|uiMode|density"
             android:exported="true"
             android:screenOrientation="landscape">
             <intent-filter>
@@ -36,44 +36,44 @@
 
         <activity
             android:name=".ui.DetailActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|colorMode|uiMode|density"
             android:exported="false"
             android:screenOrientation="landscape" />
 
         <activity
             android:name=".ui.SpaceActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|colorMode|uiMode|density"
             android:exported="false"
             android:screenOrientation="landscape" />
 
         <activity
             android:name=".ui.SearchActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|colorMode|uiMode|density"
             android:exported="false"
             android:screenOrientation="landscape"
             android:windowSoftInputMode="stateHidden" />
 
         <activity
             android:name=".ui.SettingsActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|colorMode|uiMode|density"
             android:exported="false"
             android:screenOrientation="landscape" />
 
         <activity
             android:name=".ui.LoginActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|colorMode|uiMode|density"
             android:exported="false"
             android:screenOrientation="landscape" />
 
         <activity
             android:name=".ui.PlayerActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|colorMode|uiMode|density"
             android:exported="false"
             android:screenOrientation="landscape" />
 
         <activity
             android:name=".ui.LivePlayerActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|colorMode|uiMode|density"
             android:exported="false"
             android:screenOrientation="landscape" />
         <provider

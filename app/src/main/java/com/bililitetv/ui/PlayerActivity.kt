@@ -4,14 +4,18 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
+import com.bililitetv.model.VideoItem
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
 import coil.load
 import androidx.annotation.OptIn
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import android.media.audiofx.LoudnessEnhancer
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
@@ -77,6 +81,8 @@ class PlayerActivity : AppCompatActivity() {
     private var bvid: String = ""
     private var aid: Long = 0L
     private var authorName: String = ""
+    private var currentCoverUrl: String = ""
+    private var wasPlayingBeforeStop: Boolean = false
     private var bvids: Array<String> = emptyArray()
     private var aids: LongArray = longArrayOf()
     private var epIds: LongArray = longArrayOf()
@@ -91,6 +97,15 @@ class PlayerActivity : AppCompatActivity() {
     private var upMid: Long = 0L
     private lateinit var subtitleManager: SubtitleManager
     private var chapters: List<VideoChapter> = emptyList()
+    private var relatedVideos: List<VideoItem> = emptyList()
+    private lateinit var miniRelatedAdapter: MiniRelatedAdapter
+    // 0 = related, 1 = episodes, 2 = UP more videos
+    private var shelfTabMode = 0
+    private var upMoreVideos: List<VideoItem> = emptyList()
+    private var upMoreVideosMid: Long = 0L
+    private var activeAudioTrackIndex = 0
+    private var upNextDismissedForCurrent = false
+    private var lastUpNextSecShown = -1
     private var cloudDanmakuFilters: List<String> = emptyList()
     private var onlineWatchingText: String = ""
     private var showStatsOverlay = false
@@ -127,6 +142,9 @@ class PlayerActivity : AppCompatActivity() {
     )
     private val quickSpeedPresets = floatArrayOf(1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f, 4.0f)
     private var speedIndex = 2
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var boostLevelIndex = 0
+    private val boostGainMb = intArrayOf(0, 600, 1200)
     private var tickJob: Job? = null
     private var heartbeatJob: Job? = null
     private var lastBackPressMs = 0L
@@ -159,6 +177,10 @@ class PlayerActivity : AppCompatActivity() {
         val startSec = intent.getIntExtra(EXTRA_START_SEC, 0)
         isTvChannelMode = intent.getBooleanExtra(EXTRA_TV_CHANNEL_MODE, false)
         currentQn = authStorage.preferredQn
+        if (authStorage.rememberPlaybackSpeed) {
+            val saved = authStorage.lastPlaybackSpeed
+            speedIndex = speedSteps.indices.minByOrNull { kotlin.math.abs(speedSteps[it] - saved) } ?: 2
+        }
 
         if (bvid.isBlank()) {
             finish()
@@ -167,13 +189,11 @@ class PlayerActivity : AppCompatActivity() {
 
         binding.tvPlayerTitle.text = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         val initCover = intent.getStringExtra(EXTRA_COVER).orEmpty()
+        currentCoverUrl = initCover
         if (isTvChannelMode && initCover.isNotBlank()) showChannelBackdrop(initCover)
-        binding.danmakuView.configureStyle(
-            authStorage.danmakuTextSizeSp,
-            authStorage.danmakuAlpha,
-            authStorage.danmakuAreaRatio
-        )
+        applyDanmakuStyleFromPrefs()
         binding.danmakuView.isDanmakuVisible = authStorage.danmakuEnabled
+        binding.tvPlayerClock.visibility = if (authStorage.showClockEnabled) View.VISIBLE else View.GONE
         binding.layoutCommentSidebar.alpha = authStorage.playerSidebarAlpha
 
         sidebarCommentAdapter = CommentAdapter(
@@ -182,8 +202,61 @@ class PlayerActivity : AppCompatActivity() {
         )
         binding.rvPlayerComments.layoutManager = LinearLayoutManager(this)
         binding.rvPlayerComments.adapter = sidebarCommentAdapter
+        (binding.rvPlayerComments.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
+
+        miniRelatedAdapter = MiniRelatedAdapter { item ->
+            setRelatedShelfVisible(false)
+            if (shelfTabMode == 1 && item.cid > 0L) {
+                val idx = cids.indexOf(item.cid)
+                if (idx >= 0) {
+                    currentPartIndex = idx
+                    if (bvids.isNotEmpty() && item.title.isNotBlank()) binding.tvPlayerTitle.text = item.title
+                    loadPart(idx, resumeSec = 0)
+                    return@MiniRelatedAdapter
+                }
+            }
+            switchToVideoInPlace(item)
+        }
+        binding.rvPlayerRelated.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        binding.rvPlayerRelated.adapter = miniRelatedAdapter
+        (binding.rvPlayerRelated.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
+        binding.btnShelfTabRelated.setOnClickListener {
+            shelfTabMode = 0
+            refreshRelatedShelfContent()
+        }
+        binding.btnShelfTabEpisodes.setOnClickListener {
+            shelfTabMode = 1
+            refreshRelatedShelfContent()
+        }
+        binding.btnShelfTabUpVideos.setOnClickListener {
+            shelfTabMode = 2
+            refreshRelatedShelfContent()
+            if (upMid > 0L && (upMoreVideosMid != upMid || upMoreVideos.isEmpty())) {
+                val targetMid = upMid
+                lifecycleScope.launch {
+                    val list = runCatching { biliApi.fetchUpSpaceVideos(targetMid, page = 1) }.getOrDefault(emptyList())
+                    if (upMid == targetMid) {
+                        upMoreVideosMid = targetMid
+                        upMoreVideos = list.filter { it.bvid != bvid }
+                        if (binding.layoutRelatedShelf.visibility == View.VISIBLE && shelfTabMode == 2) {
+                            refreshRelatedShelfContent()
+                        }
+                    }
+                }
+            }
+        }
+        binding.btnUpNextNow.setOnClickListener {
+            hideUpNextOverlay()
+            handlePlaybackEnded()
+        }
+        binding.btnUpNextCancel.setOnClickListener {
+            upNextDismissedForCurrent = true
+            hideUpNextOverlay()
+            showNotice("已取消本次自动连播")
+        }
 
         setupQuickMenu()
+        setupBackNavigation()
         initPlayer()
         loadPart(currentPartIndex, resumeSec = startSec)
     }
@@ -197,9 +270,84 @@ class PlayerActivity : AppCompatActivity() {
             binding.danmakuView.isDanmakuVisible = authStorage.danmakuEnabled
             updateMenuLabels()
         }
+        binding.btnPlayerAudioTrack.setOnClickListener { showAudioTrackPicker() }
+        binding.btnPlayerBoost.setOnClickListener {
+            boostLevelIndex = (boostLevelIndex + 1) % boostGainMb.size
+            applyLoudnessBoost()
+            updateMenuLabels()
+            val label = when (boostLevelIndex) {
+                1 -> "音量增强已开启 (+6dB)"
+                2 -> "音量增强已开启 (+12dB)"
+                else -> "音量增强已关闭"
+            }
+            showNotice("$label")
+        }
+        binding.btnPlayerUpSpace.setOnClickListener {
+            setQuickMenuVisible(false)
+            if (upMid > 0L) {
+                startActivity(
+                    Intent(this, SpaceActivity::class.java).apply {
+                        putExtra(SpaceActivity.EXTRA_MID, upMid)
+                        putExtra(SpaceActivity.EXTRA_NAME, authorName)
+                    }
+                )
+            } else {
+                showNotice("正在获取 UP 主信息，请稍后再试")
+            }
+        }
+        binding.btnPlayerDanmakuSettings.setOnClickListener { showDanmakuSettingsModal() }
+        binding.btnPlayerRelated.setOnClickListener {
+            setQuickMenuVisible(false)
+            setRelatedShelfVisible(true)
+        }
         binding.btnPlayerInteract.setOnClickListener { showInteractModal() }
+        binding.btnPlayerComments.setOnClickListener { toggleCommentSidebar() }
         binding.btnPlayerNextPart.setOnClickListener { showEpisodePicker() }
-        binding.btnPlayerMore.setOnClickListener { showMoreToolsModal() }
+        binding.btnPlayerChapter.setOnClickListener { showChapterPicker() }
+        binding.btnPlayerSendDanmaku.setOnClickListener { showSendDanmakuModal() }
+        binding.btnPlayerAudioOnly.setOnClickListener {
+            setQuickMenuVisible(false)
+            toggleAudioOnlyMode(true)
+        }
+        binding.btnPlayerMore.setOnClickListener { showMorePlayerSettingsModal() }
+
+        // Progress bar bottom quick-action pills
+        binding.btnCtrlQuality.setOnClickListener {
+            hideCustomController()
+            showQualityPicker()
+        }
+        binding.btnCtrlSpeed.setOnClickListener {
+            hideCustomController()
+            showSpeedPicker()
+        }
+        binding.btnCtrlEpisodes.setOnClickListener {
+            hideCustomController()
+            showEpisodePicker()
+        }
+        binding.btnCtrlSubtitle.setOnClickListener {
+            hideCustomController()
+            showSubtitlePicker()
+        }
+        binding.btnCtrlDanmaku.setOnClickListener {
+            authStorage.danmakuEnabled = !authStorage.danmakuEnabled
+            binding.danmakuView.isDanmakuVisible = authStorage.danmakuEnabled
+            updateMenuLabels()
+            showCustomController()
+        }
+        binding.btnCtrlMore.setOnClickListener {
+            hideCustomController()
+            setQuickMenuVisible(true)
+        }
+        binding.btnPlayerDetail.setOnClickListener {
+            setQuickMenuVisible(false)
+            startActivity(
+                Intent(this, DetailActivity::class.java).apply {
+                    putExtra(DetailActivity.EXTRA_BVID, bvid)
+                    putExtra(DetailActivity.EXTRA_TITLE, binding.tvPlayerTitle.text.toString())
+                    putExtra(DetailActivity.EXTRA_AUTHOR, authorName)
+                }
+            )
+        }
         binding.btnCommentSort.setOnClickListener {
             commentSortMode = if (commentSortMode == 3) 2 else 3
             binding.btnCommentSort.text = if (commentSortMode == 3) "按热度" else "按最新"
@@ -222,10 +370,44 @@ class PlayerActivity : AppCompatActivity() {
         ) { which ->
             val targetQn = availableQns[which]
             if (targetQn != currentQn) {
-                currentQn = targetQn
-                val posSec = ((player?.currentPosition ?: 0L) / 1000L).toInt()
-                showNotice("切换画质: ${AuthStorage.qnToLabel(targetQn)}")
-                loadPart(currentPartIndex, resumeSec = posSec)
+                switchQualityInPlace(targetQn)
+            }
+        }
+    }
+
+    private fun switchQualityInPlace(targetQn: Int) {
+        val cid = cids.getOrNull(currentPartIndex) ?: return
+        val epId = epIds.getOrNull(currentPartIndex) ?: 0L
+        val resumeMs = (player?.currentPosition ?: 0L).coerceAtLeast(0L)
+        val prevQn = currentQn
+        currentQn = targetQn
+        cdnIndex = 0
+        usingFallbackAudio = false
+        setQuickMenuVisible(false)
+        binding.pbPlayerLoading.visibility = View.VISIBLE
+        showNotice("正在切换画质: ${AuthStorage.qnToLabel(targetQn)}…")
+
+        lifecycleScope.launch {
+            runCatching {
+                biliApi.fetchPlayStream(bvid, cid, targetQn, epId = epId)
+            }.onSuccess { streamInfo ->
+                currentStreamInfo = streamInfo
+                activeAudioTrackIndex = streamInfo.activeAudioIndex
+                currentQn = streamInfo.actualQn
+                currentQualityLabel = streamInfo.qualityLabel
+                if (streamInfo.availableQns.isNotEmpty()) availableQns = streamInfo.availableQns
+                updateMenuLabels()
+                startExoPlayback(streamInfo, resumeSec = 0, resumeMsOverride = resumeMs)
+                val msg = if (streamInfo.actualQn == targetQn) {
+                    "已切换: ${streamInfo.qualityLabel}"
+                } else {
+                    "当前账号/片源实际匹配: ${streamInfo.qualityLabel}"
+                }
+                showNotice(msg)
+            }.onFailure { err ->
+                currentQn = prevQn
+                binding.pbPlayerLoading.visibility = View.GONE
+                TvToast.show(this@PlayerActivity, "画质切换失败: ${err.message}", 2800L)
             }
         }
     }
@@ -272,88 +454,6 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun showMoreToolsModal() {
-        val cdnCount = currentStreamInfo?.videoUrls?.size ?: 1
-        val items = buildList {
-            if (chapters.isNotEmpty()) add("📑 视频章节跳转 (${chapters.size}节)")
-            add("💬 查看评论区")
-            add("✍️ 发送弹幕")
-            add("🔁 播完行为：${authStorage.playEndModeLabel()}")
-            add("⏭ 自动跳过片头：${if (authStorage.skipIntroSec > 0) "${authStorage.skipIntroSec}秒" else "关闭"}")
-            add("🖼️ 画面比例：${resizeModeLabel()}")
-            add("🌐 切换 CDN 线路 (${cdnIndex + 1}/$cdnCount)")
-            add("✈️ 空降助手：${if (authStorage.sponsorBlockEnabled) "开启" else "关闭"}")
-            add("📊 实时参数浮层：${if (showStatsOverlay) "开启" else "关闭"}")
-            add("🎧 纯音频息屏听音")
-            add("📄 查看视频详情页")
-        }
-        TvDarkModal.showChoiceList(
-            context = this,
-            title = "更多播放控制",
-            items = items
-        ) { which ->
-            val chosen = items[which]
-            when {
-                chosen.startsWith("📑") -> showChapterPicker()
-                chosen.startsWith("💬") -> {
-                    binding.layoutQuickMenu.visibility = View.GONE
-                    toggleCommentSidebar()
-                }
-                chosen.startsWith("✍️") -> showSendDanmakuModal()
-                chosen.startsWith("🔁") -> {
-                    authStorage.cyclePlayEndMode()
-                    applyPlayEndMode()
-                    showNotice("播完行为: ${authStorage.playEndModeLabel()}")
-                }
-                chosen.startsWith("⏭") -> {
-                    val sec = authStorage.cycleSkipIntroSec()
-                    showNotice(if (sec > 0) "已设自动跳过片头 ${sec} 秒" else "已关闭自动跳过片头")
-                }
-                chosen.startsWith("🖼️") -> {
-                    authStorage.videoResizeMode = (authStorage.videoResizeMode + 1) % 3
-                    applyResizeMode()
-                    showNotice("画面比例: ${resizeModeLabel()}")
-                }
-                chosen.startsWith("🌐") -> {
-                    val info = currentStreamInfo ?: return@showChoiceList
-                    if (info.videoUrls.size <= 1) {
-                        showNotice("当前仅 1 条可用线路")
-                    } else {
-                        cdnIndex = (cdnIndex + 1) % info.videoUrls.size
-                        val posSec = ((player?.currentPosition ?: 0L) / 1000L).toInt()
-                        showNotice("已切换到 CDN 线路 ${cdnIndex + 1}/${info.videoUrls.size}")
-                        updateMenuLabels()
-                        startExoPlayback(info, posSec)
-                    }
-                }
-                chosen.startsWith("✈️") -> {
-                    authStorage.sponsorBlockEnabled = !authStorage.sponsorBlockEnabled
-                    showNotice(if (authStorage.sponsorBlockEnabled) "空降助手已开启" else "空降助手已关闭")
-                }
-                chosen.startsWith("📊") -> {
-                    showStatsOverlay = !showStatsOverlay
-                    binding.tvStatsOverlay.visibility = if (showStatsOverlay) View.VISIBLE else View.GONE
-                }
-                chosen.startsWith("🎧") -> {
-                    binding.layoutQuickMenu.visibility = View.GONE
-                    binding.layoutTopHud.visibility = View.GONE
-                    toggleAudioOnlyMode(true)
-                }
-                chosen.startsWith("📄") -> {
-                    binding.layoutQuickMenu.visibility = View.GONE
-                    binding.layoutTopHud.visibility = View.GONE
-                    startActivity(
-                        Intent(this, DetailActivity::class.java).apply {
-                            putExtra(DetailActivity.EXTRA_BVID, bvid)
-                            putExtra(DetailActivity.EXTRA_TITLE, binding.tvPlayerTitle.text.toString())
-                            putExtra(DetailActivity.EXTRA_AUTHOR, authorName)
-                        }
-                    )
-                }
-            }
-        }
-    }
-
     private fun initPlayer() {
         val renderersFactory = DefaultRenderersFactory(this)
             .setEnableDecoderFallback(true)
@@ -366,8 +466,14 @@ class PlayerActivity : AppCompatActivity() {
                 3_000     // bufferForPlaybackAfterRebufferMs
             )
             .build()
+        val audioAttrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
         val exo = ExoPlayer.Builder(this, renderersFactory)
             .setLoadControl(loadControl)
+            .setAudioAttributes(audioAttrs, true)
+            .setHandleAudioBecomingNoisy(true)
             .build()
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -386,12 +492,17 @@ class PlayerActivity : AppCompatActivity() {
                         if (durMs > (skipSec + 20) * 1000L) {
                             player?.seekTo(skipSec * 1000L)
                             binding.danmakuView.onSeekTo(skipSec.toDouble())
-                            showNotice("⏭ 已自动跳过片头 ${skipSec}s")
+                            showNotice("已自动跳过片头 ${skipSec}s")
                         }
                     }
                 } else if (playbackState == Player.STATE_ENDED) {
                     handlePlaybackEnded()
                 }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                binding.root.keepScreenOn = isPlaying
+                if (isPlaying && boostLevelIndex > 0) applyLoudnessBoost()
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -411,7 +522,7 @@ class PlayerActivity : AppCompatActivity() {
                     showNotice("当前线路异常，自动切换备用 CDN 线路 ${cdnIndex + 1}")
                     startExoPlayback(info, ((player?.currentPosition ?: 0L) / 1000L).toInt())
                 } else {
-                    Toast.makeText(this@PlayerActivity, "播放出错: ${error.message}", Toast.LENGTH_LONG).show()
+                    TvToast.show(this@PlayerActivity, "播放出错: ${error.message}", 3200L)
                 }
             }
         })
@@ -422,6 +533,8 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun handlePlaybackEnded() {
+        hideUpNextOverlay()
+        if (upNextDismissedForCurrent) return
         if (currentPartIndex + 1 < cids.size) {
             currentPartIndex += 1
             val nextTitle = partTitles.getOrNull(currentPartIndex).orEmpty()
@@ -475,6 +588,19 @@ class PlayerActivity : AppCompatActivity() {
         videoshotPreviewer.reset(null)
         subtitleManager.reset(emptyList())
         chapters = emptyList()
+        upNextDismissedForCurrent = false
+        lastUpNextSecShown = -1
+        hideUpNextOverlay()
+        binding.pbCtrlProgress.setChapterFractions(emptyList())
+        binding.pbCtrlProgress.setSkipSegments(emptyList(), 0.0)
+        binding.tvCtrlChapter.visibility = View.GONE
+        lifecycleScope.launch {
+            val rel = runCatching { biliApi.fetchRelatedVideos(bvid) }.getOrDefault(emptyList())
+            relatedVideos = rel
+            if (binding.layoutRelatedShelf.visibility == View.VISIBLE && shelfTabMode == 0) {
+                refreshRelatedShelfContent()
+            }
+        }
         onlineWatchingText = ""
         resetTempFastForward()
         pendingCloudResumeMs = 0L
@@ -490,6 +616,8 @@ class PlayerActivity : AppCompatActivity() {
         if (authStorage.sponsorBlockEnabled) {
             sponsorLoadJob = lifecycleScope.launch {
                 sponsorSegments = sponsorBlockApi.fetchSkipSegments(bvid)
+                val durSec = ((player?.duration ?: 0L) / 1000.0)
+                if (durSec > 1.0) binding.pbCtrlProgress.setSkipSegments(sponsorSegments, durSec)
             }
         }
 
@@ -533,8 +661,12 @@ class PlayerActivity : AppCompatActivity() {
                     val meta = biliApi.fetchPlayerMeta(bvid, cid)
                     chapters = meta.chapters
                     subtitleManager.reset(meta.subtitles)
-                    if (authStorage.subtitleEnabled) {
-                        subtitleManager.pickPreferredTrack()?.let { subtitleManager.selectTrack(it) }
+                    val preferredSub = subtitleManager.pickPreferredTrack(
+                        mode = authStorage.subtitleAutoMode,
+                        videoTitle = binding.tvPlayerTitle.text?.toString().orEmpty()
+                    )
+                    if (preferredSub != null) {
+                        subtitleManager.selectTrack(preferredSub)
                     }
                     if (resumeSec <= 3 && !isTvChannelMode && meta.lastPlayTimeMs > 5000L &&
                         (meta.lastPlayCid == 0L || meta.lastPlayCid == cid)
@@ -548,11 +680,20 @@ class PlayerActivity : AppCompatActivity() {
                     }
                     updateMenuLabels()
                 }
-                if (upMid <= 0L) {
+                if (upMid <= 0L || (cids.size <= 1 && !isTvChannelMode)) {
                     lifecycleScope.launch {
                         runCatching { biliApi.fetchVideoDetail(bvid) }.onSuccess { d ->
                             if (upMid <= 0L) upMid = d.upMid
                             if (aid <= 0L) aid = d.aid
+                            if (authorName.isBlank()) authorName = d.author
+                            if (cids.size <= 1 && !isTvChannelMode && d.seasonEpisodes.size > 1) {
+                                bvids = d.seasonEpisodes.map { it.bvid }.toTypedArray()
+                                aids = d.seasonEpisodes.map { it.aid }.toLongArray()
+                                cids = d.seasonEpisodes.map { it.cid }.toLongArray()
+                                partTitles = d.seasonEpisodes.mapIndexed { i, ep -> "${i + 1}. ${ep.title}" }.toTypedArray()
+                                currentPartIndex = bvids.indexOf(bvid).coerceAtLeast(0)
+                            }
+                            updateMenuLabels()
                         }
                     }
                 }
@@ -566,6 +707,7 @@ class PlayerActivity : AppCompatActivity() {
             }.onSuccess { streamInfo ->
                 binding.btnPlayerNextPart.visibility = if (cids.size > 1) View.VISIBLE else View.GONE
                 currentStreamInfo = streamInfo
+                activeAudioTrackIndex = streamInfo.activeAudioIndex
                 currentQn = streamInfo.actualQn
                 currentQualityLabel = streamInfo.qualityLabel
                 if (streamInfo.availableQns.isNotEmpty()) availableQns = streamInfo.availableQns
@@ -578,7 +720,7 @@ class PlayerActivity : AppCompatActivity() {
                 CrashLogger.logError("PLAYURL", "Resolve failed bvid=$bvid qn=$currentQn", err)
                 binding.pbPlayerLoading.visibility = View.GONE
                 binding.tvPlayerStatus.text = "解析失败: ${err.message}"
-                Toast.makeText(this@PlayerActivity, "解析失败: ${err.message}", Toast.LENGTH_LONG).show()
+                TvToast.show(this@PlayerActivity, "解析失败: ${err.message}", 3200L)
             }
         }
     }
@@ -607,7 +749,7 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun startExoPlayback(streamInfo: PlayStreamInfo, resumeSec: Int) {
+    private fun startExoPlayback(streamInfo: PlayStreamInfo, resumeSec: Int, resumeMsOverride: Long = -1L) {
         val exo = player ?: return
         val dataSourceFactory = DefaultHttpDataSource.Factory()
             .setDefaultRequestProperties(
@@ -622,7 +764,12 @@ class PlayerActivity : AppCompatActivity() {
         val videoSource = ProgressiveMediaSource.Factory(dataSourceFactory)
             .createMediaSource(MediaItem.fromUri(videoUrl))
 
-        val activeAudioList = if (usingFallbackAudio && streamInfo.fallbackAudioUrls.isNotEmpty()) streamInfo.fallbackAudioUrls else streamInfo.audioUrls
+        val selectedTrackUrls = streamInfo.audioTracks.getOrNull(activeAudioTrackIndex)?.urls
+        val activeAudioList = when {
+            usingFallbackAudio && streamInfo.fallbackAudioUrls.isNotEmpty() -> streamInfo.fallbackAudioUrls
+            !selectedTrackUrls.isNullOrEmpty() -> selectedTrackUrls
+            else -> streamInfo.audioUrls
+        }
         val audioUrl = activeAudioList.getOrElse(cdnIndex) { activeAudioList.firstOrNull().orEmpty() }
         if (streamInfo.isDash && audioUrl.isNotBlank()) {
             val audioSource = ProgressiveMediaSource.Factory(dataSourceFactory)
@@ -634,7 +781,10 @@ class PlayerActivity : AppCompatActivity() {
 
         exo.prepare()
         pendingSkipIntroSec = 0
-        if (resumeSec > 3) {
+        if (resumeMsOverride >= 0L) {
+            pendingCloudResumeMs = 0L
+            if (resumeMsOverride > 0L) exo.seekTo(resumeMsOverride)
+        } else if (resumeSec > 3) {
             pendingCloudResumeMs = 0L
             exo.seekTo(resumeSec * 1000L)
             showNotice("已从 ${resumeSec}s 续播")
@@ -653,6 +803,23 @@ class PlayerActivity : AppCompatActivity() {
                 val exo = player ?: continue
                 val posSec = exo.currentPosition / 1000.0
                 binding.danmakuView.updatePlayback(posSec, exo.isPlaying)
+                if (isCustomControllerVisible()) {
+                    updateCustomControllerProgress()
+                } else if (authStorage.miniProgressBarEnabled &&
+                    binding.layoutRelatedShelf.visibility != View.VISIBLE &&
+                    binding.layoutQuickMenu.visibility != View.VISIBLE &&
+                    !isAudioOnlyMode
+                ) {
+                    val dur = exo.duration.coerceAtLeast(0L)
+                    if (dur > 0L) {
+                        binding.pbMiniProgress.progress = ((exo.currentPosition.coerceAtLeast(0L) * 1000L) / dur).toInt().coerceIn(0, 1000)
+                        binding.pbMiniProgress.secondaryProgress = ((exo.bufferedPosition.coerceAtLeast(0L) * 1000L) / dur).toInt().coerceIn(0, 1000)
+                        if (binding.pbMiniProgress.visibility != View.VISIBLE) binding.pbMiniProgress.visibility = View.VISIBLE
+                    }
+                } else if (binding.pbMiniProgress.visibility == View.VISIBLE) {
+                    binding.pbMiniProgress.visibility = View.GONE
+                }
+                updateUpNextCountdown(exo)
                 val cue = subtitleManager.cueAt(posSec)
                 if (cue != null && !isAudioOnlyMode) {
                     if (binding.tvSubtitle.text != cue) binding.tvSubtitle.text = cue
@@ -721,28 +888,57 @@ class PlayerActivity : AppCompatActivity() {
     private fun updateMenuLabels() {
         val partLabel = partTitles.getOrNull(currentPartIndex).orEmpty()
         val parts = mutableListOf<String>()
-        if (isTvChannelMode) parts.add("📺 随心看 #${BiliApp.tvChannelFeed.channelNumber()}")
+        if (isTvChannelMode) parts.add("随心看 #${BiliApp.tvChannelFeed.channelNumber()}")
         if (authorName.isNotBlank()) parts.add(authorName)
         if (partLabel.isNotBlank()) parts.add(partLabel)
-        if (onlineWatchingText.isNotBlank()) parts.add("$onlineWatchingText 人在看")
         if (currentQualityLabel.isNotBlank()) parts.add(currentQualityLabel)
         parts.add("线路${cdnIndex + 1}")
         parts.add("${speedSteps[speedIndex]}x")
         parts.add(if (authStorage.danmakuEnabled) "弹幕开" else "弹幕关")
         binding.tvPlayerMeta.text = parts.joinToString("  ·  ")
 
-        binding.btnPlayerQuality.text = currentQualityLabel.ifBlank { AuthStorage.qnToLabel(currentQn) }
-        binding.btnPlayerSpeed.text = "${speedSteps[speedIndex]}x"
-        binding.btnPlayerDanmaku.text = if (authStorage.danmakuEnabled) "弹幕: 开" else "弹幕: 关"
-        binding.btnPlayerSubtitle.text = subtitleManager.activeTrack?.let {
-            "字幕: ${it.langDoc.take(6)}"
-        } ?: if (subtitleManager.tracks.isNotEmpty()) "字幕: 关" else "无字幕"
-        if (cids.size > 1) binding.btnPlayerNextPart.text = "选集 ${currentPartIndex + 1}/${cids.size}"
+        val qLabel = currentQualityLabel.ifBlank { AuthStorage.qnToLabel(currentQn) }
+        val speedStr = "${speedSteps[speedIndex]}x"
+        val subShort = subtitleManager.activeTrack?.langDoc?.take(5)
+            ?: if (subtitleManager.tracks.isNotEmpty()) "关" else "无"
+
+        binding.btnPlayerQuality.text = "画质 · $qLabel"
+        binding.btnPlayerSpeed.text = "倍速 · $speedStr"
+        binding.btnPlayerDanmaku.text = if (authStorage.danmakuEnabled) "弹幕 · 开" else "弹幕 · 关"
+        val tracks = currentStreamInfo?.audioTracks.orEmpty()
+        if (tracks.size > 1) {
+            val tName = tracks.getOrNull(activeAudioTrackIndex)?.label?.substringBefore(" ") ?: "默认"
+            binding.btnPlayerAudioTrack.text = "音轨 · $tName"
+            binding.btnPlayerAudioTrack.visibility = View.VISIBLE
+        } else {
+            binding.btnPlayerAudioTrack.text = "音轨 · 默认"
+            binding.btnPlayerAudioTrack.visibility = View.VISIBLE
+        }
+        binding.btnPlayerBoost.text = when (boostLevelIndex) {
+            1 -> "音量增强 · +6dB"
+            2 -> "音量增强 · +12dB"
+            else -> "音量增强 · 关"
+        }
+        binding.btnPlayerUpSpace.text = if (authorName.isNotBlank()) "UP 主空间 · ${authorName.take(7)}" else "UP 主空间"
+        binding.btnPlayerSubtitle.text = "字幕 · $subShort"
+        if (cids.size > 1) binding.btnPlayerNextPart.text = "选集 (${currentPartIndex + 1}/${cids.size})"
+        binding.btnPlayerChapter.visibility = if (chapters.isNotEmpty()) View.VISIBLE else View.GONE
+        if (chapters.isNotEmpty()) binding.btnPlayerChapter.text = "视频章节跳转 (${chapters.size}节)"
+
+        // Sync bottom progress-bar quick pills
+        binding.btnCtrlQuality.text = qLabel
+        binding.btnCtrlSpeed.text = speedStr
+        binding.btnCtrlEpisodes.visibility = if (cids.size > 1) View.VISIBLE else View.GONE
+        if (cids.size > 1) binding.btnCtrlEpisodes.text = "选集 ${currentPartIndex + 1}/${cids.size}"
+        binding.btnCtrlSubtitle.text = "字幕 · $subShort"
+        binding.btnCtrlDanmaku.text = if (authStorage.danmakuEnabled) "弹幕 · 开" else "弹幕 · 关"
     }
 
     private fun updatePlayerBackgroundFocus() {
         val overlayOpen = binding.layoutQuickMenu.visibility == View.VISIBLE ||
-            binding.layoutCommentSidebar.visibility == View.VISIBLE
+            binding.layoutCommentSidebar.visibility == View.VISIBLE ||
+            binding.layoutRelatedShelf.visibility == View.VISIBLE ||
+            binding.layoutUpNextOverlay.visibility == View.VISIBLE
         binding.playerView.descendantFocusability = if (overlayOpen) {
             ViewGroup.FOCUS_BLOCK_DESCENDANTS
         } else {
@@ -750,20 +946,100 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun showMorePlayerSettingsModal() {
+        val cdnCount = currentStreamInfo?.videoUrls?.size ?: 1
+        val items = listOf(
+            "播完行为  ·  ${authStorage.playEndModeLabel()}",
+            "自动跳过片头  ·  ${if (authStorage.skipIntroSec > 0) "${authStorage.skipIntroSec} 秒" else "关闭"}",
+            "画面比例  ·  ${resizeModeLabel()}",
+            "切换 CDN 线路  ·  当前线路 ${cdnIndex + 1}/$cdnCount",
+            "空降助手（跳过广告）  ·  ${if (authStorage.sponsorBlockEnabled) "开启" else "关闭"}",
+            "实时参数面板  ·  ${if (showStatsOverlay) "显示" else "隐藏"}"
+        )
+        TvDarkModal.showChoiceList(this, "更多播放设置", items) { which ->
+            when (which) {
+                0 -> {
+                    authStorage.cyclePlayEndMode()
+                    applyPlayEndMode()
+                    showNotice("播完行为：${authStorage.playEndModeLabel()}")
+                }
+                1 -> {
+                    val sec = authStorage.cycleSkipIntroSec()
+                    showNotice(if (sec > 0) "已设自动跳过片头 ${sec} 秒" else "已关闭自动跳过片头")
+                }
+                2 -> {
+                    authStorage.videoResizeMode = (authStorage.videoResizeMode + 1) % 3
+                    applyResizeMode()
+                    showNotice("画面比例：${resizeModeLabel()}")
+                }
+                3 -> {
+                    val info = currentStreamInfo
+                    if (info == null || info.videoUrls.size <= 1) {
+                        showNotice("当前仅 1 条可用线路")
+                    } else {
+                        cdnIndex = (cdnIndex + 1) % info.videoUrls.size
+                        val posSec = ((player?.currentPosition ?: 0L) / 1000L).toInt()
+                        showNotice("已切换到 CDN 线路 ${cdnIndex + 1}/${info.videoUrls.size}")
+                        startExoPlayback(info, posSec)
+                    }
+                }
+                4 -> {
+                    authStorage.sponsorBlockEnabled = !authStorage.sponsorBlockEnabled
+                    showNotice(if (authStorage.sponsorBlockEnabled) "空降助手已开启" else "空降助手已关闭")
+                }
+                5 -> {
+                    showStatsOverlay = !showStatsOverlay
+                    binding.tvStatsOverlay.visibility = if (showStatsOverlay) View.VISIBLE else View.GONE
+                }
+            }
+            updateMenuLabels()
+        }
+    }
+
+    private fun isFocusInCtrlQuickBar(): Boolean {
+        val f = currentFocus ?: return false
+        var p = f.parent
+        while (p is View) {
+            if (p.id == binding.layoutCtrlQuickBar.id) return true
+            p = p.parent
+        }
+        return false
+    }
+
     private fun setQuickMenuVisible(visible: Boolean) {
-        binding.layoutQuickMenu.visibility = if (visible) View.VISIBLE else View.GONE
-        binding.layoutTopHud.visibility = if (visible) View.VISIBLE else View.GONE
-        updatePlayerBackgroundFocus()
+        binding.layoutQuickMenu.animate().cancel()
         if (visible) {
-            binding.playerView.hideController()
+            hideCustomController()
+            binding.layoutQuickMenu.visibility = View.VISIBLE
+            binding.layoutQuickMenu.alpha = 0f
+            binding.layoutQuickMenu.translationX = 48f
+            binding.layoutQuickMenu.animate().alpha(1f).translationX(0f).setDuration(180L).start()
+            binding.layoutTopHud.visibility = View.VISIBLE
+            updatePlayerBackgroundFocus()
             binding.btnPlayerQuality.requestFocus()
+        } else {
+            binding.layoutTopHud.visibility = View.GONE
+            if (binding.layoutQuickMenu.visibility == View.VISIBLE) {
+                binding.layoutQuickMenu.animate()
+                    .alpha(0f)
+                    .translationX(48f)
+                    .setDuration(140L)
+                    .withEndAction {
+                        binding.layoutQuickMenu.visibility = View.GONE
+                        binding.layoutQuickMenu.translationX = 0f
+                        updatePlayerBackgroundFocus()
+                    }
+                    .start()
+            } else {
+                updatePlayerBackgroundFocus()
+            }
         }
     }
 
     private fun setCommentSidebarVisible(visible: Boolean) {
         binding.layoutCommentSidebar.visibility = if (visible) View.VISIBLE else View.GONE
         updatePlayerBackgroundFocus()
-        if (visible) binding.playerView.hideController()
+        if (visible) hideCustomController()
     }
 
     private fun resetTempFastForward() {
@@ -787,46 +1063,11 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun showSidebarSubReplies(comment: CommentItem) {
         if (aid <= 0L) return
-        if (comment.images.isNotEmpty()) {
-            if (comment.replyCount <= 0) {
-                ImagePreviewDialog.show(this, comment.images)
-                return
-            }
-            TvDarkModal.showChoiceList(
-                context = this,
-                title = "评论操作",
-                items = listOf("🖼 查看评论图片 (${comment.images.size}张)", "💬 查看楼中楼回复 (${comment.replyCount}条)")
-            ) { which ->
-                if (which == 0) ImagePreviewDialog.show(this, comment.images)
-                else openSidebarSubRepliesModal(comment)
-            }
+        if (comment.images.isNotEmpty() && comment.replyCount <= 0) {
+            ImagePreviewDialog.show(this, comment.images)
             return
         }
-        openSidebarSubRepliesModal(comment)
-    }
-
-    private fun openSidebarSubRepliesModal(comment: CommentItem) {
-        lifecycleScope.launch {
-            val subs = if (comment.replyCount > 0) biliApi.fetchSubReplies(aid, comment.rpid) else emptyList()
-            val msg = buildString {
-                appendLine("${comment.author}：")
-                appendLine(comment.content)
-                if (subs.isNotEmpty()) {
-                    appendLine()
-                    appendLine("—— 楼中楼 ——")
-                    subs.forEach {
-                        appendLine()
-                        appendLine("${it.author}：${it.content}")
-                    }
-                }
-            }
-            TvDarkModal.showMessage(this@PlayerActivity, "评论详情", msg, "点赞此评论") {
-                lifecycleScope.launch {
-                    val ok = biliApi.likeComment(aid, comment.rpid)
-                    showNotice(if (ok) "评论已点赞" else "请先登录")
-                }
-            }
-        }
+        CommentThreadDialog.show(this, biliApi, aid, comment)
     }
 
     private fun showSendDanmakuModal() {
@@ -854,13 +1095,97 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun showNotice(text: String) {
         binding.tvSponsorNotice.text = text
-        binding.tvSponsorNotice.visibility = View.VISIBLE
+        binding.tvSponsorNotice.animate().cancel()
         binding.tvSponsorNotice.removeCallbacks(hideNoticeRunnable)
-        binding.tvSponsorNotice.postDelayed(hideNoticeRunnable, 2800L)
+        binding.tvSponsorNotice.visibility = View.VISIBLE
+        binding.tvSponsorNotice.alpha = 0f
+        binding.tvSponsorNotice.animate().alpha(1f).setDuration(160L).start()
+        binding.tvSponsorNotice.postDelayed(hideNoticeRunnable, 2500L)
     }
 
-    private val hideNoticeRunnable = Runnable { binding.tvSponsorNotice.visibility = View.GONE }
+    private val hideNoticeRunnable = Runnable {
+        binding.tvSponsorNotice.animate()
+            .alpha(0f)
+            .setDuration(200L)
+            .withEndAction { binding.tvSponsorNotice.visibility = View.GONE }
+            .start()
+    }
     private val hideHudRunnable = Runnable { binding.layoutTopHud.visibility = View.GONE }
+    private val hideControllerRunnable = Runnable { hideCustomController() }
+
+    private fun isCustomControllerVisible(): Boolean =
+        binding.layoutCustomController.visibility == View.VISIBLE
+
+    private fun showCustomController() {
+        binding.pbMiniProgress.visibility = View.GONE
+        updateCustomControllerProgress()
+        binding.layoutCustomController.animate().cancel()
+        binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
+        if (binding.layoutCustomController.visibility != View.VISIBLE) {
+            binding.layoutCustomController.visibility = View.VISIBLE
+            binding.layoutCustomController.alpha = 0f
+            binding.layoutCustomController.animate().alpha(1f).setDuration(150L).start()
+        } else {
+            binding.layoutCustomController.alpha = 1f
+        }
+        if (player?.isPlaying != false) {
+            binding.layoutCustomController.postDelayed(hideControllerRunnable, 3600L)
+        }
+    }
+
+    private fun hideCustomController() {
+        binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
+        if (binding.layoutCustomController.visibility != View.VISIBLE) return
+        binding.layoutCustomController.animate()
+            .alpha(0f)
+            .setDuration(180L)
+            .withEndAction { binding.layoutCustomController.visibility = View.GONE }
+            .start()
+    }
+
+    private fun updateCustomControllerProgress() {
+        val exo = player ?: return
+        val pos = exo.currentPosition.coerceAtLeast(0L)
+        val dur = exo.duration.coerceAtLeast(0L)
+        val buf = exo.bufferedPosition.coerceAtLeast(0L)
+        binding.tvCtrlPlayState.text = if (exo.isPlaying) "❚❚" else "▶"
+        binding.tvCtrlCurrentTime.text = formatMs(pos)
+        binding.tvCtrlDuration.text = formatMs(dur)
+        if (dur > 0L) {
+            val prog1000 = ((pos * 1000L) / dur).toInt().coerceIn(0, 1000)
+            val buf1000 = ((buf * 1000L) / dur).toInt().coerceIn(0, 1000)
+            binding.pbCtrlProgress.progress = prog1000
+            binding.pbCtrlProgress.secondaryProgress = buf1000
+            binding.pbMiniProgress.progress = prog1000
+            binding.pbMiniProgress.secondaryProgress = buf1000
+            binding.pbCtrlProgress.setSkipSegments(sponsorSegments, dur / 1000.0)
+            if (authStorage.showOnlineWatchingEnabled && onlineWatchingText.isNotBlank()) {
+                binding.tvCtrlOnline.text = "$onlineWatchingText 人正在看"
+                binding.tvCtrlOnline.visibility = View.VISIBLE
+            } else {
+                binding.tvCtrlOnline.visibility = View.GONE
+            }
+            if (authStorage.showChapterMarkersEnabled && chapters.isNotEmpty()) {
+                val durSec = (dur / 1000f).coerceAtLeast(1f)
+                binding.pbCtrlProgress.setChapterFractions(chapters.map { it.fromSec / durSec })
+                val posSec = (pos / 1000L).toInt()
+                val curCh = chapters.lastOrNull { posSec >= it.fromSec }
+                if (curCh != null) {
+                    binding.tvCtrlChapter.text = curCh.title
+                    binding.tvCtrlChapter.visibility = View.VISIBLE
+                } else {
+                    binding.tvCtrlChapter.visibility = View.GONE
+                }
+            } else {
+                binding.pbCtrlProgress.setChapterFractions(emptyList())
+                binding.tvCtrlChapter.visibility = View.GONE
+            }
+        } else {
+            binding.pbCtrlProgress.progress = 0
+            binding.pbCtrlProgress.secondaryProgress = 0
+            binding.tvCtrlChapter.visibility = View.GONE
+        }
+    }
 
     private fun hideTopHudDelayed() {
         binding.layoutTopHud.removeCallbacks(hideHudRunnable)
@@ -887,18 +1212,14 @@ class PlayerActivity : AppCompatActivity() {
             toggleAudioOnlyMode(false)
             return true
         }
-        if (binding.layoutCommentSidebar.visibility == View.VISIBLE) {
-            if (keyCode == KeyEvent.KEYCODE_BACK) {
-                setCommentSidebarVisible(false)
-                return true
-            }
+        if (binding.layoutCommentSidebar.visibility == View.VISIBLE ||
+            binding.layoutRelatedShelf.visibility == View.VISIBLE ||
+            binding.layoutUpNextOverlay.visibility == View.VISIBLE
+        ) {
             return super.onKeyDown(keyCode, event)
         }
         if (binding.layoutQuickMenu.visibility == View.VISIBLE) {
-            if (keyCode == KeyEvent.KEYCODE_BACK ||
-                keyCode == KeyEvent.KEYCODE_MENU ||
-                keyCode == KeyEvent.KEYCODE_DPAD_DOWN
-            ) {
+            if (keyCode == KeyEvent.KEYCODE_MENU) {
                 setQuickMenuVisible(false)
                 return true
             }
@@ -907,17 +1228,31 @@ class PlayerActivity : AppCompatActivity() {
 
         return when (keyCode) {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                if (exo.isPlaying) exo.pause() else exo.play()
-                binding.playerView.showController()
+                if (keyCode != KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && isFocusInCtrlQuickBar()) {
+                    return super.onKeyDown(keyCode, event)
+                }
+                if (exo.isPlaying) {
+                    exo.pause()
+                    showCustomController()
+                    binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
+                    binding.tvCtrlPlayState.text = "▶"
+                } else {
+                    exo.play()
+                    showCustomController()
+                    binding.tvCtrlPlayState.text = "❚❚"
+                    binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
+                    binding.layoutCustomController.postDelayed(hideControllerRunnable, 3600L)
+                }
                 true
             }
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (isFocusInCtrlQuickBar()) return super.onKeyDown(keyCode, event)
                 pendingRightKeyPress = true
                 if ((event?.repeatCount ?: 0) >= 1) {
                     if (!isTempFastForward) {
                         isTempFastForward = true
-                        applyPlaybackSpeed(2.0f)
-                        showNotice("⏩ 2.0x 临时倍速（松手恢复）")
+                        applyPlaybackSpeed(2.0f, persist = false)
+                        showNotice("2.0x 临时倍速（松手恢复）")
                     }
                 } else {
                     event?.startTracking()
@@ -925,10 +1260,11 @@ class PlayerActivity : AppCompatActivity() {
                 true
             }
             KeyEvent.KEYCODE_DPAD_LEFT -> {
+                if (isFocusInCtrlQuickBar()) return super.onKeyDown(keyCode, event)
                 val target = (exo.currentPosition - 10_000L).coerceAtLeast(0L)
                 exo.seekTo(target)
                 binding.danmakuView.onSeekTo(target / 1000.0)
-                binding.playerView.showController()
+                showCustomController()
                 showSeekPreview(target, "快退")
                 true
             }
@@ -937,43 +1273,159 @@ class PlayerActivity : AppCompatActivity() {
                 true
             }
             KeyEvent.KEYCODE_DPAD_UP -> {
-                if (isTvChannelMode) zapChannel(-1) else setQuickMenuVisible(true)
+                if (isFocusInCtrlQuickBar()) {
+                    hideCustomController()
+                    setQuickMenuVisible(true)
+                } else if (isTvChannelMode) {
+                    zapChannel(-1)
+                } else {
+                    setQuickMenuVisible(true)
+                }
                 true
             }
             KeyEvent.KEYCODE_DPAD_DOWN -> {
-                if (isTvChannelMode) zapChannel(+1) else cycleSpeed()
-                true
-            }
-            KeyEvent.KEYCODE_CHANNEL_UP -> {
-                if (isTvChannelMode) { zapChannel(+1); true } else super.onKeyDown(keyCode, event)
-            }
-            KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                if (isTvChannelMode) { zapChannel(-1); true } else super.onKeyDown(keyCode, event)
-            }
-            KeyEvent.KEYCODE_BACK -> {
-                val now = System.currentTimeMillis()
-                if (now - lastBackPressMs > 2000L) {
-                    lastBackPressMs = now
-                    showNotice("再按一次返回键退出播放")
-                    true
+                if (isTvChannelMode) {
+                    zapChannel(+1)
+                } else if (isCustomControllerVisible()) {
+                    if (isFocusInCtrlQuickBar()) {
+                        hideCustomController()
+                        binding.layoutTopHud.visibility = View.GONE
+                        setRelatedShelfVisible(true)
+                    } else {
+                        binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
+                        binding.btnCtrlQuality.requestFocus()
+                    }
                 } else {
-                    super.onKeyDown(keyCode, event)
+                    showCustomController()
+                    binding.layoutTopHud.visibility = View.VISIBLE
+                    hideTopHudDelayed()
                 }
+                true
             }
             else -> super.onKeyDown(keyCode, event)
         }
     }
 
-    override fun onStop() {
-        super.onStop()
-        resetTempFastForward()
+    private fun setupBackNavigation() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (binding.layoutUpNextOverlay.visibility == View.VISIBLE) {
+                    upNextDismissedForCurrent = true
+                    hideUpNextOverlay()
+                    showNotice("已取消本次自动连播")
+                    return
+                }
+                if (binding.layoutRelatedShelf.visibility == View.VISIBLE) {
+                    setRelatedShelfVisible(false)
+                    return
+                }
+                if (binding.layoutCommentSidebar.visibility == View.VISIBLE) {
+                    setCommentSidebarVisible(false)
+                    return
+                }
+                if (binding.layoutQuickMenu.visibility == View.VISIBLE) {
+                    setQuickMenuVisible(false)
+                    return
+                }
+                if (isFocusInCtrlQuickBar() || (isCustomControllerVisible() && player?.isPlaying == true)) {
+                    hideCustomController()
+                    binding.layoutTopHud.visibility = View.GONE
+                    return
+                }
+                if (isAudioOnlyMode) {
+                    toggleAudioOnlyMode(false)
+                    return
+                }
+                if (isCustomControllerVisible()) {
+                    hideCustomController()
+                    return
+                }
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressMs > 2000L) {
+                    lastBackPressMs = now
+                    showNotice("再按一次返回键退出播放")
+                } else {
+                    reportFinalProgress()
+                    releasePlayerSilently()
+                    finish()
+                }
+            }
+        })
+    }
+
+    private fun reportFinalProgress() {
         val posSec = (player?.currentPosition ?: 0L) / 1000L
         val cid = cids.getOrNull(currentPartIndex) ?: 0L
         if (aid > 0L && cid > 0L && posSec > 3L) {
             val saveAid = aid
             BiliApp.appScope.launch { biliApi.reportHeartbeat(saveAid, cid, posSec) }
         }
-        player?.pause()
+    }
+
+    private fun applyLoudnessBoost() {
+        runCatching {
+            loudnessEnhancer?.enabled = false
+            loudnessEnhancer?.release()
+        }
+        loudnessEnhancer = null
+        val gainMb = boostGainMb.getOrElse(boostLevelIndex) { 0 }
+        if (gainMb <= 0) return
+        val sessionId = player?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET
+        if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId == 0) return
+        runCatching {
+            loudnessEnhancer = LoudnessEnhancer(sessionId).apply {
+                setTargetGain(gainMb)
+                enabled = true
+            }
+        }
+    }
+
+    private fun releasePlayerSilently() {
+        binding.root.keepScreenOn = false
+        runCatching {
+            loudnessEnhancer?.enabled = false
+            loudnessEnhancer?.release()
+        }
+        loudnessEnhancer = null
+        val exo = player ?: return
+        player = null
+        runCatching {
+            exo.volume = 0f
+            exo.playWhenReady = false
+            exo.pause()
+            exo.stop()
+            exo.clearMediaItems()
+        }
+        binding.playerView.player = null
+        runCatching { exo.release() }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (isFinishing) {
+            reportFinalProgress()
+            releasePlayerSilently()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (wasPlayingBeforeStop && !isFinishing) {
+            wasPlayingBeforeStop = false
+            player?.play()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        resetTempFastForward()
+        if (isFinishing) {
+            releasePlayerSilently()
+        } else {
+            wasPlayingBeforeStop = player?.isPlaying == true
+            reportFinalProgress()
+            player?.pause()
+        }
     }
 
     private fun showSeekPreview(targetMs: Long, actionLabel: String) {
@@ -1019,7 +1471,7 @@ class PlayerActivity : AppCompatActivity() {
                     val target = if (exo.duration > 0L) rawTarget.coerceAtMost(exo.duration) else rawTarget
                     exo.seekTo(target)
                     binding.danmakuView.onSeekTo(target / 1000.0)
-                    binding.playerView.showController()
+                    showCustomController()
                     showSeekPreview(target, "快进")
                 }
             }
@@ -1028,9 +1480,12 @@ class PlayerActivity : AppCompatActivity() {
         return super.onKeyUp(keyCode, event)
     }
 
-    private fun applyPlaybackSpeed(speed: Float) {
+    private fun applyPlaybackSpeed(speed: Float, persist: Boolean = true) {
         player?.playbackParameters = PlaybackParameters(speed, 1.0f)
         binding.danmakuView.playbackSpeed = speed
+        if (persist && authStorage.rememberPlaybackSpeed) {
+            authStorage.lastPlaybackSpeed = speed
+        }
     }
 
     private fun applyCloudResumeNow(targetMs: Long) {
@@ -1043,7 +1498,7 @@ class PlayerActivity : AppCompatActivity() {
         binding.danmakuView.onSeekTo(targetMs / 1000.0)
         val curCid = cids.getOrNull(currentPartIndex) ?: 0L
         if (curCid > 0L) ensureDanmakuSegmentLoaded(curCid, ((targetMs / 1000L) / 360L).toInt() + 1)
-        showNotice("☁️ 云端续播 ${formatMs(targetMs)}")
+        showNotice("云端续播 ${formatMs(targetMs)}")
     }
 
     private fun applyPlayEndMode() {
@@ -1082,22 +1537,23 @@ class PlayerActivity : AppCompatActivity() {
             showNotice("当前视频无可用 CC / AI 字幕")
             return
         }
-        val labels = listOf("关闭字幕") + tracks.map { it.langDoc }
+        val labels = listOf("关闭字幕（仅当前视频）") + tracks.map {
+            val tag = if (it.lang.startsWith("ai-", ignoreCase = true)) "[AI] " else "[CC] "
+            "$tag${it.langDoc}"
+        }
         val activeIdx = tracks.indexOfFirst { it.lang == subtitleManager.activeTrack?.lang }
         TvDarkModal.showChoiceList(
             context = this,
-            title = "选择字幕",
+            title = "选择字幕（全局策略可在设置调整）",
             items = labels,
             initialSelectedIndex = if (activeIdx >= 0) activeIdx + 1 else 0
         ) { which ->
             if (which == 0) {
-                authStorage.subtitleEnabled = false
                 subtitleManager.clearActiveTrack()
                 binding.tvSubtitle.visibility = View.GONE
                 updateMenuLabels()
-                showNotice("已关闭字幕")
+                showNotice("已关闭当前视频字幕")
             } else {
-                authStorage.subtitleEnabled = true
                 val track = tracks[which - 1]
                 lifecycleScope.launch {
                     val ok = subtitleManager.selectTrack(track)
@@ -1136,7 +1592,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun showInteractModal() {
-        val actions = listOf("👍 点赞", "🪙 投币 (1枚)", "⚡ 一键三连", "⭐ 收藏到收藏夹", "⏱️ 加入稍后再看", "👤 进入 UP 主空间")
+        val actions = listOf("点赞", "🪙 投币 (1枚)", "⚡ 一键三连", "⭐ 收藏到收藏夹", "⏱️ 加入稍后再看", "👤 进入 UP 主空间")
         TvDarkModal.showChoiceList(
             context = this,
             title = "互动与 UP 主",
@@ -1215,10 +1671,12 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun switchToChannelItem(item: com.bililitetv.model.VideoItem) {
+        reportFinalProgress()
         bvid = item.bvid
         aid = item.aid
         upMid = item.upMid
         authorName = item.author
+        currentCoverUrl = item.coverUrl
         binding.tvPlayerTitle.text = item.title
         if (item.coverUrl.isNotBlank()) showChannelBackdrop(item.coverUrl)
         binding.layoutTopHud.visibility = View.VISIBLE
@@ -1229,7 +1687,7 @@ class PlayerActivity : AppCompatActivity() {
         cids = if (cachedCid > 0L) longArrayOf(cachedCid) else longArrayOf()
         partTitles = emptyArray()
         currentPartIndex = 0
-        showNotice("📺 随心看 #${BiliApp.tvChannelFeed.channelNumber()} · ${item.title.take(18)}")
+        showNotice("随心看 #${BiliApp.tvChannelFeed.channelNumber()} · ${item.title.take(18)}")
         loadPart(0, resumeSec = 0)
     }
 
@@ -1292,6 +1750,7 @@ class PlayerActivity : AppCompatActivity() {
         binding.ivChannelBackdrop.animate().cancel()
         binding.tvSponsorNotice.removeCallbacks(hideNoticeRunnable)
         binding.layoutTopHud.removeCallbacks(hideHudRunnable)
+        binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
         binding.layoutSeekPreview.removeCallbacks(hideSeekPreviewRunnable)
         loadPartJob?.cancel()
         metaLoadJob?.cancel()
@@ -1303,9 +1762,240 @@ class PlayerActivity : AppCompatActivity() {
         videoshotPreviewer.release()
         tickJob?.cancel()
         heartbeatJob?.cancel()
-        binding.playerView.player = null
-        player?.release()
-        player = null
+        releasePlayerSilently()
         super.onDestroy()
+    }
+
+    private fun applyDanmakuStyleFromPrefs() {
+        binding.danmakuView.configureStyle(
+            sizeSp = authStorage.danmakuTextSizeSp,
+            alphaRatio = authStorage.danmakuAlpha,
+            displayAreaRatio = authStorage.danmakuAreaRatio,
+            speedFactor = authStorage.danmakuSpeedFactor,
+            maxOnScreen = authStorage.danmakuMaxCount,
+            strokeWidthPx = authStorage.danmakuStrokeWidth,
+            bold = authStorage.danmakuBold,
+            lineSpacing = authStorage.danmakuLineSpacing,
+            blockTop = authStorage.danmakuBlockTop,
+            blockBottom = authStorage.danmakuBlockBottom,
+            blockScroll = authStorage.danmakuBlockScroll
+        )
+    }
+
+    private fun showAudioTrackPicker() {
+        val info = currentStreamInfo ?: return
+        val tracks = info.audioTracks
+        if (tracks.size <= 1) {
+            TvToast.show(this, "当前视频仅有一条标准音轨")
+            return
+        }
+        val labels = tracks.mapIndexed { idx, t ->
+            val mark = if (idx == activeAudioTrackIndex) "✓ " else "   "
+            "$mark${t.label}"
+        }
+        TvDarkModal.showChoiceList(
+            context = this,
+            title = "选择音轨",
+            items = labels,
+            initialSelectedIndex = activeAudioTrackIndex.coerceIn(0, tracks.lastIndex)
+        ) { which ->
+            if (which != activeAudioTrackIndex) {
+                activeAudioTrackIndex = which
+                usingFallbackAudio = false
+                val resumeMs = (player?.currentPosition ?: 0L).coerceAtLeast(0L)
+                setQuickMenuVisible(false)
+                updateMenuLabels()
+                startExoPlayback(info, resumeSec = 0, resumeMsOverride = resumeMs)
+                showNotice("已切换音轨: ${tracks[which].label}")
+            }
+        }
+    }
+
+    private fun showDanmakuSettingsModal() {
+        val speedText = when {
+            authStorage.danmakuSpeedFactor < 0.85f -> "慢速 (0.7x)"
+            authStorage.danmakuSpeedFactor < 1.15f -> "正常 (1.0x)"
+            authStorage.danmakuSpeedFactor < 1.45f -> "较快 (1.3x)"
+            else -> "极速 (1.6x)"
+        }
+        val strokeText = when {
+            authStorage.danmakuStrokeWidth < 2.2f -> "细"
+            authStorage.danmakuStrokeWidth < 3.8f -> "标准"
+            else -> "粗"
+        }
+        val spacingText = when {
+            authStorage.danmakuLineSpacing < 1.24f -> "紧凑"
+            authStorage.danmakuLineSpacing < 1.44f -> "标准"
+            else -> "宽松"
+        }
+        val items = listOf(
+            "弹幕开关：${if (authStorage.danmakuEnabled) "开启" else "关闭"}",
+            "弹幕字号：${authStorage.danmakuTextSizeSp.toInt()} sp",
+            "弹幕不透明度：${(authStorage.danmakuAlpha * 100).toInt()}%",
+            "显示区域：前 ${(authStorage.danmakuAreaRatio * 100).toInt()}% 屏幕",
+            "滚动速度：$speedText",
+            "同屏密度上限：${authStorage.danmakuMaxCount} 条",
+            "描边粗细：$strokeText",
+            "字体加粗：${if (authStorage.danmakuBold) "开启" else "关闭"}",
+            "行间距：$spacingText",
+            "屏蔽顶部固定弹幕：${if (authStorage.danmakuBlockTop) "已屏蔽" else "显示"}",
+            "屏蔽底部固定弹幕：${if (authStorage.danmakuBlockBottom) "已屏蔽" else "显示"}",
+            "屏蔽滚动弹幕：${if (authStorage.danmakuBlockScroll) "已屏蔽" else "显示"}"
+        )
+        TvDarkModal.showChoiceList(
+            context = this,
+            title = "弹幕详细设置（即时生效）",
+            items = items,
+            initialSelectedIndex = 0
+        ) { which ->
+            when (which) {
+                0 -> {
+                    authStorage.danmakuEnabled = !authStorage.danmakuEnabled
+                    binding.danmakuView.isDanmakuVisible = authStorage.danmakuEnabled
+                }
+                1 -> authStorage.danmakuTextSizeSp = when (authStorage.danmakuTextSizeSp.toInt()) {
+                    18 -> 20f; 20 -> 24f; 24 -> 28f; else -> 18f
+                }
+                2 -> authStorage.danmakuAlpha = when {
+                    authStorage.danmakuAlpha < 0.65f -> 0.85f
+                    authStorage.danmakuAlpha < 0.95f -> 1.0f
+                    else -> 0.55f
+                }
+                3 -> authStorage.danmakuAreaRatio = when {
+                    authStorage.danmakuAreaRatio < 0.4f -> 0.5f
+                    authStorage.danmakuAreaRatio < 0.7f -> 0.75f
+                    authStorage.danmakuAreaRatio < 0.95f -> 1.0f
+                    else -> 0.3f
+                }
+                4 -> authStorage.danmakuSpeedFactor = when {
+                    authStorage.danmakuSpeedFactor < 0.85f -> 1.0f
+                    authStorage.danmakuSpeedFactor < 1.15f -> 1.3f
+                    authStorage.danmakuSpeedFactor < 1.45f -> 1.6f
+                    else -> 0.7f
+                }
+                5 -> authStorage.danmakuMaxCount = when (authStorage.danmakuMaxCount) {
+                    15 -> 30; 30 -> 45; 45 -> 80; else -> 15
+                }
+                6 -> authStorage.danmakuStrokeWidth = when {
+                    authStorage.danmakuStrokeWidth < 2.2f -> 3.0f
+                    authStorage.danmakuStrokeWidth < 3.8f -> 4.5f
+                    else -> 1.5f
+                }
+                7 -> authStorage.danmakuBold = !authStorage.danmakuBold
+                8 -> authStorage.danmakuLineSpacing = when {
+                    authStorage.danmakuLineSpacing < 1.24f -> 1.32f
+                    authStorage.danmakuLineSpacing < 1.44f -> 1.55f
+                    else -> 1.15f
+                }
+                9 -> authStorage.danmakuBlockTop = !authStorage.danmakuBlockTop
+                10 -> authStorage.danmakuBlockBottom = !authStorage.danmakuBlockBottom
+                11 -> authStorage.danmakuBlockScroll = !authStorage.danmakuBlockScroll
+            }
+            applyDanmakuStyleFromPrefs()
+            updateMenuLabels()
+            showDanmakuSettingsModal()
+        }
+    }
+
+    private fun setRelatedShelfVisible(visible: Boolean) {
+        if (visible) binding.pbMiniProgress.visibility = View.GONE
+        binding.layoutRelatedShelf.visibility = if (visible) View.VISIBLE else View.GONE
+        binding.btnShelfTabEpisodes.visibility = if (cids.size > 1) View.VISIBLE else View.GONE
+        binding.btnShelfTabUpVideos.visibility = if (upMid > 0L) View.VISIBLE else View.GONE
+        if (visible) {
+            if (shelfTabMode == 1 && cids.size <= 1) shelfTabMode = 0
+            if (shelfTabMode == 2 && upMid <= 0L) shelfTabMode = 0
+            refreshRelatedShelfContent()
+            binding.rvPlayerRelated.post {
+                binding.rvPlayerRelated.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                    ?: binding.btnShelfTabRelated.requestFocus()
+            }
+        }
+        updatePlayerBackgroundFocus()
+    }
+
+    private fun refreshRelatedShelfContent() {
+        binding.btnShelfTabRelated.isSelected = shelfTabMode == 0
+        binding.btnShelfTabEpisodes.isSelected = shelfTabMode == 1
+        binding.btnShelfTabUpVideos.isSelected = shelfTabMode == 2
+        when {
+            shelfTabMode == 1 && cids.size > 1 -> {
+                val cover = currentCoverUrl
+                val epItems = cids.mapIndexed { idx, cidVal ->
+                    val prefix = if (idx == currentPartIndex) "播放中 · " else "P${idx + 1} · "
+                    VideoItem(
+                        bvid = bvids.getOrNull(idx) ?: bvid,
+                        aid = aids.getOrNull(idx) ?: aid,
+                        cid = cidVal,
+                        title = "$prefix${partTitles.getOrNull(idx).orEmpty().ifBlank { "第 ${idx + 1} 集" }}",
+                        coverUrl = cover,
+                        author = authorName,
+                        durationSec = 0,
+                        viewCount = 0L
+                    )
+                }
+                miniRelatedAdapter.submit(epItems)
+            }
+            shelfTabMode == 2 -> {
+                miniRelatedAdapter.submit(upMoreVideos)
+            }
+            else -> {
+                miniRelatedAdapter.submit(relatedVideos)
+            }
+        }
+    }
+
+    private fun switchToVideoInPlace(next: VideoItem) {
+        bvid = next.bvid
+        aid = next.aid
+        upMid = next.upMid
+        authorName = next.author
+        currentCoverUrl = next.coverUrl
+        binding.tvPlayerTitle.text = next.title
+        bvids = emptyArray()
+        aids = longArrayOf()
+        epIds = longArrayOf()
+        cids = if (next.cid > 0L) longArrayOf(next.cid) else longArrayOf()
+        partTitles = emptyArray()
+        currentPartIndex = 0
+        loadPart(0, resumeSec = 0)
+    }
+
+    private fun updateUpNextCountdown(exo: ExoPlayer) {
+        if (!authStorage.upNextCountdownEnabled || upNextDismissedForCurrent || isAudioOnlyMode) return
+        if (authStorage.playEndMode != 0 && currentPartIndex + 1 >= cids.size) return
+        val dur = exo.duration
+        if (dur <= 15_000L || !exo.isPlaying) return
+        val remSec = ((dur - exo.currentPosition) / 1000L).toInt()
+        if (remSec in 1..5) {
+            if (remSec == lastUpNextSecShown) return
+            lastUpNextSecShown = remSec
+            val nextTitle: String
+            val nextCover: String
+            if (currentPartIndex + 1 < cids.size) {
+                nextTitle = partTitles.getOrNull(currentPartIndex + 1).orEmpty().ifBlank { "下一 P (P${currentPartIndex + 2})" }
+                nextCover = currentCoverUrl
+            } else {
+                val rel = relatedVideos.firstOrNull() ?: return
+                nextTitle = rel.title
+                nextCover = rel.coverUrl
+            }
+            binding.tvUpNextCountdown.text = "${remSec} 秒后自动连播"
+            binding.tvUpNextTitle.text = nextTitle
+            if (binding.layoutUpNextOverlay.visibility != View.VISIBLE) {
+                if (nextCover.isNotBlank()) binding.ivUpNextCover.load(nextCover)
+                binding.layoutUpNextOverlay.visibility = View.VISIBLE
+                binding.btnUpNextNow.requestFocus()
+            }
+        } else if (binding.layoutUpNextOverlay.visibility == View.VISIBLE && remSec > 6) {
+            hideUpNextOverlay()
+        }
+    }
+
+    private fun hideUpNextOverlay() {
+        lastUpNextSecShown = -1
+        if (binding.layoutUpNextOverlay.visibility == View.VISIBLE) {
+            binding.layoutUpNextOverlay.visibility = View.GONE
+        }
     }
 }

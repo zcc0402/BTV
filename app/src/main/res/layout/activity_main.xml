@@ -41,6 +41,21 @@
             android:paddingEnd="8dp">
 
             <TextView
+                android:id="@+id/navTvMode"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:background="@drawable/apple_pill_item_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:text="随心看"
+                android:textColor="@color/tv_pink"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
                 android:id="@+id/navRecommend"
                 android:layout_width="wrap_content"
                 android:layout_height="34dp"
@@ -52,21 +67,6 @@
                 android:paddingEnd="16dp"
                 android:text="推荐"
                 android:textColor="@color/pill_text_color"
-                android:textSize="14sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/navTvMode"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:background="@drawable/apple_pill_item_bg"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
-                android:text="随心看"
-                android:textColor="@color/tv_accent"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
@@ -178,6 +178,18 @@
             android:text="账号"
             android:textColor="@color/pill_text_color"
             android:textSize="13sp" />
+
+        <TextClock
+            android:id="@+id/tvMainClock"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:fontFamily="monospace"
+            android:format12Hour="HH:mm"
+            android:format24Hour="HH:mm"
+            android:textColor="@color/tv_text_secondary"
+            android:textSize="14sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <!-- Contextual Sub-bar (Discover partitions / Dynamic UPs / Media / Library) -->
@@ -192,8 +204,10 @@
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="10dp"
-        android:layout_weight="1">
+        android:layout_marginTop="8dp"
+        android:layout_weight="1"
+        android:clipChildren="false"
+        android:clipToPadding="false">
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/rvVideos"
@@ -201,8 +215,44 @@
             android:layout_height="match_parent"
             android:clipChildren="false"
             android:clipToPadding="false"
-            android:paddingTop="4dp"
-            android:paddingBottom="24dp" />
+            android:paddingStart="8dp"
+            android:paddingTop="14dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="36dp" />
+
+        <LinearLayout
+            android:id="@+id/layoutSkeleton"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:paddingStart="8dp"
+            android:paddingTop="14dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="24dp"
+            android:visibility="gone">
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:layout_marginBottom="16dp"
+                android:orientation="horizontal">
+                <View android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_margin="9dp" android:background="@drawable/skeleton_card_bg" />
+                <View android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_margin="9dp" android:background="@drawable/skeleton_card_bg" />
+                <View android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_margin="9dp" android:background="@drawable/skeleton_card_bg" />
+                <View android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_margin="9dp" android:background="@drawable/skeleton_card_bg" />
+            </LinearLayout>
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:layout_marginBottom="16dp"
+                android:orientation="horizontal">
+                <View android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_margin="9dp" android:background="@drawable/skeleton_card_bg" />
+                <View android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_margin="9dp" android:background="@drawable/skeleton_card_bg" />
+                <View android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_margin="9dp" android:background="@drawable/skeleton_card_bg" />
+                <View android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_margin="9dp" android:background="@drawable/skeleton_card_bg" />
+            </LinearLayout>
+        </LinearLayout>
 
         <LinearLayout
             android:id="@+id/layoutLoading"
@@ -215,8 +265,9 @@
 
             <ProgressBar
                 android:id="@+id/pbMainLoading"
-                android:layout_width="40dp"
-                android:layout_height="40dp" />
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:indeterminateDrawable="@drawable/tv_spinner_ring" />
 
             <TextView
                 android:id="@+id/tvStatus"
@@ -242,35 +293,27 @@
                 android:textSize="13sp"
                 android:visibility="gone" />
         </LinearLayout>
-    </FrameLayout>
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <TextView
-            android:id="@+id/tvSectionHint"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="菜单键刷新 · 长按卡片更多操作"
-            android:textColor="#66A0B4CC"
-            android:textSize="11sp" />
-
         <Button
             android:id="@+id/btnUndoRefresh"
             android:layout_width="wrap_content"
-            android:layout_height="30dp"
+            android:layout_height="34dp"
+            android:layout_gravity="bottom|end"
+            android:layout_marginEnd="14dp"
+            android:layout_marginBottom="10dp"
             android:background="@drawable/btn_focus_bg"
             android:focusable="true"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:text="↩ 回溯上次刷新"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:text="回溯上次刷新"
             android:textAllCaps="false"
             android:textColor="@color/pill_text_color"
-            android:textSize="11sp"
+            android:textSize="12sp"
             android:visibility="gone" />
-    </LinearLayout>
+    </FrameLayout>
+
+    <TextView
+        android:id="@+id/tvSectionHint"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:visibility="gone" />
 </LinearLayout>

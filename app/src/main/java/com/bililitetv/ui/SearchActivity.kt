@@ -13,6 +13,7 @@ import android.text.TextWatcher
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
@@ -75,8 +76,11 @@ class SearchActivity : AppCompatActivity() {
             onClick = { item -> openItem(item, forceDetail = false) },
             onLongClick = { item -> openItem(item, forceDetail = true) }
         )
-        binding.rvSearchResults.layoutManager = GridLayoutManager(this, 4)
+        binding.rvSearchResults.layoutManager = TvGridLayoutManager(this, 4)
         binding.rvSearchResults.adapter = resultAdapter
+        (binding.rvSearchTypes.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
+        (binding.rvHotWords.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
+        (binding.rvSearchResults.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
 
         binding.btnDoSearch.setOnClickListener { doSearch(binding.etSearch.text.toString().trim()) }
         binding.btnPhoneInput.setOnClickListener { openPhoneQrSearch() }
@@ -84,7 +88,7 @@ class SearchActivity : AppCompatActivity() {
         binding.btnClearHistory.setOnClickListener {
             authStorage.clearSearchHistory()
             refreshDiscoveryChips()
-            Toast.makeText(this, "搜索历史已清空", Toast.LENGTH_SHORT).show()
+            TvToast.show(this, "搜索历史已清空")
         }
         binding.etSearch.setOnEditorActionListener { _, actionId, event ->
             val isAction = actionId == EditorInfo.IME_ACTION_SEARCH ||
@@ -127,14 +131,15 @@ class SearchActivity : AppCompatActivity() {
     private fun openPhoneQrSearch() {
         lanSearchServer?.stop()
         val server = LanSearchServer { query ->
-            if (isFinishing || isDestroyed) return@LanSearchServer
-            phoneQrDialog?.dismiss()
-            binding.etSearch.setText(query)
-            doSearch(query)
+            if (!isFinishing && !isDestroyed) {
+                phoneQrDialog?.dismiss()
+                binding.etSearch.setText(query)
+                doSearch(query)
+            }
         }
         val url = server.start()
         if (url == null) {
-            Toast.makeText(this, "局域网服务启动失败", Toast.LENGTH_SHORT).show()
+            TvToast.show(this, "局域网服务启动失败")
             return
         }
         lanSearchServer = server
@@ -142,7 +147,11 @@ class SearchActivity : AppCompatActivity() {
         phoneQrDialog = TvDarkModal.showQrPrompt(
             context = this,
             title = "📱 手机扫码快捷搜片",
-            subtitle = "用手机微信/浏览器扫描左侧二维码（需与电视在同一 Wi-Fi）：\n\n$url\n\n手机上打字点击发送，电视立即开始搜索！",
+            subtitle = "用手机微信/浏览器扫描左侧二维码（需与电视在同一 Wi-Fi）：
+
+$url
+
+手机上打字点击发送，电视立即开始搜索！",
             qrBitmap = qr
         ) {
             lanSearchServer?.stop()
@@ -202,7 +211,7 @@ class SearchActivity : AppCompatActivity() {
             lifecycleScope.launch {
                 val eps = runCatching { biliApi.fetchBangumiEpisodes(item.seasonId) }.getOrDefault(emptyList())
                 if (eps.isEmpty()) {
-                    Toast.makeText(this@SearchActivity, "暂无可播放剧集", Toast.LENGTH_SHORT).show()
+                    TvToast.show(this@SearchActivity, "暂无可播放剧集")
                     return@launch
                 }
                 startActivity(
@@ -248,7 +257,7 @@ class SearchActivity : AppCompatActivity() {
         authStorage.addSearchHistory(keyword)
         binding.btnSearchRetry.visibility = View.GONE
 
-        if (keyword.startsWith("BV", ignoreCase = true) && keyword.length >= 10) {
+        if (Regex("^BV[0-9A-Za-z]{10}$", RegexOption.IGNORE_CASE).matches(keyword)) {
             startActivity(
                 Intent(this, DetailActivity::class.java).apply {
                     putExtra(DetailActivity.EXTRA_BVID, keyword)
@@ -261,8 +270,15 @@ class SearchActivity : AppCompatActivity() {
         lifecycleScope.launch {
             runCatching { biliApi.searchByType(keyword, activeType) }
                 .onSuccess { list ->
-                    binding.tvSearchStatus.text = "找到 ${list.size} 条${typeLabel}结果"
+                    binding.tvSearchStatus.text = "找到 ${list.size} 条$typeLabel结果"
                     resultAdapter.submitNewList(list)
+                    val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+                    imm?.hideSoftInputFromWindow(binding.etSearch.windowToken, 0)
+                    if (list.isNotEmpty()) {
+                        binding.rvSearchResults.post {
+                            binding.rvSearchResults.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                        }
+                    }
                 }
                 .onFailure { err ->
                     binding.tvSearchStatus.text = "搜索失败: ${err.message}"
