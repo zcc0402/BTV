@@ -22,6 +22,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.ui.AspectRatioFrameLayout
 import com.bililitetv.BiliApp
 import com.bililitetv.data.AuthStorage
 import com.bililitetv.databinding.ActivityLivePlayerBinding
@@ -56,9 +57,18 @@ class LivePlayerActivity : AppCompatActivity() {
     private var isFollowingAnchor = false
     private var liveDanmakuClient: LiveDanmakuClient? = null
     private var dmTickJob: Job? = null
+    private var liveDanmuConnectJob: Job? = null
+    private var isRoomOffline = false
     private var liveLoadJob: Job? = null
     private var cloudFilters: List<String> = emptyList()
     private var lastBackPressMs = 0L
+    private var liveStreamUrls: List<String> = emptyList()
+    private var activeLineIndex = 0
+    private var liveRetryCount = 0
+    private var liveRetryJob: Job? = null
+    private var liveSleepJob: Job? = null
+    private var liveSleepMinutes = 0
+    private var liveResizeMode = 0 // 0=自适应, 1=铺满全屏, 2=原始比例
     private val hideLiveHudRunnable = Runnable { binding.layoutLiveHud.visibility = View.GONE }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,17 +92,23 @@ class LivePlayerActivity : AppCompatActivity() {
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         anchorName = intent.getStringExtra(EXTRA_UNAME).orEmpty()
         binding.tvLiveTitle.text = if (anchorName.isNotBlank()) "$title  ·  $anchorName" else title
-        binding.tvLiveMeta.text = "直播中 · 上键/菜单键切换画质与关注 · 返回键退出"
+        binding.tvLiveMeta.text = "直播中"
 
         val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
         val liveAudioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
+        val liveLoadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(2_000, 8_000, 1_000, 1_500)
+            .build()
         val exo = ExoPlayer.Builder(this, renderers)
+            .setLoadControl(liveLoadControl)
             .setAudioAttributes(liveAudioAttrs, true)
             .setHandleAudioBecomingNoisy(true)
-            .build()
+            .build().apply {
+                videoChangeFrameRateStrategy = C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
+            }
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
@@ -104,14 +120,38 @@ class LivePlayerActivity : AppCompatActivity() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 binding.root.keepScreenOn = isPlaying
                 if (isPlaying) {
+                    liveRetryCount = 0
+                    liveRetryJob?.cancel()
                     binding.pbLiveLoading.visibility = View.GONE
                     scheduleHideHud()
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                binding.pbLiveLoading.visibility = View.GONE
-                TvToast.show(this@LivePlayerActivity, "直播流异常: ${error.message}", 3200L)
+                if (activeLineIndex + 1 < liveStreamUrls.size) {
+                    activeLineIndex += 1
+                    binding.pbLiveLoading.visibility = View.VISIBLE
+                    TvToast.show(
+                        this@LivePlayerActivity,
+                        "当前线路波动，自动切换备用线路 (${activeLineIndex + 1}/${liveStreamUrls.size})…"
+                    )
+                    playStreamUrl(liveStreamUrls[activeLineIndex])
+                    return
+                }
+                if (liveRetryCount < 3) {
+                    liveRetryCount += 1
+                    val delayMs = (1L shl liveRetryCount) * 1000L // 2s -> 4s -> 8s
+                    binding.pbLiveLoading.visibility = View.VISIBLE
+                    TvToast.show(this@LivePlayerActivity, "直播断流，${delayMs / 1000}秒后重新拉流 ($liveRetryCount/3)…")
+                    liveRetryJob?.cancel()
+                    liveRetryJob = lifecycleScope.launch {
+                        delay(delayMs)
+                        loadLiveStream(currentLiveQn)
+                    }
+                } else {
+                    binding.pbLiveLoading.visibility = View.GONE
+                    TvToast.show(this@LivePlayerActivity, "直播流异常: ${error.message ?: "请按菜单键切换线路"}", 3200L)
+                }
             }
         })
         player = exo
@@ -146,17 +186,19 @@ class LivePlayerActivity : AppCompatActivity() {
     }
 
     private fun startLiveDanmaku(uid: Long) {
-        liveLoadJob?.cancel()
         dmTickJob?.cancel()
+        liveDanmuConnectJob?.cancel()
         liveDanmakuClient?.disconnect()
+        liveDanmakuClient = null
         dmTickJob = lifecycleScope.launch {
             while (isActive) {
                 delay(16L)
                 binding.liveDanmakuView.updatePlayback(0.0, player?.isPlaying == true)
             }
         }
-        lifecycleScope.launch {
+        liveDanmuConnectJob = lifecycleScope.launch {
             val info = biliApi.fetchLiveDanmuInfo(roomId) ?: return@launch
+            if (!isActive || isFinishing || isDestroyed) return@launch
             liveDanmakuClient = LiveDanmakuClient(BiliApp.httpClient.okHttpClient) { dm ->
                 val allowed = DanmakuFilter.shouldAllowLive(
                     item = dm,
@@ -165,7 +207,7 @@ class LivePlayerActivity : AppCompatActivity() {
                     blockColorful = authStorage.danmakuBlockColorful
                 )
                 if (allowed) {
-                    runOnUiThread { binding.liveDanmakuView.pushLiveDanmaku(dm) }
+                    runOnUiThread { if (!isFinishing && !isDestroyed) binding.liveDanmakuView.pushLiveDanmaku(dm) }
                 }
             }.also { it.connect(roomId, uid, info) }
         }
@@ -187,30 +229,91 @@ class LivePlayerActivity : AppCompatActivity() {
                     if (info.title.isNotBlank()) {
                         binding.tvLiveTitle.text = "${info.title}  ·  $anchorName"
                     }
-                    binding.tvLiveMeta.text = "直播 · ${liveQnLabel(currentLiveQn)} · 上键/菜单键切换画质与关注"
-
-                    val dataSourceFactory = DefaultHttpDataSource.Factory()
-                        .setDefaultRequestProperties(
-                            mapOf(
-                                "Referer" to "https://live.bilibili.com/",
-                                "User-Agent" to BiliHttpClient.USER_AGENT
-                            )
-                        )
-                        .setAllowCrossProtocolRedirects(true)
-                    val mediaItem = MediaItem.fromUri(info.url)
-                    val source = if (info.url.contains(".m3u8")) {
-                        HlsMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
-                    } else {
-                        ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
+                    val validUrls = info.urls.filter { it.isNotBlank() }
+                        .ifEmpty { listOfNotNull(info.url.takeIf { it.isNotBlank() }) }
+                    if (info.liveStatus == 0 || validUrls.isEmpty()) {
+                        isRoomOffline = true
+                        binding.pbLiveLoading.visibility = View.GONE
+                        binding.layoutLiveHud.visibility = View.VISIBLE
+                        binding.layoutLiveHud.removeCallbacks(hideLiveHudRunnable)
+                        binding.tvLiveMeta.text = if (info.liveStatus == 2) "轮播中 · 暂无可用流" else "主播当前未开播"
+                        if (!isFinishing && !isDestroyed) {
+                            val titleText = if (anchorName.isNotBlank()) "$anchorName 当前未开播" else "当前直播间未开播"
+                            if (anchorUid > 0L) {
+                                TvDarkModal.showMessage(
+                                    context = this@LivePlayerActivity,
+                                    title = titleText,
+                                    message = "主播暂时下播了，可前往主播空间查看往期视频。",
+                                    positiveLabel = "进入主播空间"
+                                ) {
+                                    startActivity(
+                                        Intent(this@LivePlayerActivity, SpaceActivity::class.java).apply {
+                                            putExtra(SpaceActivity.EXTRA_MID, anchorUid)
+                                            putExtra(SpaceActivity.EXTRA_NAME, anchorName)
+                                        }
+                                    )
+                                    finish()
+                                }
+                            } else {
+                                TvToast.show(this@LivePlayerActivity, titleText, 3200L)
+                            }
+                        }
+                        return@onSuccess
                     }
-                    player?.setMediaSource(source)
-                    player?.prepare()
-                    player?.playWhenReady = true
+                    isRoomOffline = false
+                    liveStreamUrls = validUrls
+                    activeLineIndex = 0
+                    playStreamUrl(liveStreamUrls[activeLineIndex])
                 }
                 .onFailure { err ->
                     binding.pbLiveLoading.visibility = View.GONE
                     TvToast.show(this@LivePlayerActivity, "获取直播地址失败: ${err.message}", 3200L)
                 }
+        }
+    }
+
+    private fun playStreamUrl(streamUrl: String) {
+        val lineHint = if (liveStreamUrls.size > 1) "  ·  线路 ${activeLineIndex + 1}/${liveStreamUrls.size}" else ""
+        binding.tvLiveMeta.text = "直播 · ${liveQnLabel(currentLiveQn)}$lineHint"
+        val dataSourceFactory = DefaultHttpDataSource.Factory()
+            .setDefaultRequestProperties(
+                mapOf(
+                    "Referer" to "https://live.bilibili.com/",
+                    "User-Agent" to BiliHttpClient.USER_AGENT
+                )
+            )
+            .setAllowCrossProtocolRedirects(true)
+        val mediaItem = MediaItem.fromUri(streamUrl)
+        val source = if (streamUrl.contains(".m3u8")) {
+            HlsMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
+        } else {
+            ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
+        }
+        player?.setMediaSource(source)
+        player?.prepare()
+        player?.playWhenReady = true
+    }
+
+    private fun showLiveLinePicker() {
+        val items = liveStreamUrls.mapIndexed { idx, _ ->
+            val mark = if (idx == activeLineIndex) "✓ " else "   "
+            "${mark}备用线路 ${idx + 1}"
+        } + "   重新拉取最新线路"
+        TvDarkModal.showChoiceList(
+            context = this,
+            title = "切换直播线路",
+            items = items
+        ) { which ->
+            liveRetryCount = 0
+            binding.layoutLiveHud.visibility = View.VISIBLE
+            if (which in liveStreamUrls.indices) {
+                activeLineIndex = which
+                binding.pbLiveLoading.visibility = View.VISIBLE
+                playStreamUrl(liveStreamUrls[activeLineIndex])
+                TvToast.show(this, "已切换至线路 ${activeLineIndex + 1}/${liveStreamUrls.size}")
+            } else {
+                loadLiveStream(currentLiveQn)
+            }
         }
     }
 
@@ -239,10 +342,18 @@ class LivePlayerActivity : AppCompatActivity() {
     private fun showLiveMenu() {
         val dmLabel = if (binding.liveDanmakuView.isDanmakuVisible) "关闭直播弹幕" else "开启直播弹幕"
         val followLabel = if (isFollowingAnchor) "取消关注主播 ($anchorName)" else "关注主播 ($anchorName)"
+        val resizeLabel = when (liveResizeMode) {
+            1 -> "铺满全屏"
+            2 -> "原始比例"
+            else -> "自适应"
+        }
+        val sleepLabel = if (liveSleepMinutes > 0) "${liveSleepMinutes} 分钟后关闭" else "关闭"
         val options = listOf(
             "切换直播画质 (当前: ${liveQnLabel(currentLiveQn)})",
             dmLabel,
-            "刷新直播线路",
+            "切换直播线路 (线路 ${activeLineIndex + 1}/${liveStreamUrls.size.coerceAtLeast(1)})",
+            "画面比例  ·  $resizeLabel",
+            "定时关闭  ·  $sleepLabel",
             followLabel,
             "进入主播空间"
         )
@@ -259,11 +370,40 @@ class LivePlayerActivity : AppCompatActivity() {
                     binding.liveDanmakuView.isDanmakuVisible = next
                     TvToast.show(this, if (next) "已开启直播弹幕" else "已关闭直播弹幕")
                 }
-                2 -> {
-                    binding.layoutLiveHud.visibility = View.VISIBLE
-                    loadLiveStream(currentLiveQn)
-                }
+                2 -> showLiveLinePicker()
                 3 -> {
+                    liveResizeMode = (liveResizeMode + 1) % 3
+                    binding.livePlayerView.resizeMode = when (liveResizeMode) {
+                        1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    }
+                    val nextLabel = when (liveResizeMode) {
+                        1 -> "铺满全屏"
+                        2 -> "原始比例"
+                        else -> "自适应"
+                    }
+                    TvToast.show(this, "画面比例：$nextLabel")
+                }
+                4 -> {
+                    val steps = listOf(0, 15, 30, 60)
+                    val nextMin = steps[(steps.indexOf(liveSleepMinutes) + 1) % steps.size]
+                    liveSleepMinutes = nextMin
+                    liveSleepJob?.cancel()
+                    liveSleepJob = null
+                    if (nextMin > 0) {
+                        liveSleepJob = lifecycleScope.launch {
+                            delay(nextMin * 60_000L)
+                            binding.root.keepScreenOn = false
+                            TvToast.show(this@LivePlayerActivity, "直播定时已到，已退出直播间")
+                            finish()
+                        }
+                        TvToast.show(this, "已设 $nextMin 分钟后自动退出直播间")
+                    } else {
+                        TvToast.show(this, "已关闭直播定时")
+                    }
+                }
+                5 -> {
                     if (anchorUid <= 0L) {
                         TvToast.show(this, "未获取到主播信息")
                     } else {
@@ -278,7 +418,7 @@ class LivePlayerActivity : AppCompatActivity() {
                         }
                     }
                 }
-                4 -> {
+                6 -> {
                     if (anchorUid > 0L) {
                         startActivity(
                             Intent(this, SpaceActivity::class.java).apply {
@@ -330,7 +470,17 @@ class LivePlayerActivity : AppCompatActivity() {
         if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
             binding.layoutLiveHud.visibility = View.VISIBLE
             scheduleHideHud()
-            player?.let { if (it.isPlaying) it.pause() else it.play() }
+            player?.let { exo ->
+                if (exo.isPlaying) {
+                    exo.pause()
+                    TvToast.show(this, "已暂停直播（再按确定回到最新画面）")
+                } else {
+                    exo.seekToDefaultPosition()
+                    exo.prepare()
+                    exo.play()
+                    TvToast.show(this, "已回到直播最新画面")
+                }
+            }
             return true
         }
         return super.onKeyDown(keyCode, event)
@@ -339,6 +489,11 @@ class LivePlayerActivity : AppCompatActivity() {
     private fun setupBackNavigation() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (isRoomOffline) {
+                    releaseLivePlayerSilently()
+                    finish()
+                    return
+                }
                 if (binding.layoutLiveHud.visibility == View.VISIBLE) {
                     binding.layoutLiveHud.visibility = View.GONE
                     return
@@ -381,7 +536,11 @@ class LivePlayerActivity : AppCompatActivity() {
         super.onStart()
         if (wasLivePlayingBeforeStop && !isFinishing) {
             wasLivePlayingBeforeStop = false
-            player?.play()
+            player?.let { exo ->
+                exo.seekToDefaultPosition()
+                exo.prepare()
+                exo.play()
+            }
         }
     }
 
@@ -397,7 +556,11 @@ class LivePlayerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         binding.layoutLiveHud.removeCallbacks(hideLiveHudRunnable)
+        liveLoadJob?.cancel()
+        liveRetryJob?.cancel()
+        liveSleepJob?.cancel()
         dmTickJob?.cancel()
+        liveDanmuConnectJob?.cancel()
         liveDanmakuClient?.disconnect()
         liveDanmakuClient = null
         releaseLivePlayerSilently()

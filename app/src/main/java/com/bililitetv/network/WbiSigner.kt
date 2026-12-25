@@ -4,6 +4,7 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.TreeMap
+import java.util.concurrent.locks.ReentrantLock
 
 class WbiSigner(private val httpClient: BiliHttpClient) {
 
@@ -20,31 +21,52 @@ class WbiSigner(private val httpClient: BiliHttpClient) {
     @Volatile
     private var cachedAtMs: Long = 0L
 
-    @Synchronized
+    private val refreshLock = ReentrantLock()
+
     private fun getMixinKey(): String {
         val now = System.currentTimeMillis()
-        val existing = cachedMixinKey
-        if (!existing.isNullOrBlank() && (now - cachedAtMs) < 6 * 60 * 60 * 1000L) {
-            return existing
+        val fast = cachedMixinKey
+        if (!fast.isNullOrBlank() && fast.length == 32 && (now - cachedAtMs) < 6 * 60 * 60 * 1000L) {
+            return fast
         }
 
-        httpClient.get("https://api.bilibili.com/x/web-interface/nav").use { resp ->
-            val root = JSONObject(resp.body?.string().orEmpty())
-            val wbiImg = root.optJSONObject("data")?.optJSONObject("wbi_img")
-                ?: throw IllegalStateException("Missing wbi_img in /nav")
-            val imgKey = extractKey(wbiImg.optString("img_url"))
-            val subKey = extractKey(wbiImg.optString("sub_url"))
-            val raw = imgKey + subKey
-
-            val sb = StringBuilder(32)
-            for (i in 0 until 32) {
-                val idx = mixinKeyEncTab[i]
-                if (idx < raw.length) sb.append(raw[idx])
+        refreshLock.lock()
+        try {
+            val recheckNow = System.currentTimeMillis()
+            val existing = cachedMixinKey
+            if (!existing.isNullOrBlank() && existing.length == 32 && (recheckNow - cachedAtMs) < 6 * 60 * 60 * 1000L) {
+                return existing
             }
-            val mixin = sb.toString()
-            cachedMixinKey = mixin
-            cachedAtMs = now
-            return mixin
+
+            httpClient.get("https://api.bilibili.com/x/web-interface/nav").use { resp ->
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("WBI /nav HTTP ${resp.code}")
+                }
+                val root = JSONObject(resp.body?.string().orEmpty())
+                val wbiImg = root.optJSONObject("data")?.optJSONObject("wbi_img")
+                    ?: throw IllegalStateException("Missing wbi_img in /nav")
+                val imgKey = extractKey(wbiImg.optString("img_url"))
+                val subKey = extractKey(wbiImg.optString("sub_url"))
+                val raw = imgKey + subKey
+                if (raw.length < 64) {
+                    throw IllegalStateException("Incomplete WBI keys (len=${raw.length})")
+                }
+
+                val sb = StringBuilder(32)
+                for (i in 0 until 32) {
+                    val idx = mixinKeyEncTab[i]
+                    if (idx < raw.length) sb.append(raw[idx])
+                }
+                val mixin = sb.toString()
+                if (mixin.length != 32) {
+                    throw IllegalStateException("Invalid WBI mixinKey length=${mixin.length}")
+                }
+                cachedMixinKey = mixin
+                cachedAtMs = recheckNow
+                return mixin
+            }
+        } finally {
+            refreshLock.unlock()
         }
     }
 

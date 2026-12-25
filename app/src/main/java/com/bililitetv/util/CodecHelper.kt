@@ -5,28 +5,60 @@ import android.os.Build
 
 /**
  * Hardware-only decoder capability detector (HEVC / AV1 / Dolby Vision).
- * Filters out software codecs (e.g. c2.android.av1.decoder) on Android 10+ to prevent 4K CPU stutter.
+ * Scans MediaCodecList at most once and caches all results in memory to avoid
+ * blocking cold startup with repeated Binder IPC calls.
  */
 object CodecHelper {
 
-    fun supportsHevc(): Boolean = hasHardwareDecoder("video/hevc")
+    @Volatile
+    private var initialized = false
+    @Volatile
+    private var hevcSupported = false
+    @Volatile
+    private var av1Supported = false
+    @Volatile
+    private var dvSupported = false
 
-    fun supportsAv1(): Boolean = hasHardwareDecoder("video/av01")
+    fun supportsHevc(): Boolean {
+        ensureScanned()
+        return hevcSupported
+    }
 
-    fun supportsDolbyVision(): Boolean = hasHardwareDecoder("video/dolby-vision")
+    fun supportsAv1(): Boolean {
+        ensureScanned()
+        return av1Supported
+    }
 
-    private fun hasHardwareDecoder(mime: String): Boolean {
-        return runCatching {
-            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
-                if (info.isEncoder) return@any false
-                if (!info.supportedTypes.any { it.equals(mime, ignoreCase = true) }) return@any false
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    info.isHardwareAccelerated
-                } else {
-                    val lower = info.name.lowercase()
-                    !lower.startsWith("omx.google.") && !lower.startsWith("c2.android.")
+    fun supportsDolbyVision(): Boolean {
+        ensureScanned()
+        return dvSupported
+    }
+
+    private fun ensureScanned() {
+        if (initialized) return
+        synchronized(this) {
+            if (initialized) return
+            runCatching {
+                val infos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+                for (info in infos) {
+                    if (info.isEncoder) continue
+                    val isHw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        info.isHardwareAccelerated
+                    } else {
+                        val lower = info.name.lowercase()
+                        !lower.startsWith("omx.google.") && !lower.startsWith("c2.android.")
+                    }
+                    if (!isHw) continue
+                    for (type in info.supportedTypes) {
+                        when {
+                            type.equals("video/hevc", ignoreCase = true) -> hevcSupported = true
+                            type.equals("video/av01", ignoreCase = true) -> av1Supported = true
+                            type.equals("video/dolby-vision", ignoreCase = true) -> dvSupported = true
+                        }
+                    }
                 }
             }
-        }.getOrDefault(false)
+            initialized = true
+        }
     }
 }

@@ -50,7 +50,7 @@
             android:focusable="true"
             android:paddingStart="14dp"
             android:paddingEnd="14dp"
-            android:text="📱 手机搜片"
+            android:text="手机扫码搜片"
             android:textAllCaps="false"
             android:textColor="@color/pill_text_color"
             android:textSize="13sp" />
@@ -97,6 +97,20 @@
             android:layout_weight="1"
             android:textColor="@color/tv_text_secondary"
             android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/btnSearchSort"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/btn_focus_bg"
+            android:focusable="true"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:text="排序 · 综合"
+            android:textAllCaps="false"
+            android:textColor="@color/pill_text_color"
+            android:textSize="12sp" />
 
         <Button
             android:id="@+id/btnSearchRetry"

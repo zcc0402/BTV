@@ -18,16 +18,11 @@ class RecommendFeedEngine(private val authStorage: AuthStorage) {
     fun nextFreshPair(): Pair<Int, Int> {
         val now = System.currentTimeMillis()
         val idx = authStorage.recommendFreshIdx + 1
-        authStorage.recommendFreshIdx = idx
-
         val hourWindowStart = authStorage.recommendHourWindowMs
-        val idx1h = if (now - hourWindowStart > 3_600_000L) {
-            authStorage.recommendHourWindowMs = now
-            1
-        } else {
-            authStorage.recommendFreshIdx1h + 1
-        }
-        authStorage.recommendFreshIdx1h = idx1h
+        val resetWindow = (now - hourWindowStart) > 3_600_000L
+        val nextWindowMs = if (resetWindow) now else hourWindowStart
+        val idx1h = if (resetWindow) 1 else authStorage.recommendFreshIdx1h + 1
+        authStorage.updateRecommendFreshCounters(idx, idx1h, nextWindowMs)
         return idx to idx1h
     }
 
@@ -37,6 +32,7 @@ class RecommendFeedEngine(private val authStorage: AuthStorage) {
         rememberSeen(bvid)
     }
 
+    @Synchronized
     fun dislikeVideo(bvid: String) {
         if (bvid.isBlank()) return
         authStorage.addDislikedBvid(bvid)

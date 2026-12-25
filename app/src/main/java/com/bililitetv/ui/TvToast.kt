@@ -12,14 +12,24 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import com.bililitetv.R
+import java.util.WeakHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Minimalist tvOS-style floating dark capsule toast.
- * Replaces dated stock Android system toasts with a crisp, non-intrusive top-center pill.
+ * Uses a generation counter so rapid back-to-back toasts never get prematurely hidden
+ * by a canceled fade-out animation.
  */
 object TvToast {
 
-    private const val VIEW_TAG = "btv_floating_toast_pill"
+    private data class ToastHolder(
+        val pill: TextView,
+        var hideRunnable: Runnable? = null,
+        var generation: Long = 0L
+    )
+
+    private val holders = WeakHashMap<Activity, ToastHolder>()
+    private val genSeq = AtomicLong(0L)
 
     private fun resolveActivity(context: Context): Activity? {
         var ctx: Context? = context
@@ -44,28 +54,32 @@ object TvToast {
             val density = activity.resources.displayMetrics.density
             fun dp(v: Int): Int = (v * density).toInt()
 
-            val pill = (decor.findViewWithTag<TextView>(VIEW_TAG)) ?: TextView(activity).apply {
-                tag = VIEW_TAG
-                setBackgroundResource(R.drawable.toast_pill_bg)
-                setTextColor(Color.parseColor("#F3F6FB"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                setPadding(dp(20), dp(10), dp(20), dp(10))
-                elevation = dp(12).toFloat()
-                maxWidth = dp(520)
-                gravity = Gravity.CENTER
-                val lp = FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                ).apply { topMargin = dp(28) }
-                decor.addView(this, lp)
+            val holder = holders.getOrPut(activity) {
+                val tv = TextView(activity).apply {
+                    setBackgroundResource(R.drawable.toast_pill_bg)
+                    setTextColor(Color.parseColor("#F3F6FB"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    setPadding(dp(20), dp(10), dp(20), dp(10))
+                    elevation = dp(12).toFloat()
+                    maxWidth = dp(520)
+                    gravity = Gravity.CENTER
+                    val lp = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                    ).apply { topMargin = dp(28) }
+                    decor.addView(this, lp)
+                }
+                ToastHolder(tv)
             }
 
-            pill.text = message
+            val pill = holder.pill
+            val myGen = genSeq.incrementAndGet()
+            holder.generation = myGen
+            holder.hideRunnable?.let { pill.removeCallbacks(it) }
             pill.animate().cancel()
-            val prevHide = pill.getTag(R.id.tvSponsorNotice) as? Runnable
-            if (prevHide != null) pill.removeCallbacks(prevHide)
 
+            pill.text = message
             pill.visibility = View.VISIBLE
             pill.alpha = 0f
             pill.translationY = -dp(8).toFloat()
@@ -76,14 +90,19 @@ object TvToast {
                 .start()
 
             val hideRunnable = Runnable {
+                if (holder.generation != myGen) return@Runnable
                 pill.animate()
                     .alpha(0f)
                     .translationY(-dp(6).toFloat())
                     .setDuration(220L)
-                    .withEndAction { pill.visibility = View.GONE }
+                    .withEndAction {
+                        if (holder.generation == myGen) {
+                            pill.visibility = View.GONE
+                        }
+                    }
                     .start()
             }
-            pill.setTag(R.id.tvSponsorNotice, hideRunnable)
+            holder.hideRunnable = hideRunnable
             pill.postDelayed(hideRunnable, durationMs)
         }
     }

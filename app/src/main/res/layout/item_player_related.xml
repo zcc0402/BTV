@@ -33,7 +33,7 @@
             android:paddingEnd="6dp"
             android:paddingBottom="2dp"
             android:textColor="@color/tv_text_primary"
-            android:textSize="10sp" />
+            android:textSize="11sp" />
     </FrameLayout>
 
     <TextView
@@ -55,5 +55,5 @@
         android:ellipsize="end"
         android:maxLines="1"
         android:textColor="@color/tv_text_secondary"
-        android:textSize="10sp" />
+        android:textSize="11sp" />
 </LinearLayout>

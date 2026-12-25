@@ -35,6 +35,7 @@
         android:layout_height="0dp"
         android:layout_marginTop="18dp"
         android:layout_weight="1"
+        android:baselineAligned="false"
         android:orientation="horizontal">
 
         <!-- Left 4-Category Navigation Rail (True Panel Switching) -->
@@ -54,7 +55,7 @@
                 android:focusable="true"
                 android:gravity="center_vertical"
                 android:paddingStart="18dp"
-                android:text="▶  播放与画质"
+                android:text="播放与画质"
                 android:textColor="@color/pill_text_color"
                 android:textSize="15sp"
                 android:textStyle="bold" />
@@ -69,7 +70,7 @@
                 android:focusable="true"
                 android:gravity="center_vertical"
                 android:paddingStart="18dp"
-                android:text="💬  弹幕与空降"
+                android:text="弹幕与空降"
                 android:textColor="@color/pill_text_color"
                 android:textSize="15sp" />
 
@@ -83,7 +84,7 @@
                 android:focusable="true"
                 android:gravity="center_vertical"
                 android:paddingStart="18dp"
-                android:text="🎨  界面与清理"
+                android:text="界面与清理"
                 android:textColor="@color/pill_text_color"
                 android:textSize="15sp" />
 
@@ -97,7 +98,7 @@
                 android:focusable="true"
                 android:gravity="center_vertical"
                 android:paddingStart="18dp"
-                android:text="👤  账号与更新"
+                android:text="账号与更新"
                 android:textColor="@color/pill_text_color"
                 android:textSize="15sp" />
         </LinearLayout>
@@ -246,6 +247,34 @@
 
                     <Button
                         android:id="@+id/btnSettingSubtitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="54dp"
+                        android:layout_marginBottom="10dp"
+                        android:background="@drawable/setting_row_bg"
+                        android:focusable="true"
+                        android:gravity="center_vertical|start"
+                        android:paddingStart="20dp"
+                        android:paddingEnd="20dp"
+                        android:textAllCaps="false"
+                        android:textColor="@color/setting_row_text_color"
+                        android:textSize="15sp" />
+
+                    <Button
+                        android:id="@+id/btnSettingSubtitleSize"
+                        android:layout_width="match_parent"
+                        android:layout_height="54dp"
+                        android:layout_marginBottom="10dp"
+                        android:background="@drawable/setting_row_bg"
+                        android:focusable="true"
+                        android:gravity="center_vertical|start"
+                        android:paddingStart="20dp"
+                        android:paddingEnd="20dp"
+                        android:textAllCaps="false"
+                        android:textColor="@color/setting_row_text_color"
+                        android:textSize="15sp" />
+
+                    <Button
+                        android:id="@+id/btnSettingSeekStep"
                         android:layout_width="match_parent"
                         android:layout_height="54dp"
                         android:layout_marginBottom="10dp"
@@ -694,7 +723,7 @@
                         android:paddingStart="20dp"
                         android:paddingEnd="20dp"
                         android:textAllCaps="false"
-                        android:textColor="@color/tv_accent"
+                        android:textColor="@color/setting_row_text_color"
                         android:textSize="15sp" />
                 </LinearLayout>
 
@@ -721,6 +750,21 @@
                         android:layout_marginBottom="18dp" />
 
                     <Button
+                        android:id="@+id/btnSettingCookieCheck"
+                        android:layout_width="match_parent"
+                        android:layout_height="54dp"
+                        android:layout_marginBottom="10dp"
+                        android:background="@drawable/btn_focus_bg"
+                        android:focusable="true"
+                        android:gravity="start|center_vertical"
+                        android:paddingStart="18dp"
+                        android:paddingEnd="18dp"
+                        android:text="登录凭证检测  ·  检测中…"
+                        android:textAllCaps="false"
+                        android:textColor="@color/pill_text_color"
+                        android:textSize="15sp" />
+
+                    <Button
                         android:id="@+id/btnSettingUpdateRepo"
                         android:layout_width="match_parent"
                         android:layout_height="54dp"
@@ -745,7 +789,7 @@
                         android:paddingStart="20dp"
                         android:paddingEnd="20dp"
                         android:textAllCaps="false"
-                        android:textColor="@color/tv_accent"
+                        android:textColor="@color/setting_row_text_color"
                         android:textSize="15sp" />
 
                     <Button

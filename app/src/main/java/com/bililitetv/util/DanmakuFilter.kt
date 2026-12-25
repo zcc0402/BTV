@@ -28,6 +28,7 @@ object DanmakuFilter {
         val result = ArrayList<DanmakuItem>(sorted.size)
         val recentIndexByText = HashMap<String, Int>()
         val recentCountByIndex = HashMap<Int, Int>()
+        val recentBaseTextByIndex = HashMap<Int, String>()
 
         for (item in sorted) {
             val key = item.text.trim().lowercase()
@@ -36,13 +37,14 @@ object DanmakuFilter {
                 val nextCount = (recentCountByIndex[prevIdx] ?: 1) + 1
                 recentCountByIndex[prevIdx] = nextCount
                 val base = result[prevIdx]
-                val cleanText = base.text.substringBefore(" ×")
-                result[prevIdx] = base.copy(text = "$cleanText ×$nextCount")
+                val originalText = recentBaseTextByIndex[prevIdx] ?: base.text
+                result[prevIdx] = base.copy(text = "$originalText ×$nextCount")
             } else {
                 val idx = result.size
                 result.add(item)
                 recentIndexByText[key] = idx
                 recentCountByIndex[idx] = 1
+                recentBaseTextByIndex[idx] = item.text
             }
         }
         return result

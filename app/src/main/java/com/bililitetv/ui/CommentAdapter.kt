@@ -3,23 +3,50 @@ package com.bililitetv.ui
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
+import coil.transform.CircleCropTransformation
 import com.bililitetv.databinding.ItemCommentBinding
 import com.bililitetv.model.CommentItem
+import com.bililitetv.util.ImageUrlOptimizer
 import com.bililitetv.util.TimeFormat
 
 class CommentAdapter(
     private val onCommentClick: (CommentItem) -> Unit = {},
+    private val onAvatarClick: (CommentItem) -> Unit = {},
     private val onNearEnd: () -> Unit = {}
 ) : RecyclerView.Adapter<CommentAdapter.CommentHolder>() {
 
+    companion object {
+        private val AVATAR_FOCUS_INTERP = OvershootInterpolator(1.25f)
+        private val AVATAR_BLUR_INTERP = DecelerateInterpolator()
+    }
+
     private val items = mutableListOf<CommentItem>()
 
+    init {
+        setHasStableIds(true)
+    }
+
+    override fun getItemId(position: Int): Long =
+        items.getOrNull(position)?.rpid?.takeIf { it != 0L } ?: position.toLong()
+
     fun submit(list: List<CommentItem>) {
+        val oldList = items.toList()
+        val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize(): Int = oldList.size
+            override fun getNewListSize(): Int = list.size
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                oldList[oldItemPosition].rpid == list[newItemPosition].rpid
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                oldList[oldItemPosition] == list[newItemPosition]
+        })
         items.clear()
         items.addAll(list)
-        notifyDataSetChanged()
+        diff.dispatchUpdatesTo(this)
     }
 
     fun append(more: List<CommentItem>) {
@@ -36,21 +63,56 @@ class CommentAdapter(
 
     override fun onBindViewHolder(holder: CommentHolder, position: Int) {
         val item = items[position]
+        val initial = item.author.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "U"
+        holder.binding.tvCommentAvatarInitial.text = initial
+        if (item.avatar.isNotBlank()) {
+            holder.binding.ivCommentAvatar.visibility = View.VISIBLE
+            holder.binding.ivCommentAvatar.load(ImageUrlOptimizer.forAvatar(item.avatar)) {
+                size(120, 120)
+                crossfade(true)
+                transformations(CircleCropTransformation())
+            }
+        } else {
+            holder.binding.ivCommentAvatar.setImageDrawable(null)
+            holder.binding.ivCommentAvatar.visibility = View.GONE
+        }
+
+        // iOS spring focus highlight on commenter avatar
+        holder.binding.layoutCommentAvatar.setOnFocusChangeListener { v, hasFocus ->
+            v.animate()
+                .scaleX(if (hasFocus) 1.18f else 1f)
+                .scaleY(if (hasFocus) 1.18f else 1f)
+                .setDuration(if (hasFocus) 180L else 140L)
+                .setInterpolator(if (hasFocus) AVATAR_FOCUS_INTERP else AVATAR_BLUR_INTERP)
+                .start()
+        }
+        holder.binding.layoutCommentAvatar.setOnClickListener { onAvatarClick(item) }
+
         val topPrefix = if (item.isTop) "[置顶] " else ""
-        val upBadge = if (item.upLiked) "  · ❤️ UP赞过" else ""
-        holder.binding.tvCommentAuthor.text = "$topPrefix${item.author}$upBadge"
+        val lvTag = if (item.level > 0) "  LV${item.level}" else ""
+        val upBadge = if (item.upLiked) "  · UP主赞过" else ""
+        holder.binding.tvCommentAuthor.text = "$topPrefix${item.author}$lvTag$upBadge"
         holder.binding.tvCommentBody.text = item.content
+        if (item.links.isNotEmpty()) {
+            holder.binding.tvCommentLinks.visibility = View.VISIBLE
+            holder.binding.tvCommentLinks.text = item.links.joinToString("  ·  ") { it.label }
+        } else {
+            holder.binding.tvCommentLinks.visibility = View.GONE
+        }
         val timeText = TimeFormat.relativeTime(item.ctimeSec).let { if (it.isNotBlank()) " · $it" else "" }
-        val replyTag = if (item.replyCount > 0) " · 💬${item.replyCount}" else ""
-        holder.binding.tvCommentLikes.text = "👍 ${item.likes}$replyTag$timeText"
+        val replyTag = if (item.replyCount > 0) " · 回复 ${item.replyCount}" else ""
+        holder.binding.tvCommentLikes.text = "赞 ${item.likes}$replyTag$timeText"
 
         if (item.images.isNotEmpty()) {
             val first = item.images.first()
             val isLong = first.width > 0 && first.height > first.width * 1.8
             holder.binding.layoutCommentImages.visibility = View.VISIBLE
-            holder.binding.ivCommentThumb.load(first.url) { crossfade(true) }
+            holder.binding.ivCommentThumb.load(ImageUrlOptimizer.forCommentThumb(first.url)) {
+                size(360, 360)
+                crossfade(true)
+            }
             val typeTag = if (isLong) "长图" else "图片"
-            holder.binding.tvCommentImageBadge.text = "🖼 ${item.images.size}张$typeTag · 点击查看大图"
+            holder.binding.tvCommentImageBadge.text = "${item.images.size} 张$typeTag"
         } else {
             holder.binding.layoutCommentImages.visibility = View.GONE
         }
@@ -73,7 +135,7 @@ class CommentAdapter(
                 holder.binding.tvPreviewReply2.visibility = View.GONE
             }
             val count = item.replyCount.coerceAtLeast(previews.size)
-            holder.binding.tvPreviewMore.text = "💬 共 $count 条回复 · 按确认展开楼中楼 ›"
+            holder.binding.tvPreviewMore.text = "共 $count 条回复 · 展开 ›"
         } else {
             holder.binding.layoutPreviewReplies.visibility = View.GONE
         }

@@ -14,26 +14,30 @@ import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import coil.imageLoader
 import coil.load
+import coil.request.ImageRequest
 import coil.size.Precision
 import com.bililitetv.R
 import com.bililitetv.model.CommentImage
 
 /**
  * Full-screen Android TV image & long-image previewer.
- * - Auto-detects tall images (height > width * 1.8) and switches to scrollable full-width mode.
- * - D-pad Left/Right: switch image; Up/Down: smooth scroll long/zoomed images; OK: toggle fit/zoom.
+ * - Pure OLED dark backdrop (#F2000000), safe memory caps (max 1920x3840), next-image prefetch,
+ *   and drawable cleanup on dismiss.
  */
 object ImagePreviewDialog {
 
     fun show(context: Context, images: List<CommentImage>, startIndex: Int = 0) {
         if (images.isEmpty()) return
+        val hostAct = context as? android.app.Activity
+        if (hostAct != null && (hostAct.isFinishing || hostAct.isDestroyed)) return
         var currentIndex = startIndex.coerceIn(0, images.lastIndex)
         var isLongOrZoomed = false
 
         val dialog = Dialog(context)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.parseColor("#EE080B10")))
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.parseColor("#F2000000")))
 
         val root = FrameLayout(context).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -86,39 +90,46 @@ object ImagePreviewDialog {
         }
         root.addView(hud)
 
-        fun applyDisplayMode(img: CommentImage) {
+        fun applyDisplayMode() {
             val lp = imageView.layoutParams as FrameLayout.LayoutParams
             if (isLongOrZoomed) {
                 lp.width = ViewGroup.LayoutParams.MATCH_PARENT
                 lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
                 lp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                imageView.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
                 imageView.adjustViewBounds = true
                 imageView.scaleType = ImageView.ScaleType.FIT_CENTER
             } else {
                 lp.width = ViewGroup.LayoutParams.MATCH_PARENT
                 lp.height = ViewGroup.LayoutParams.MATCH_PARENT
                 lp.gravity = Gravity.CENTER
-                imageView.setLayerType(View.LAYER_TYPE_NONE, null)
                 imageView.adjustViewBounds = false
                 imageView.scaleType = ImageView.ScaleType.FIT_CENTER
             }
             imageView.layoutParams = lp
             scrollView.scrollTo(0, 0)
             val modeTag = if (isLongOrZoomed) "长图/宽屏滚动" else "适应全屏"
-            val multiHint = if (images.size > 1) " · 左右键切图" else ""
-            hud.text = "图片 ${currentIndex + 1}/${images.size} · $modeTag · 上下键滚动$multiHint · 确认键切换缩放 · 返回关闭"
+            hud.text = "${currentIndex + 1} / ${images.size} · $modeTag"
+        }
+
+        fun prefetchNext(idx: Int) {
+            if (images.size <= 1) return
+            val nextImg = images[(idx + 1) % images.size]
+            val req = ImageRequest.Builder(context)
+                .data(nextImg.url)
+                .size(1920, 3840)
+                .precision(Precision.INEXACT)
+                .build()
+            context.imageLoader.enqueue(req)
         }
 
         fun loadCurrent() {
             val img = images[currentIndex]
             isLongOrZoomed = img.width > 0 && img.height > (img.width * 1.8)
-            applyDisplayMode(img)
+            applyDisplayMode()
             progressBar.visibility = View.VISIBLE
             imageView.load(img.url) {
                 crossfade(true)
-                allowHardware(false)
-                size(1920, 8192)
+                size(1920, 3840)
                 precision(Precision.INEXACT)
                 listener(
                     onSuccess = { _, result ->
@@ -126,8 +137,9 @@ object ImagePreviewDialog {
                         val d = result.drawable
                         if (img.width <= 0 && d.intrinsicWidth > 0 && d.intrinsicHeight > d.intrinsicWidth * 1.8) {
                             isLongOrZoomed = true
-                            applyDisplayMode(img)
+                            applyDisplayMode()
                         }
+                        prefetchNext(currentIndex)
                     },
                     onError = { _, _ ->
                         progressBar.visibility = View.GONE
@@ -135,6 +147,10 @@ object ImagePreviewDialog {
                     }
                 )
             }
+        }
+
+        dialog.setOnDismissListener {
+            imageView.setImageDrawable(null)
         }
 
         dialog.setOnKeyListener { _, keyCode, event ->
@@ -164,7 +180,7 @@ object ImagePreviewDialog {
                 }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                     isLongOrZoomed = !isLongOrZoomed
-                    applyDisplayMode(images[currentIndex])
+                    applyDisplayMode()
                     true
                 }
                 else -> false
@@ -173,7 +189,9 @@ object ImagePreviewDialog {
 
         dialog.setContentView(root)
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        dialog.show()
+        val act = context as? android.app.Activity
+        if (act != null && (act.isFinishing || act.isDestroyed)) return
+        runCatching { dialog.show() }
         loadCurrent()
     }
 }

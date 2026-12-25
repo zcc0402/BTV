@@ -67,12 +67,13 @@ object TvDarkModal {
             if (idx == targetIdx) targetBtn = btn
         }
         scroll.addView(listBox)
-        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 300)))
+        val dynamicHeightDp = (items.size * 56).coerceIn(64, 300)
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(context, dynamicHeightDp)))
         root.alpha = 0f
         root.scaleX = 0.96f
         root.scaleY = 0.96f
         dialog.setContentView(root)
-        dialog.show()
+        safeShow(context, dialog)
         root.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160L).start()
         targetBtn?.let { btn ->
             scroll.post {
@@ -100,7 +101,7 @@ object TvDarkModal {
             text = message
             textSize = 14f
             setLineSpacing(6f, 1f)
-            setTextColor(Color.parseColor("#DCE4F0"))
+            setTextColor(Color.parseColor("#E5E5EA"))
         }
         scroll.addView(tv)
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 250)))
@@ -124,7 +125,7 @@ object TvDarkModal {
         root.addView(row)
 
         dialog.setContentView(root)
-        dialog.show()
+        safeShow(context, dialog)
         closeBtn.requestFocus()
     }
 
@@ -142,7 +143,7 @@ object TvDarkModal {
         val edit = EditText(context).apply {
             setText(initialText)
             this.hint = hint
-            setTextColor(Color.parseColor("#F5F8FC"))
+            setTextColor(Color.parseColor("#FFFFFF"))
             setHintTextColor(Color.parseColor("#8899B0"))
             setBackgroundResource(R.drawable.edit_pill_bg)
             setPadding(dp(context, 16), dp(context, 12), dp(context, 16), dp(context, 12))
@@ -168,8 +169,14 @@ object TvDarkModal {
         root.addView(row)
 
         dialog.setContentView(root)
-        dialog.show()
+        safeShow(context, dialog)
         edit.requestFocus()
+    }
+
+    private fun safeShow(context: Context, dialog: Dialog): Boolean {
+        val act = context as? android.app.Activity
+        if (act != null && (act.isFinishing || act.isDestroyed)) return false
+        return runCatching { dialog.show(); true }.getOrDefault(false)
     }
 
     private fun createBaseDialog(context: Context): Dialog {
@@ -197,7 +204,7 @@ object TvDarkModal {
                 TextView(context).apply {
                     text = title
                     textSize = 18f
-                    setTextColor(Color.parseColor("#F5F8FC"))
+                    setTextColor(Color.parseColor("#FFFFFF"))
                     setPadding(0, 0, 0, dp(context, 12))
                 }
             )
@@ -245,17 +252,17 @@ object TvDarkModal {
             text = subtitle
             textSize = 14f
             setLineSpacing(6f, 1f)
-            setTextColor(Color.parseColor("#DCE4F0"))
+            setTextColor(Color.parseColor("#E5E5EA"))
         }
         row.addView(subTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(row)
 
-        val closeBtn = createActionButton(context, "关闭", true) { dialog.dismiss() }
+        val closeBtn = makePillButton(context, "关闭") { dialog.dismiss() }
         root.addView(closeBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 42)))
 
         dialog.setOnDismissListener { onDismiss() }
         dialog.setContentView(root)
-        dialog.show()
+        safeShow(context, dialog)
         closeBtn.requestFocus()
         return dialog
     }
@@ -291,7 +298,7 @@ object TvDarkModal {
             text = subtitle
             textSize = 13f
             setLineSpacing(4f, 1f)
-            setTextColor(Color.parseColor("#9FAEC4"))
+            setTextColor(Color.parseColor("#8E8E93"))
         }
         topRow.addView(subTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(topRow)
@@ -299,13 +306,13 @@ object TvDarkModal {
         val scroll = ScrollView(context).apply {
             isFocusable = true
             isVerticalScrollBarEnabled = true
-            setBackgroundResource(R.drawable.setting_row_bg)
+            setBackgroundResource(R.drawable.card_focus_bg)
             setPadding(dp(context, 12), dp(context, 10), dp(context, 12), dp(context, 10))
         }
         val tv = TextView(context).apply {
             text = logText
             textSize = 11f
-            setTextColor(Color.parseColor("#DCE4F0"))
+            setTextColor(Color.parseColor("#E5E5EA"))
         }
         scroll.addView(tv)
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 190)))
@@ -328,7 +335,116 @@ object TvDarkModal {
 
         dialog.setOnDismissListener { onDismiss() }
         dialog.setContentView(root)
-        dialog.show()
+        safeShow(context, dialog)
         closeBtn.requestFocus()
+    }
+
+    /**
+     * Apple TV / tvOS style bottom-docked floating glass action pill bar.
+     * Keeps the upper 80% of video completely unobstructed and supports smooth horizontal D-pad navigation.
+     */
+    fun showBottomActionDock(
+        context: Context,
+        title: String,
+        subtitle: String = "",
+        items: List<String>,
+        initialSelectedIndex: Int = 0,
+        onSelect: (Int) -> Unit
+    ) {
+        val dialog = createBaseDialog(context)
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setBackgroundResource(R.drawable.player_drawer_bg)
+            setPadding(dp(context, 22), dp(context, 14), dp(context, 22), dp(context, 16))
+        }
+
+        val headerRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleTv = TextView(context).apply {
+            text = title
+            textSize = 14f
+            setTextColor(Color.parseColor("#FFFFFF"))
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        }
+        headerRow.addView(titleTv)
+        if (subtitle.isNotBlank()) {
+            val subTv = TextView(context).apply {
+                text = "  ·  $subtitle"
+                textSize = 12f
+                setTextColor(Color.parseColor("#8E8E93"))
+            }
+            headerRow.addView(subTv)
+        }
+        root.addView(
+            headerRow,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(context, 12)
+            }
+        )
+
+        val pillRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val targetIdx = initialSelectedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+        val pillButtons = mutableListOf<Button>()
+
+        items.forEachIndexed { idx, label ->
+            val btn = Button(context).apply {
+                id = android.view.View.generateViewId()
+                text = label
+                isAllCaps = false
+                textSize = 13.5f
+                setTextColor(ContextCompat.getColorStateList(context, R.color.pill_text_color))
+                setBackgroundResource(R.drawable.btn_focus_bg)
+                setPadding(dp(context, 18), 0, dp(context, 18), 0)
+                isFocusable = true
+                setOnFocusChangeListener { v, hasFocus ->
+                    v.animate()
+                        .scaleX(if (hasFocus) 1.06f else 1f)
+                        .scaleY(if (hasFocus) 1.06f else 1f)
+                        .setDuration(if (hasFocus) 180L else 140L)
+                        .setInterpolator(
+                            if (hasFocus) android.view.animation.OvershootInterpolator(1.15f)
+                            else android.view.animation.DecelerateInterpolator()
+                        )
+                        .start()
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    onSelect(idx)
+                }
+            }
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(context, 40)).apply {
+                if (idx < items.lastIndex) marginEnd = dp(context, 10)
+            }
+            pillRow.addView(btn, lp)
+            pillButtons.add(btn)
+        }
+        // Strict cyclic focus trap inside the horizontal dock (never leaks to underlying views)
+        pillButtons.forEachIndexed { idx, btn ->
+            val prevId = pillButtons[(idx - 1 + pillButtons.size) % pillButtons.size].id
+            val nextId = pillButtons[(idx + 1) % pillButtons.size].id
+            btn.nextFocusLeftId = prevId
+            btn.nextFocusRightId = nextId
+            btn.nextFocusUpId = btn.id
+            btn.nextFocusDownId = btn.id
+        }
+        val targetBtn = pillButtons.getOrNull(targetIdx)
+        root.addView(pillRow)
+
+        dialog.setContentView(root)
+        dialog.window?.let { win ->
+            val params = win.attributes
+            params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            params.y = dp(context, 34)
+            params.dimAmount = 0.22f
+            win.attributes = params
+        }
+        safeShow(context, dialog)
+        targetBtn?.requestFocus()
     }
 }

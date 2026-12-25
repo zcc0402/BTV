@@ -46,15 +46,17 @@ class DetailActivity : AppCompatActivity() {
     private var selectedPartIndex = 0
     private var initialProgressSec = 0
     private var commentCursor = 0
+    private var commentSortMode = 3 // 3=热度, 2=时间
+    private var interactState = com.bililitetv.model.VideoInteractState()
     private var commentsEnd = false
     private var isLoadingComments = false
+    private var commentLoadJob: kotlinx.coroutines.Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityDetailBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        val authStorage = BiliApp.authStorage
         biliApi = BiliApp.biliApi
 
         val bvid = intent.getStringExtra(EXTRA_BVID).orEmpty()
@@ -74,7 +76,9 @@ class DetailActivity : AppCompatActivity() {
 
         binding.tvDetailTitle.text = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         binding.btnUpSpace.text = "UP: ${intent.getStringExtra(EXTRA_AUTHOR).orEmpty()}"
-        binding.ivDetailCover.load(intent.getStringExtra(EXTRA_COVER).orEmpty())
+        binding.ivDetailCover.load(com.bililitetv.util.ImageUrlOptimizer.forCardCover(intent.getStringExtra(EXTRA_COVER).orEmpty())) {
+            size(640, 360)
+        }
 
         setupLists()
         setupActions()
@@ -95,9 +99,22 @@ class DetailActivity : AppCompatActivity() {
 
         relatedAdapter = VideoCardAdapter(onClick = { item -> openRelated(item) })
         binding.rvRelated.layoutManager = TvGridLayoutManager(this, 4)
+        binding.rvRelated.setHasFixedSize(true)
+        binding.rvRelated.setItemViewCacheSize(8)
         binding.rvRelated.adapter = relatedAdapter
 
-        commentAdapter = CommentAdapter(onCommentClick = { comment -> showCommentModal(comment) })
+        commentAdapter = CommentAdapter(
+            onCommentClick = { comment -> showCommentModal(comment) },
+            onAvatarClick = { comment ->
+                CommentThreadDialog.showCommenterActionDock(
+                    activity = this,
+                    biliApi = biliApi,
+                    aid = detail?.aid ?: 0L,
+                    comment = comment,
+                    onOpenReplies = { showCommentModal(comment) }
+                )
+            }
+        )
         binding.rvComments.layoutManager = LinearLayoutManager(this)
         binding.rvComments.adapter = commentAdapter
         (binding.rvComments.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
@@ -121,32 +138,65 @@ class DetailActivity : AppCompatActivity() {
         }
 
         binding.btnLike.setOnClickListener {
+            if (!ensureLoggedInForAction("点赞")) return@setOnClickListener
             val aid = detail?.aid ?: return@setOnClickListener
             lifecycleScope.launch {
-                val ok = biliApi.likeVideo(aid)
-                TvToast.show(this@DetailActivity, if (ok) "点赞成功" else "请先登录")
+                val nextLike = !interactState.liked
+                val ok = biliApi.likeVideo(aid, like = nextLike)
+                if (ok) {
+                    interactState = interactState.copy(liked = nextLike)
+                    updateInteractButtonsUi()
+                }
+                TvToast.show(
+                    this@DetailActivity,
+                    when {
+                        !ok -> "操作失败，请稍后重试"
+                        nextLike -> "点赞成功"
+                        else -> "已取消点赞"
+                    }
+                )
             }
         }
         binding.btnCoin.setOnClickListener {
+            if (!ensureLoggedInForAction("投币")) return@setOnClickListener
             val aid = detail?.aid ?: return@setOnClickListener
             lifecycleScope.launch {
                 val ok = biliApi.coinVideo(aid, 1)
-                TvToast.show(this@DetailActivity, if (ok) "投币成功" else "投币失败或未登录")
+                if (ok) {
+                    interactState = interactState.copy(coins = (interactState.coins + 1).coerceAtMost(2))
+                    updateInteractButtonsUi()
+                }
+                TvToast.show(this@DetailActivity, if (ok) "投币成功" else "投币失败或已投满")
             }
         }
-        binding.btnFav.setOnClickListener { showFavFolderPicker() }
+        binding.btnFav.setOnClickListener {
+            if (!ensureLoggedInForAction("收藏")) return@setOnClickListener
+            showFavFolderPicker()
+        }
         binding.btnTriple.setOnClickListener {
+            if (!ensureLoggedInForAction("一键三连")) return@setOnClickListener
             val aid = detail?.aid ?: return@setOnClickListener
             lifecycleScope.launch {
                 val ok = biliApi.tripleVideo(aid)
-                TvToast.show(this@DetailActivity, if (ok) "一键三连成功！" else "三连失败或未登录")
+                if (ok) {
+                    interactState = interactState.copy(liked = true, coins = 2, favoured = true)
+                    updateInteractButtonsUi()
+                }
+                TvToast.show(this@DetailActivity, if (ok) "一键三连成功！" else "三连失败，请稍后重试")
             }
         }
+        binding.btnDetailCommentSort.setOnClickListener {
+            val aid = detail?.aid ?: return@setOnClickListener
+            commentSortMode = if (commentSortMode == 3) 2 else 3
+            binding.btnDetailCommentSort.text = if (commentSortMode == 3) "按热度" else "按时间"
+            loadCommentsPage(aid, reset = true)
+        }
         binding.btnToView.setOnClickListener {
+            if (!ensureLoggedInForAction("加入稍后再看")) return@setOnClickListener
             val aid = detail?.aid ?: return@setOnClickListener
             lifecycleScope.launch {
                 val ok = biliApi.addToView(aid)
-                TvToast.show(this@DetailActivity, if (ok) "已加入稍后再看" else "操作失败或未登录")
+                TvToast.show(this@DetailActivity, if (ok) "已加入稍后再看" else "操作失败，请稍后重试")
             }
         }
         binding.btnDetailHome.setOnClickListener {
@@ -184,7 +234,9 @@ class DetailActivity : AppCompatActivity() {
                     binding.tvDetailMeta.text =
                         "播放 ${d.viewCount}  ·  弹幕 ${d.danmakuCount}  ·  赞 ${d.likeCount}"
                     binding.tvDetailDesc.text = d.desc.ifBlank { "暂无简介" }
-                    binding.ivDetailCover.load(d.coverUrl)
+                    binding.ivDetailCover.load(com.bililitetv.util.ImageUrlOptimizer.forCardCover(d.coverUrl)) {
+                        size(640, 360)
+                    }
 
                     if (d.pages.size > 1) {
                         binding.tvPagesHeader.text = "分 P 选集 (${d.pages.size})"
@@ -200,23 +252,60 @@ class DetailActivity : AppCompatActivity() {
                     }
 
                     launch { relatedAdapter.submitNewList(biliApi.fetchRelatedVideos(d.bvid)) }
+                    launch {
+                        interactState = runCatching { biliApi.fetchVideoInteractState(d.aid, d.upMid) }
+                            .getOrDefault(com.bililitetv.model.VideoInteractState())
+                        updateInteractButtonsUi()
+                    }
                     loadCommentsPage(d.aid, reset = true)
                 }
                 .onFailure { err ->
-                    TvToast.show(this@DetailActivity, "详情加载失败: ${err.message}", 3200L)
+                    binding.tvDetailDesc.text = "详情加载失败：${err.message ?: "网络波动"}"
+                    if (!isFinishing && !isDestroyed) {
+                        TvDarkModal.showMessage(
+                            context = this@DetailActivity,
+                            title = "详情加载失败",
+                            message = err.message ?: "网络连接波动，是否重新加载？",
+                            positiveLabel = "重新加载"
+                        ) {
+                            loadDetailData(bvid)
+                        }
+                    }
                 }
         }
     }
 
+    private fun ensureLoggedInForAction(actionName: String): Boolean {
+        if (BiliApp.authStorage.isLoggedIn()) return true
+        TvDarkModal.showMessage(
+            context = this,
+            title = "需要登录",
+            message = "扫码登录后即可$actionName，是否前往登录？",
+            positiveLabel = "立即扫码登录"
+        ) {
+            startActivity(Intent(this, LoginActivity::class.java))
+        }
+        return false
+    }
+
+    private fun updateInteractButtonsUi() {
+        binding.btnLike.text = if (interactState.liked) "✓ 已赞" else "点赞"
+        binding.btnCoin.text = if (interactState.coins > 0) "✓ 已投币" else "投币"
+        binding.btnFav.text = if (interactState.favoured) "✓ 已收藏" else "收藏"
+    }
+
     private fun loadCommentsPage(aid: Long, reset: Boolean) {
         if (reset) {
+            commentLoadJob?.cancel()
+            isLoadingComments = false
             commentCursor = 0
             commentsEnd = false
+        } else if (commentsEnd || isLoadingComments) {
+            return
         }
-        if (commentsEnd || isLoadingComments) return
         isLoadingComments = true
-        lifecycleScope.launch {
-            runCatching { biliApi.fetchCommentsPage(aid, commentCursor) }
+        commentLoadJob = lifecycleScope.launch {
+            runCatching { biliApi.fetchCommentsPage(aid, commentCursor, sortMode = commentSortMode) }
                 .onSuccess { res ->
                     commentCursor = res.nextCursor
                     commentsEnd = res.isEnd
@@ -253,6 +342,10 @@ class DetailActivity : AppCompatActivity() {
                         val folder = folders[which]
                         lifecycleScope.launch {
                             val ok = biliApi.addVideoToFavFolder(aid, folder.id)
+                            if (ok) {
+                                interactState = interactState.copy(favoured = true)
+                                updateInteractButtonsUi()
+                            }
                             TvToast.show(this@DetailActivity, if (ok) "已收藏到「${folder.title}」" else "收藏失败")
                         }
                     }
@@ -265,21 +358,22 @@ class DetailActivity : AppCompatActivity() {
 
     private fun launchPlayer(partIndex: Int, startSec: Int) {
         val d = detail
-        val useSeason = d != null && d.pages.size <= 1 && d.seasonEpisodes.size > 1
-        val bvids = if (useSeason) d!!.seasonEpisodes.map { it.bvid }.toTypedArray() else emptyArray()
-        val aids = if (useSeason) d!!.seasonEpisodes.map { it.aid }.toLongArray() else longArrayOf()
+        val seasonEps = if (d != null && d.pages.size <= 1 && d.seasonEpisodes.size > 1) d.seasonEpisodes else emptyList()
+        val useSeason = seasonEps.isNotEmpty()
+        val bvids = if (useSeason) seasonEps.map { it.bvid }.toTypedArray() else emptyArray()
+        val aids = if (useSeason) seasonEps.map { it.aid }.toLongArray() else longArrayOf()
         val cids = when {
-            useSeason -> d!!.seasonEpisodes.map { it.cid }.toLongArray()
+            useSeason -> seasonEps.map { it.cid }.toLongArray()
             d != null && d.pages.isNotEmpty() -> d.pages.map { it.cid }.toLongArray()
             else -> longArrayOf(intent.getLongExtra(EXTRA_CID, 0L))
         }
         val partTitles = when {
-            useSeason -> d!!.seasonEpisodes.map { it.title }.toTypedArray()
+            useSeason -> seasonEps.map { it.title }.toTypedArray()
             d != null && d.pages.isNotEmpty() -> d.pages.map { "P${it.page} ${it.partTitle}" }.toTypedArray()
             else -> arrayOf("")
         }
         val resolvedIndex = if (useSeason) {
-            partIndex.coerceIn(0, d!!.seasonEpisodes.lastIndex)
+            partIndex.coerceIn(0, seasonEps.lastIndex)
         } else {
             partIndex
         }

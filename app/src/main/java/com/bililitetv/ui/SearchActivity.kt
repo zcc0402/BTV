@@ -4,9 +4,6 @@ import android.app.Dialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
-import com.bililitetv.util.LanSearchServer
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.qrcode.QRCodeWriter
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
@@ -14,23 +11,46 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
-import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.bililitetv.BiliApp
 import com.bililitetv.data.AuthStorage
 import com.bililitetv.databinding.ActivitySearchBinding
+import com.bililitetv.model.CommentLink
+import com.bililitetv.model.CommentLinkType
 import com.bililitetv.model.VideoItem
 import com.bililitetv.network.BiliApi
+import com.bililitetv.util.LanSearchServer
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class SearchActivity : AppCompatActivity() {
 
-    private val searchTypes = listOf("video" to "视频", "media_ft" to "影视", "media_bangumi" to "番剧", "bili_user" to "UP 主", "live_room" to "直播")
+    private val searchTypes = listOf(
+        "video" to "视频",
+        "article" to "专栏",
+        "media_ft" to "影视",
+        "media_bangumi" to "番剧",
+        "bili_user" to "UP 主",
+        "live_room" to "直播"
+    )
+    private val videoSortOptions = listOf(
+        "totalrank" to "综合",
+        "click" to "最多播放",
+        "pubdate" to "最新发布",
+        "dm" to "最多弹幕",
+        "stow" to "最多收藏"
+    )
+    private val articleSortOptions = listOf(
+        "totalrank" to "综合",
+        "pubdate" to "最新发布",
+        "click" to "最多阅读",
+        "stow" to "最多收藏"
+    )
 
     private lateinit var binding: ActivitySearchBinding
     private lateinit var authStorage: AuthStorage
@@ -40,9 +60,15 @@ class SearchActivity : AppCompatActivity() {
     private lateinit var resultAdapter: VideoCardAdapter
 
     private var activeType = "video"
+    private var sortIndex = 0
     private var lastKeyword = ""
+    private var searchPage = 1
+    private var isSearching = false
+    private var hasMoreResults = true
+    private var totalLoaded = 0
     private var hotWords: List<String> = emptyList()
     private var suggestJob: Job? = null
+    private var searchJob: Job? = null
     private var lanSearchServer: LanSearchServer? = null
     private var phoneQrDialog: Dialog? = null
 
@@ -57,34 +83,52 @@ class SearchActivity : AppCompatActivity() {
         typeAdapter = ChipAdapter { pos, _ ->
             typeAdapter.setSelected(pos)
             activeType = searchTypes[pos].first
-            if (lastKeyword.isNotBlank()) doSearch(lastKeyword)
+            sortIndex = 0
+            updateSortButtonUi()
+            if (lastKeyword.isNotBlank()) doSearch(lastKeyword, reset = true)
         }
         binding.rvSearchTypes.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         binding.rvSearchTypes.adapter = typeAdapter
         typeAdapter.submit(searchTypes.map { it.second })
         typeAdapter.setSelected(0)
+        updateSortButtonUi()
 
         chipAdapter = ChipAdapter { _, word ->
-            val clean = word.removePrefix("🕒 ").removePrefix("🔍 ")
+            val clean = word.removePrefix("历史 · ").removePrefix("🕒 ").removePrefix("🔍 ")
             binding.etSearch.setText(clean)
-            doSearch(clean)
+            doSearch(clean, reset = true)
         }
         binding.rvHotWords.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         binding.rvHotWords.adapter = chipAdapter
 
         resultAdapter = VideoCardAdapter(
             onClick = { item -> openItem(item, forceDetail = false) },
-            onLongClick = { item -> openItem(item, forceDetail = true) }
+            onLongClick = { item -> openItem(item, forceDetail = true) },
+            onNearEnd = {
+                if (lastKeyword.isNotBlank() && !isSearching && hasMoreResults) {
+                    doSearch(lastKeyword, reset = false)
+                }
+            }
         )
-        binding.rvSearchResults.layoutManager = TvGridLayoutManager(this, 4)
+        val gridLm = TvGridLayoutManager(this, 4).apply { initialPrefetchItemCount = 8 }
+        binding.rvSearchResults.layoutManager = gridLm
+        binding.rvSearchResults.setHasFixedSize(true)
+        binding.rvSearchResults.setItemViewCacheSize(12)
         binding.rvSearchResults.adapter = resultAdapter
         (binding.rvSearchTypes.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
         (binding.rvHotWords.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
         (binding.rvSearchResults.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
 
-        binding.btnDoSearch.setOnClickListener { doSearch(binding.etSearch.text.toString().trim()) }
+        binding.btnDoSearch.setOnClickListener { doSearch(binding.etSearch.text.toString().trim(), reset = true) }
         binding.btnPhoneInput.setOnClickListener { openPhoneQrSearch() }
-        binding.btnSearchRetry.setOnClickListener { if (lastKeyword.isNotBlank()) doSearch(lastKeyword) }
+        binding.btnSearchRetry.setOnClickListener { if (lastKeyword.isNotBlank()) doSearch(lastKeyword, reset = true) }
+        binding.btnSearchSort.setOnClickListener {
+            val opts = currentSortOptions()
+            if (opts.isEmpty()) return@setOnClickListener
+            sortIndex = (sortIndex + 1) % opts.size
+            updateSortButtonUi()
+            if (lastKeyword.isNotBlank()) doSearch(lastKeyword, reset = true)
+        }
         binding.btnClearHistory.setOnClickListener {
             authStorage.clearSearchHistory()
             refreshDiscoveryChips()
@@ -97,7 +141,7 @@ class SearchActivity : AppCompatActivity() {
                 actionId == EditorInfo.IME_ACTION_SEND
             val isEnterKey = event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
             if (isAction || isEnterKey) {
-                doSearch(binding.etSearch.text.toString().trim())
+                doSearch(binding.etSearch.text.toString().trim(), reset = true)
                 true
             } else false
         }
@@ -116,7 +160,7 @@ class SearchActivity : AppCompatActivity() {
                     val suggestions = biliApi.fetchSearchSuggest(term)
                     if (suggestions.isNotEmpty()) {
                         binding.rvHotWords.visibility = View.VISIBLE
-                        chipAdapter.submit(suggestions.map { "🔍 $it" })
+                        chipAdapter.submit(suggestions)
                     }
                 }
             }
@@ -128,13 +172,33 @@ class SearchActivity : AppCompatActivity() {
         }
     }
 
+    private fun currentSortOptions(): List<Pair<String, String>> = when (activeType) {
+        "video" -> videoSortOptions
+        "article" -> articleSortOptions
+        else -> emptyList()
+    }
+
+    private fun updateSortButtonUi() {
+        val opts = currentSortOptions()
+        if (opts.isEmpty()) {
+            binding.btnSearchSort.visibility = View.GONE
+        } else {
+            val safeIdx = sortIndex.coerceIn(0, opts.lastIndex)
+            sortIndex = safeIdx
+            binding.btnSearchSort.visibility = View.VISIBLE
+            binding.btnSearchSort.text = "排序 · ${opts[safeIdx].second}"
+        }
+    }
+
     private fun openPhoneQrSearch() {
         lanSearchServer?.stop()
         val server = LanSearchServer { query ->
-            if (!isFinishing && !isDestroyed) {
-                phoneQrDialog?.dismiss()
-                binding.etSearch.setText(query)
-                doSearch(query)
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    phoneQrDialog?.dismiss()
+                    binding.etSearch.setText(query)
+                    doSearch(query, reset = true)
+                }
             }
         }
         val url = server.start()
@@ -143,19 +207,20 @@ class SearchActivity : AppCompatActivity() {
             return
         }
         lanSearchServer = server
-        val qr = renderQrBitmap(url, 320)
-        phoneQrDialog = TvDarkModal.showQrPrompt(
-            context = this,
-            title = "📱 手机扫码快捷搜片",
-            subtitle = "用手机微信/浏览器扫描左侧二维码（需与电视在同一 Wi-Fi）：
-
-$url
-
-手机上打字点击发送，电视立即开始搜索！",
-            qrBitmap = qr
-        ) {
-            lanSearchServer?.stop()
-            lanSearchServer = null
+        lifecycleScope.launch {
+            val qr = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                renderQrBitmap(url, 320)
+            }
+            if (isFinishing || isDestroyed) return@launch
+            phoneQrDialog = TvDarkModal.showQrPrompt(
+                context = this@SearchActivity,
+                title = "手机扫码快捷搜片",
+                subtitle = "用手机微信/浏览器扫描左侧二维码（需与电视在同一 Wi-Fi）：\n\n$url\n\n手机上打字点击发送，电视立即开始搜索！",
+                qrBitmap = qr
+            ) {
+                lanSearchServer?.stop()
+                lanSearchServer = null
+            }
         }
     }
 
@@ -168,7 +233,7 @@ $url
                 pixels[offset + x] = if (bitMatrix[x, y]) Color.BLACK else Color.WHITE
             }
         }
-        Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888).apply {
+        Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.RGB_565).apply {
             setPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
         }
     }.getOrNull()
@@ -182,12 +247,22 @@ $url
     private fun refreshDiscoveryChips() {
         val history = authStorage.getSearchHistory()
         binding.btnClearHistory.visibility = if (history.isNotEmpty()) View.VISIBLE else View.GONE
-        val merged = history.map { "🕒 $it" } + hotWords.filterNot { hw -> history.any { it.equals(hw, true) } }
+        val merged = history.map { "历史 · $it" } + hotWords.filterNot { hw -> history.any { it.equals(hw, true) } }
         binding.rvHotWords.visibility = if (merged.isEmpty()) View.GONE else View.VISIBLE
         chipAdapter.submit(merged)
     }
 
     private fun openItem(item: VideoItem, forceDetail: Boolean) {
+        if (item.bvid.startsWith("cv", ignoreCase = true)) {
+            val link = CommentLink(
+                type = CommentLinkType.ARTICLE,
+                label = item.title,
+                target = item.bvid,
+                url = "https://www.bilibili.com/read/${item.bvid}"
+            )
+            ArticleReaderDialog.show(this, biliApi, link)
+            return
+        }
         if (item.roomId > 0L) {
             startActivity(
                 Intent(this, LivePlayerActivity::class.java).apply {
@@ -251,39 +326,127 @@ $url
         }
     }
 
-    private fun doSearch(keyword: String) {
+    private fun doSearch(keyword: String, reset: Boolean) {
         if (keyword.isBlank()) return
-        lastKeyword = keyword
-        authStorage.addSearchHistory(keyword)
-        binding.btnSearchRetry.visibility = View.GONE
+        if (!reset && (isSearching || !hasMoreResults)) return
 
-        if (Regex("^BV[0-9A-Za-z]{10}$", RegexOption.IGNORE_CASE).matches(keyword)) {
-            startActivity(
-                Intent(this, DetailActivity::class.java).apply {
-                    putExtra(DetailActivity.EXTRA_BVID, keyword)
+        lastKeyword = keyword
+        if (reset) {
+            authStorage.addSearchHistory(keyword)
+            binding.btnSearchRetry.visibility = View.GONE
+            when (val direct = com.bililitetv.util.SearchInputResolver.resolve(keyword)) {
+                is com.bililitetv.util.SearchDirectTarget.Video -> {
+                    if (direct.startSec > 0) {
+                        startActivity(
+                            Intent(this, PlayerActivity::class.java).apply {
+                                putExtra(PlayerActivity.EXTRA_BVID, direct.bvid)
+                                putExtra(PlayerActivity.EXTRA_START_SEC, direct.startSec)
+                            }
+                        )
+                    } else {
+                        startActivity(
+                            Intent(this, DetailActivity::class.java).apply {
+                                putExtra(DetailActivity.EXTRA_BVID, direct.bvid)
+                            }
+                        )
+                    }
+                    return
                 }
-            )
-            return
+                is com.bililitetv.util.SearchDirectTarget.Article -> {
+                    val link = CommentLink(CommentLinkType.ARTICLE, direct.cvId, direct.cvId, "https://www.bilibili.com/read/${direct.cvId}")
+                    ArticleReaderDialog.show(this, biliApi, link)
+                    return
+                }
+                is com.bililitetv.util.SearchDirectTarget.Dynamic -> {
+                    val link = CommentLink(CommentLinkType.DYNAMIC, "动态 ${direct.opusId}", direct.opusId, "https://www.bilibili.com/opus/${direct.opusId}")
+                    ArticleReaderDialog.show(this, biliApi, link)
+                    return
+                }
+                is com.bililitetv.util.SearchDirectTarget.LiveRoom -> {
+                    startActivity(
+                        Intent(this, LivePlayerActivity::class.java).apply {
+                            putExtra(LivePlayerActivity.EXTRA_ROOM_ID, direct.roomId)
+                            putExtra(LivePlayerActivity.EXTRA_TITLE, "直播间 ${direct.roomId}")
+                        }
+                    )
+                    return
+                }
+                is com.bililitetv.util.SearchDirectTarget.UpSpace -> {
+                    startActivity(
+                        Intent(this, SpaceActivity::class.java).apply {
+                            putExtra(SpaceActivity.EXTRA_MID, direct.mid)
+                            putExtra(SpaceActivity.EXTRA_NAME, "UP主 ${direct.mid}")
+                        }
+                    )
+                    return
+                }
+                null -> Unit
+            }
+            searchPage = 1
+            hasMoreResults = true
+            totalLoaded = 0
+            searchJob?.cancel()
+        } else {
+            searchPage += 1
         }
+
         val typeLabel = searchTypes.firstOrNull { it.first == activeType }?.second ?: "视频"
-        binding.tvSearchStatus.text = "正在搜索 $typeLabel “$keyword”…"
-        lifecycleScope.launch {
-            runCatching { biliApi.searchByType(keyword, activeType) }
+        val orderParam = currentSortOptions().getOrNull(sortIndex)?.first ?: "totalrank"
+        val orderLabel = currentSortOptions().getOrNull(sortIndex)?.second
+        val suffix = if (orderLabel != null) " · $orderLabel" else ""
+
+        isSearching = true
+        binding.tvSearchStatus.text = if (reset) {
+            "正在搜索 $typeLabel “$keyword”…"
+        } else {
+            "已加载 $totalLoaded 条$typeLabel$suffix · 正在加载第 $searchPage 页…"
+        }
+
+        val targetPage = searchPage
+        searchJob = lifecycleScope.launch {
+            runCatching { biliApi.searchByType(keyword, activeType, page = targetPage, order = orderParam) }
                 .onSuccess { list ->
-                    binding.tvSearchStatus.text = "找到 ${list.size} 条$typeLabel结果"
-                    resultAdapter.submitNewList(list)
-                    val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
-                    imm?.hideSoftInputFromWindow(binding.etSearch.windowToken, 0)
-                    if (list.isNotEmpty()) {
-                        binding.rvSearchResults.post {
-                            binding.rvSearchResults.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                    isSearching = false
+                    if (reset) {
+                        totalLoaded = list.size
+                        hasMoreResults = list.size >= 15
+                        binding.tvSearchStatus.text = if (list.isEmpty()) {
+                            "未找到与“$keyword”相关的${typeLabel}，可换词或切换分类"
+                        } else {
+                            "已加载 $totalLoaded 条${typeLabel}结果$suffix" + if (!hasMoreResults) "（已到底）" else ""
+                        }
+                        resultAdapter.submitNewList(list)
+                        val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+                        imm?.hideSoftInputFromWindow(binding.etSearch.windowToken, 0)
+                        if (list.isNotEmpty()) {
+                            binding.rvSearchResults.post {
+                                binding.rvSearchResults.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                            }
+                        } else {
+                            binding.etSearch.requestFocus()
+                        }
+                    } else {
+                        if (list.isEmpty()) {
+                            hasMoreResults = false
+                            binding.tvSearchStatus.text = "共 $totalLoaded 条${typeLabel}结果$suffix（已到底）"
+                        } else {
+                            totalLoaded += list.size
+                            if (list.size < 10) hasMoreResults = false
+                            resultAdapter.appendItems(list)
+                            binding.tvSearchStatus.text = "已加载 $totalLoaded 条${typeLabel}结果$suffix" + if (!hasMoreResults) "（已到底）" else ""
                         }
                     }
                 }
                 .onFailure { err ->
-                    binding.tvSearchStatus.text = "搜索失败: ${err.message}"
-                    binding.btnSearchRetry.visibility = View.VISIBLE
-                    binding.btnSearchRetry.requestFocus()
+                    isSearching = false
+                    if (reset) {
+                        binding.tvSearchStatus.text = "搜索失败: ${err.message}"
+                        binding.btnSearchRetry.visibility = View.VISIBLE
+                        binding.btnSearchRetry.requestFocus()
+                    } else {
+                        searchPage = (searchPage - 1).coerceAtLeast(1)
+                        TvToast.show(this@SearchActivity, "加载更多失败: ${err.message}")
+                    }
                 }
         }
     }

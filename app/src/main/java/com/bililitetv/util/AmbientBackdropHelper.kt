@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
 /**
  * Apple TV-style dynamic ambient glow backdrop.
  * Samples a tiny 24x24 thumbnail from the focused card and smoothly cross-fades
- * a low-saturation radial gradient over the dark TV background.
+ * a low-saturation radial gradient over the pure OLED dark TV background.
  */
 class AmbientBackdropHelper(
     private val context: Context,
@@ -28,8 +28,8 @@ class AmbientBackdropHelper(
     private val targetView: View
 ) {
 
-    private val baseColor = Color.parseColor("#0B0F17")
-    private var currentGlowColor = Color.parseColor("#182235")
+    private val baseColor = Color.parseColor("#000000")
+    private var currentGlowColor = Color.parseColor("#121214")
     private val bgDrawable = GradientDrawable(
         GradientDrawable.Orientation.TOP_BOTTOM,
         intArrayOf(currentGlowColor, baseColor, baseColor)
@@ -96,7 +96,7 @@ class AmbientBackdropHelper(
             }
             y += stepY
         }
-        if (count == 0L) return Color.parseColor("#182235")
+        if (count == 0L) return Color.parseColor("#121214")
         val hsv = FloatArray(3)
         Color.RGBToHSV((rSum / count).toInt(), (gSum / count).toInt(), (bSum / count).toInt(), hsv)
         hsv[1] = hsv[1].coerceIn(0.22f, 0.52f)

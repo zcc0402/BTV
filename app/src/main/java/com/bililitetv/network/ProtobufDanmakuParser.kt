@@ -13,16 +13,22 @@ object ProtobufDanmakuParser {
         var idx = 0
         while (idx < bytes.size) {
             val (tag, nextIdx) = readVarint(bytes, idx)
+            if (nextIdx <= idx) break
             idx = nextIdx
             val fieldNum = (tag ushr 3).toInt()
             val wireType = (tag and 0x7L).toInt()
             if (fieldNum == 1 && wireType == 2) {
                 val (len, bodyStart) = readVarint(bytes, idx)
-                val end = (bodyStart + len.toInt()).coerceAtMost(bytes.size)
+                val remaining = (bytes.size - bodyStart).toLong()
+                if (len < 0L || len > remaining) break
+                val end = bodyStart + len.toInt()
                 parseElem(bytes, bodyStart, end)?.let { result.add(it) }
+                if (end <= idx) break
                 idx = end
             } else {
-                idx = skipField(bytes, idx, wireType)
+                val next = skipField(bytes, idx, wireType)
+                if (next <= idx) break
+                idx = next
             }
         }
         return result.sortedBy { it.timeSec }
@@ -37,6 +43,7 @@ object ProtobufDanmakuParser {
 
         while (idx < end) {
             val (tag, nextIdx) = readVarint(bytes, idx)
+            if (nextIdx <= idx) break
             idx = nextIdx
             val fieldNum = (tag ushr 3).toInt()
             val wireType = (tag and 0x7L).toInt()
@@ -58,11 +65,18 @@ object ProtobufDanmakuParser {
                 }
                 fieldNum == 7 && wireType == 2 -> {
                     val (len, s) = readVarint(bytes, idx)
-                    val e = (s + len.toInt()).coerceAtMost(end)
-                    content = String(bytes, s, (e - s).coerceAtLeast(0), Charsets.UTF_8).trim()
+                    val remaining = (end - s).toLong()
+                    if (len < 0L || s > end || len > remaining) break
+                    val e = s + len.toInt()
+                    content = String(bytes, s, e - s, Charsets.UTF_8).trim()
+                    if (e <= idx) break
                     idx = e
                 }
-                else -> idx = skipField(bytes, idx, wireType)
+                else -> {
+                    val next = skipField(bytes, idx, wireType)
+                    if (next <= idx) break
+                    idx = next
+                }
             }
         }
         if (content.isBlank()) return null
@@ -92,7 +106,8 @@ object ProtobufDanmakuParser {
         1 -> (start + 8).coerceAtMost(bytes.size)
         2 -> {
             val (len, s) = readVarint(bytes, start)
-            (s + len.toInt()).coerceAtMost(bytes.size)
+            val remaining = (bytes.size - s).toLong()
+            if (len < 0L || len > remaining) bytes.size else s + len.toInt()
         }
         5 -> (start + 4).coerceAtMost(bytes.size)
         else -> bytes.size

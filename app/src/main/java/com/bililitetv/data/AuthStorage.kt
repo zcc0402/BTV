@@ -12,17 +12,31 @@ class AuthStorage(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("bililitetv_prefs", Context.MODE_PRIVATE)
 
+    @Volatile
+    private var cachedCookieHeader: String? = null
+    @Volatile
+    private var cachedIpPref: Int? = null
+
     var sessdata: String
         get() = prefs.getString("sessdata", "").orEmpty()
-        set(value) = prefs.edit().putString("sessdata", value).apply()
+        set(value) {
+            prefs.edit().putString("sessdata", value).apply()
+            cachedCookieHeader = null
+        }
 
     var biliJct: String
         get() = prefs.getString("bili_jct", "").orEmpty()
-        set(value) = prefs.edit().putString("bili_jct", value).apply()
+        set(value) {
+            prefs.edit().putString("bili_jct", value).apply()
+            cachedCookieHeader = null
+        }
 
     var dedeUserId: String
         get() = prefs.getString("dede_user_id", "").orEmpty()
-        set(value) = prefs.edit().putString("dede_user_id", value).apply()
+        set(value) {
+            prefs.edit().putString("dede_user_id", value).apply()
+            cachedCookieHeader = null
+        }
 
     var userName: String
         get() = prefs.getString("user_name", "").orEmpty()
@@ -34,13 +48,20 @@ class AuthStorage(context: Context) {
             if (existing.isNotBlank()) return existing
             val generated = "${UUID.randomUUID().toString().uppercase()}infoc"
             prefs.edit().putString("buvid3", generated).apply()
+            cachedCookieHeader = null
             return generated
         }
-        set(value) = prefs.edit().putString("buvid3", value).apply()
+        set(value) {
+            prefs.edit().putString("buvid3", value).apply()
+            cachedCookieHeader = null
+        }
 
     var buvid4: String
         get() = prefs.getString("buvid4", "").orEmpty()
-        set(value) = prefs.edit().putString("buvid4", value).apply()
+        set(value) {
+            prefs.edit().putString("buvid4", value).apply()
+            cachedCookieHeader = null
+        }
 
     var sponsorBlockEnabled: Boolean
         get() = prefs.getBoolean("sponsor_block_enabled", true)
@@ -322,15 +343,38 @@ class AuthStorage(context: Context) {
         val hidden = hiddenPartitionRids
         val pinned = pinnedPartitionRids
         val all = PartitionCatalog.items
-        val ordered = buildList {
-            for (rid in pinned) {
-                all.firstOrNull { it.rid == rid && it.rid !in hidden }?.let { add(it) }
-            }
-            for (item in all) {
-                if (item.rid !in hidden && none { it.rid == item.rid }) add(item)
-            }
+        val ordered = mutableListOf<PartitionItem>()
+        for (rid in pinned) {
+            all.firstOrNull { it.rid == rid && it.rid !in hidden }?.let { ordered.add(it) }
+        }
+        for (item in all) {
+            if (item.rid !in hidden && ordered.none { it.rid == item.rid }) ordered.add(item)
         }
         return ordered.ifEmpty { listOf(all.first()) }
+    }
+
+    var seekStepSec: Int
+        get() = prefs.getInt("seek_step_sec", 10).coerceIn(5, 60)
+        set(value) = prefs.edit().putInt("seek_step_sec", value.coerceIn(5, 60)).apply()
+
+    fun cycleSeekStepSec(): Int {
+        val steps = listOf(5, 10, 15, 30)
+        val idx = steps.indexOf(seekStepSec)
+        val next = steps[(idx + 1) % steps.size]
+        seekStepSec = next
+        return next
+    }
+
+    var subtitleTextSizeSp: Float
+        get() = prefs.getFloat("subtitle_text_size_sp", 22f).coerceIn(16f, 34f)
+        set(value) = prefs.edit().putFloat("subtitle_text_size_sp", value.coerceIn(16f, 34f)).apply()
+
+    fun cycleSubtitleTextSizeSp(): Float {
+        val steps = listOf(18f, 22f, 26f, 30f)
+        val idx = steps.indexOfFirst { kotlin.math.abs(it - subtitleTextSizeSp) < 0.5f }
+        val next = steps[(idx + 1) % steps.size]
+        subtitleTextSizeSp = next
+        return next
     }
 
     var overscanSafeMarginEnabled: Boolean
@@ -339,8 +383,11 @@ class AuthStorage(context: Context) {
 
     // 0 = 自动, 1 = IPv4 优先, 2 = 仅 IPv4
     var ipPreference: Int
-        get() = prefs.getInt("ip_preference", 0)
-        set(value) = prefs.edit().putInt("ip_preference", value).apply()
+        get() = cachedIpPref ?: prefs.getInt("ip_preference", 0).also { cachedIpPref = it }
+        set(value) {
+            cachedIpPref = value
+            prefs.edit().putInt("ip_preference", value).apply()
+        }
 
     fun playEndModeLabel(): String = when (playEndMode) {
         1 -> "单集循环"
@@ -425,7 +472,7 @@ class AuthStorage(context: Context) {
             ?.mapNotNull { it.toLongOrNull() }
             ?.toSet() ?: emptySet()
 
-    fun addBlockedUp(mid: Long, name: String) {
+    fun addBlockedUp(mid: Long, @Suppress("UNUSED_PARAMETER") name: String) {
         val next = HashSet(prefs.getStringSet("blocked_up_mids", emptySet()) ?: emptySet())
         next.add(mid.toString())
         prefs.edit().putStringSet("blocked_up_mids", next).apply()
@@ -445,6 +492,7 @@ class AuthStorage(context: Context) {
     fun isLoggedIn(): Boolean = sessdata.isNotBlank() && dedeUserId.isNotBlank()
 
     fun clearLogin() {
+        cachedCookieHeader = null
         prefs.edit()
             .remove("sessdata")
             .remove("bili_jct")
@@ -497,13 +545,14 @@ class AuthStorage(context: Context) {
     }
 
     fun buildCookieHeader(): String {
+        cachedCookieHeader?.let { return it }
         val parts = mutableListOf<String>()
         if (buvid3.isNotBlank()) parts.add("buvid3=$buvid3")
         if (buvid4.isNotBlank()) parts.add("buvid4=$buvid4")
         if (sessdata.isNotBlank()) parts.add("SESSDATA=$sessdata")
         if (biliJct.isNotBlank()) parts.add("bili_jct=$biliJct")
         if (dedeUserId.isNotBlank()) parts.add("DedeUserID=$dedeUserId")
-        return parts.joinToString("; ")
+        return parts.joinToString("; ").also { cachedCookieHeader = it }
     }
 
     fun preferredQualityLabel(): String = qnToLabel(preferredQn)
@@ -550,5 +599,21 @@ class AuthStorage(context: Context) {
             32 -> "480P"
             else -> "流畅"
         }
+    }
+
+    var readerFontIndex: Int
+        get() = prefs.getInt("reader_font_index", 1).coerceIn(0, 2)
+        set(value) = prefs.edit().putInt("reader_font_index", value.coerceIn(0, 2)).apply()
+
+    var readerWidthIndex: Int
+        get() = prefs.getInt("reader_width_index", 1).coerceIn(0, 2)
+        set(value) = prefs.edit().putInt("reader_width_index", value.coerceIn(0, 2)).apply()
+
+    fun updateRecommendFreshCounters(idx: Int, idx1h: Int, windowStartMs: Long) {
+        prefs.edit()
+            .putInt("recommend_fresh_idx", idx)
+            .putInt("recommend_fresh_idx_1h", idx1h)
+            .putLong("recommend_hour_window_ms", windowStartMs)
+            .apply()
     }
 }

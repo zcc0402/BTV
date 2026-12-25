@@ -11,7 +11,8 @@ import android.view.View
 import com.bililitetv.model.DanmakuItem
 
 /**
- * Lightweight 60fps native Android View danmaku renderer with rich TV customization.
+ * Lightweight 60fps native Android View danmaku renderer with O(log N) seek lookup,
+ * O(N + R) row collision check, and zero idle redraws.
  */
 class DanmakuOverlayView @JvmOverloads constructor(
     context: Context,
@@ -44,10 +45,18 @@ class DanmakuOverlayView @JvmOverloads constructor(
     private var lastPositionSec = 0.0
     private var lastFrameMs = 0L
 
+    // Reusable collision buffers to avoid per-frame allocations
+    private var scrollRowBusy = BooleanArray(32)
+    private var topRowBusy = BooleanArray(32)
+    private var bottomRowBusy = BooleanArray(32)
+
     var isDanmakuVisible: Boolean = true
         set(value) {
             field = value
-            if (!value) active.clear()
+            if (!value) {
+                active.clear()
+                lastFrameMs = 0L
+            }
             invalidate()
         }
 
@@ -104,19 +113,28 @@ class DanmakuOverlayView @JvmOverloads constructor(
         else -> blockScroll
     }
 
+    private fun findFirstIndexAtOrAfter(positionSec: Double): Int {
+        var lo = 0
+        var hi = allItems.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (allItems[mid].timeSec < positionSec) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
+
     fun setDanmakuList(items: List<DanmakuItem>) {
         allItems = items
         active.clear()
         nextIndex = 0
         lastPositionSec = 0.0
+        lastFrameMs = 0L
         invalidate()
     }
 
     fun updateDanmakuListKeepActive(items: List<DanmakuItem>, positionSec: Double) {
         allItems = items
-        nextIndex = allItems.indexOfFirst { it.timeSec >= positionSec }.let {
-            if (it < 0) allItems.size else it
-        }
+        nextIndex = findFirstIndexAtOrAfter(positionSec)
     }
 
     fun pushLiveDanmaku(item: DanmakuItem) {
@@ -124,8 +142,9 @@ class DanmakuOverlayView @JvmOverloads constructor(
         if (isModeBlocked(item.mode)) return
         val lineHeight = textPaint.textSize * lineSpacingFactor
         val maxRows = ((height * areaRatio) / lineHeight).toInt().coerceAtLeast(3)
+        rebuildRowBusyMaps(maxRows)
         val tw = textPaint.measureText(item.text)
-        val row = pickAvailableRow(item.mode, maxRows)
+        val row = pickAvailableRowFast(item.mode, maxRows)
         if (row >= 0) {
             val durationSec = 7.5f / speedFactor
             active.add(
@@ -145,9 +164,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
     fun onSeekTo(positionSec: Double) {
         active.clear()
         lastPositionSec = positionSec
-        nextIndex = allItems.indexOfFirst { it.timeSec >= positionSec }.let {
-            if (it < 0) allItems.size else it
-        }
+        lastFrameMs = 0L
+        nextIndex = findFirstIndexAtOrAfter(positionSec)
         invalidate()
     }
 
@@ -159,14 +177,20 @@ class DanmakuOverlayView @JvmOverloads constructor(
         }
         lastPositionSec = positionSec
 
+        if (!isPlaying) {
+            lastFrameMs = 0L
+            return
+        }
+
         val nowMs = System.currentTimeMillis()
         val dtSec = if (lastFrameMs == 0L) 0.016f else ((nowMs - lastFrameMs) / 1000f).coerceIn(0f, 0.1f)
         lastFrameMs = nowMs
 
-        if (!isPlaying) return
-
         val lineHeight = textPaint.textSize * lineSpacingFactor
         val maxRows = ((height * areaRatio) / lineHeight).toInt().coerceAtLeast(3)
+
+        val hadActive = active.isNotEmpty()
+        var rowMapsBuilt = false
 
         while (nextIndex < allItems.size && allItems[nextIndex].timeSec <= positionSec) {
             val item = allItems[nextIndex]
@@ -174,9 +198,13 @@ class DanmakuOverlayView @JvmOverloads constructor(
             if (positionSec - item.timeSec > 1.0 || active.size >= maxOnScreen) continue
             if (isModeBlocked(item.mode)) continue
 
-            val tw = textPaint.measureText(item.text)
-            val row = pickAvailableRow(item.mode, maxRows)
+            if (!rowMapsBuilt) {
+                rebuildRowBusyMaps(maxRows)
+                rowMapsBuilt = true
+            }
+            val row = pickAvailableRowFast(item.mode, maxRows)
             if (row >= 0) {
+                val tw = textPaint.measureText(item.text)
                 if (item.mode == 4 || item.mode == 5) {
                     active.add(
                         ActiveDanmaku(
@@ -188,6 +216,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
                             remainingSec = 3.6f / speedFactor.coerceAtMost(1.3f)
                         )
                     )
+                    if (item.mode == 5) topRowBusy[row] = true else bottomRowBusy[row] = true
                 } else {
                     val durationSec = 7.5f / speedFactor
                     val speed = (width + tw) / durationSec
@@ -201,33 +230,59 @@ class DanmakuOverlayView @JvmOverloads constructor(
                             remainingSec = durationSec
                         )
                     )
+                    scrollRowBusy[row] = true
                 }
             }
         }
 
+        val clampedPlaybackSpeed = playbackSpeed.coerceIn(0.5f, 4.0f)
         val it = active.iterator()
         while (it.hasNext()) {
             val d = it.next()
             if (d.item.mode == 4 || d.item.mode == 5) {
-                d.remainingSec -= dtSec * playbackSpeed.coerceIn(0.5f, 4.0f)
+                d.remainingSec -= dtSec * clampedPlaybackSpeed
                 if (d.remainingSec <= 0f) it.remove()
             } else {
-                d.x -= d.speedPxPerSec * dtSec * playbackSpeed.coerceIn(0.5f, 4.0f)
+                d.x -= d.speedPxPerSec * dtSec * clampedPlaybackSpeed
                 if (d.x + d.textWidth < 0f) it.remove()
             }
         }
-        invalidate()
+
+        if (hadActive || active.isNotEmpty()) {
+            invalidate()
+        }
     }
 
-    private fun pickAvailableRow(mode: Int, maxRows: Int): Int {
-        for (row in 0 until maxRows) {
-            val busy = active.any { d ->
-                d.row == row && when (mode) {
-                    4, 5 -> d.item.mode == mode
-                    else -> d.item.mode != 4 && d.item.mode != 5 && (d.x + d.textWidth > width * 0.85f)
-                }
+    private fun rebuildRowBusyMaps(maxRows: Int) {
+        if (scrollRowBusy.size < maxRows) {
+            scrollRowBusy = BooleanArray(maxRows)
+            topRowBusy = BooleanArray(maxRows)
+            bottomRowBusy = BooleanArray(maxRows)
+        } else {
+            scrollRowBusy.fill(false, 0, maxRows)
+            topRowBusy.fill(false, 0, maxRows)
+            bottomRowBusy.fill(false, 0, maxRows)
+        }
+        val thresholdX = width * 0.85f
+        for (i in 0 until active.size) {
+            val d = active[i]
+            if (d.row < 0 || d.row >= maxRows) continue
+            when (d.item.mode) {
+                5 -> topRowBusy[d.row] = true
+                4 -> bottomRowBusy[d.row] = true
+                else -> if (d.x + d.textWidth > thresholdX) scrollRowBusy[d.row] = true
             }
-            if (!busy) return row
+        }
+    }
+
+    private fun pickAvailableRowFast(mode: Int, maxRows: Int): Int {
+        val arr = when (mode) {
+            5 -> topRowBusy
+            4 -> bottomRowBusy
+            else -> scrollRowBusy
+        }
+        for (row in 0 until maxRows) {
+            if (!arr[row]) return row
         }
         return -1
     }
@@ -237,14 +292,18 @@ class DanmakuOverlayView @JvmOverloads constructor(
         if (!isDanmakuVisible || active.isEmpty()) return
         val lineHeight = textPaint.textSize * lineSpacingFactor
         val topMargin = textPaint.textSize + 12f
-        for (d in active) {
+        val drawStroke = strokePaint.strokeWidth >= 1.2f
+        for (i in 0 until active.size) {
+            val d = active[i]
             val y = if (d.item.mode == 4) {
                 height - 24f - d.row * lineHeight
             } else {
                 topMargin + d.row * lineHeight
             }
             textPaint.color = d.item.color
-            canvas.drawText(d.item.text, d.x, y, strokePaint)
+            if (drawStroke) {
+                canvas.drawText(d.item.text, d.x, y, strokePaint)
+            }
             canvas.drawText(d.item.text, d.x, y, textPaint)
         }
     }

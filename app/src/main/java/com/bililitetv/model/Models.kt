@@ -47,6 +47,41 @@ data class CommentImage(
     val height: Int = 0
 )
 
+enum class CommentLinkType {
+    VIDEO, TIMESTAMP, SPACE, LIVE, ARTICLE, DYNAMIC, WEB
+}
+
+data class CommentLink(
+    val type: CommentLinkType,
+    val label: String,
+    val target: String,
+    val url: String = ""
+)
+
+data class ArticleBlock(
+    val isImage: Boolean,
+    val text: String = "",
+    val imageUrl: String = "",
+    val isHeading: Boolean = false,
+    val isQuote: Boolean = false
+)
+
+data class VideoInteractState(
+    val liked: Boolean = false,
+    val coins: Int = 0,
+    val favoured: Boolean = false,
+    val followingUp: Boolean = false
+)
+
+data class ArticleDetail(
+    val title: String,
+    val author: String,
+    val authorMid: Long = 0L,
+    val publishTime: String = "",
+    val sourceUrl: String = "",
+    val blocks: List<ArticleBlock> = emptyList()
+)
+
 data class CommentItem(
     val rpid: Long,
     val author: String,
@@ -57,7 +92,11 @@ data class CommentItem(
     val upLiked: Boolean = false,
     val ctimeSec: Long = 0L,
     val images: List<CommentImage> = emptyList(),
-    val previewReplies: List<CommentItem> = emptyList()
+    val previewReplies: List<CommentItem> = emptyList(),
+    val mid: Long = 0L,
+    val avatar: String = "",
+    val level: Int = 0,
+    val links: List<CommentLink> = emptyList()
 )
 
 data class CommentPageResult(
@@ -138,8 +177,26 @@ data class LiveStreamInfo(
     val availableQns: List<Int>,
     val uid: Long,
     val uname: String,
-    val title: String
+    val title: String,
+    val urls: List<String> = emptyList(),
+    val liveStatus: Int = 1
 )
+
+data class UpLiveStatus(
+    val isLive: Boolean,
+    val roomId: Long = 0L,
+    val title: String = "",
+    val coverUrl: String = ""
+)
+
+data class CookieHealthStatus(
+    val loggedIn: Boolean,
+    val needsRefresh: Boolean,
+    val uname: String = "",
+    val message: String = ""
+)
+
+class BiliRiskControlException(val code: Int, message: String) : IllegalStateException(message)
 
 data class QrCodeData(
     val url: String,

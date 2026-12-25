@@ -3,10 +3,12 @@ package com.bililitetv.ui
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
 import com.bililitetv.databinding.ItemPlayerRelatedBinding
 import com.bililitetv.model.VideoItem
+import com.bililitetv.util.ImageUrlOptimizer
 
 /**
  * Compact horizontal card adapter for PlayerActivity bottom Related / Episodes shelf.
@@ -24,9 +26,18 @@ class MiniRelatedAdapter(
     override fun getItemId(position: Int): Long = items.getOrNull(position)?.bvid?.hashCode()?.toLong() ?: position.toLong()
 
     fun submit(list: List<VideoItem>) {
+        val oldList = items.toList()
+        val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize(): Int = oldList.size
+            override fun getNewListSize(): Int = list.size
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                oldList[oldItemPosition].bvid == list[newItemPosition].bvid
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                oldList[oldItemPosition] == list[newItemPosition]
+        })
         items.clear()
         items.addAll(list)
-        notifyDataSetChanged()
+        diff.dispatchUpdatesTo(this)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): MiniHolder {
@@ -55,7 +66,10 @@ class MiniRelatedAdapter(
             binding.tvMiniBadge.text = badge
             binding.tvMiniBadge.visibility = if (badge.isNotEmpty()) View.VISIBLE else View.GONE
             if (item.coverUrl.isNotBlank()) {
-                binding.ivMiniCover.load(item.coverUrl) { crossfade(true) }
+                binding.ivMiniCover.load(ImageUrlOptimizer.forMiniCover(item.coverUrl)) {
+                    size(320, 180)
+                    crossfade(true)
+                }
             } else {
                 binding.ivMiniCover.setImageDrawable(null)
             }

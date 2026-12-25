@@ -46,7 +46,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="直播中 · 上键/菜单键切换画质与关注"
+            android:text="直播中"
             android:textColor="@color/tv_text_secondary"
             android:textSize="12sp" />
     </LinearLayout>

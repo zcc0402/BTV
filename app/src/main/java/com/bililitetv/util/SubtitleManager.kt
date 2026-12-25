@@ -6,6 +6,7 @@ import com.bililitetv.network.BiliHttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Fetches and performs O(log N) binary-search lookup on Bilibili CC / AI JSON subtitles.
@@ -15,24 +16,30 @@ class SubtitleManager(private val httpClient: BiliHttpClient) {
     @Volatile
     private var cues: List<SubtitleCue> = emptyList()
 
+    private val selectionSeq = AtomicLong(0L)
+
     var tracks: List<SubtitleTrack> = emptyList()
         private set
 
+    @Volatile
     var activeTrack: SubtitleTrack? = null
         private set
 
     fun reset(newTracks: List<SubtitleTrack>) {
+        selectionSeq.incrementAndGet()
         tracks = newTracks
         activeTrack = null
         cues = emptyList()
     }
 
     fun clearActiveTrack() {
+        selectionSeq.incrementAndGet()
         activeTrack = null
         cues = emptyList()
     }
 
     suspend fun selectTrack(track: SubtitleTrack): Boolean = withContext(Dispatchers.IO) {
+        val reqSeq = selectionSeq.incrementAndGet()
         val url = if (track.url.startsWith("//")) "https:${track.url}" else track.url
         val loaded = runCatching {
             httpClient.get(url).use { resp ->
@@ -51,9 +58,14 @@ class SubtitleManager(private val httpClient: BiliHttpClient) {
                 list
             }
         }.getOrDefault(emptyList())
+
+        // Ignore stale responses if user switched tracks or reset while fetching.
+        if (reqSeq != selectionSeq.get()) return@withContext false
+        if (loaded.isEmpty()) return@withContext false
+
         activeTrack = track
         cues = loaded
-        loaded.isNotEmpty()
+        true
     }
 
     fun pickPreferredTrack(mode: Int = 0, videoTitle: String = ""): SubtitleTrack? {

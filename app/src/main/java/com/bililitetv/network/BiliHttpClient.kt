@@ -16,21 +16,33 @@ class BiliHttpClient(private val authStorage: AuthStorage) {
         const val REFERER = "https://www.bilibili.com/"
     }
 
-    val okHttpClient: OkHttpClient = OkHttpClient.Builder()
+    /**
+     * Shared base OkHttpClient providing a single ConnectionPool and Dispatcher across
+     * API calls, Coil image loading, SponsorBlock, and OTA updates.
+     */
+    val sharedBaseClient: OkHttpClient = OkHttpClient.Builder()
         .dns(IpPreferenceDns(authStorage))
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
+        .build()
+
+    val okHttpClient: OkHttpClient = sharedBaseClient.newBuilder()
         .addInterceptor { chain ->
             val original = chain.request()
+            val host = original.url.host.lowercase()
+            val isBiliHost = host == "bilibili.com" || host.endsWith(".bilibili.com")
             val builder = original.newBuilder()
                 .header("User-Agent", USER_AGENT)
-                .header("Referer", REFERER)
-                .header("Origin", "https://www.bilibili.com")
 
-            val cookie = authStorage.buildCookieHeader()
-            if (cookie.isNotBlank()) {
-                builder.header("Cookie", cookie)
+            if (isBiliHost) {
+                builder
+                    .header("Referer", REFERER)
+                    .header("Origin", "https://www.bilibili.com")
+                val cookie = authStorage.buildCookieHeader()
+                if (cookie.isNotBlank()) {
+                    builder.header("Cookie", cookie)
+                }
             }
             chain.proceed(builder.build())
         }

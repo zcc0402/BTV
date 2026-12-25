@@ -19,6 +19,8 @@ import com.bililitetv.data.PartitionCatalog
 import com.bililitetv.databinding.ActivityMainBinding
 import com.bililitetv.model.AuthExpiredException
 import com.bililitetv.model.FavFolder
+import com.bililitetv.model.CommentLink
+import com.bililitetv.model.CommentLinkType
 import com.bililitetv.model.VideoItem
 import com.bililitetv.network.BiliApi
 import com.bililitetv.util.CrashLogger
@@ -90,7 +92,7 @@ class MainActivity : AppCompatActivity() {
                 currentSection = Section.RECOMMEND
                 binding.navRecommend.isSelected = true
                 binding.rvFavFolders.visibility = View.GONE
-                binding.tvSectionHint.text = "菜单键 刷新推荐 · 顶部「回溯」按钮恢复上一批 · 长按不感兴趣或开启随心看"
+                binding.tvSectionHint.text = "推荐 · 菜单键刷新"
                 adapter.submitNewList(cachedRecommendItems)
                 binding.rvVideos.post {
                     binding.rvVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
@@ -102,6 +104,17 @@ class MainActivity : AppCompatActivity() {
             }
         }
         checkForUpdatesSilently()
+        checkCookieHealthSilently()
+    }
+
+    private fun checkCookieHealthSilently() {
+        if (!authStorage.isLoggedIn()) return
+        lifecycleScope.launch {
+            val status = biliApi.checkCookieStatus()
+            if (!status.loggedIn || status.needsRefresh) {
+                TvToast.show(this@MainActivity, status.message, 4200L)
+            }
+        }
     }
 
     private fun checkForUpdatesSilently() {
@@ -148,10 +161,21 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         )
-        binding.rvVideos.layoutManager = TvGridLayoutManager(this, 4)
+        val gridLm = TvGridLayoutManager(this, 4).apply {
+            initialPrefetchItemCount = 8
+        }
+        binding.rvVideos.layoutManager = gridLm
+        binding.rvVideos.setHasFixedSize(true)
+        binding.rvVideos.setItemViewCacheSize(12)
         binding.rvVideos.adapter = adapter
         (binding.rvVideos.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
-        binding.btnMainRetry.setOnClickListener { reloadCurrentSection() }
+        binding.btnMainRetry.setOnClickListener {
+            if (requiresLoginForCurrentView() && !authStorage.isLoggedIn()) {
+                subScreenLauncher.launch(Intent(this, LoginActivity::class.java))
+            } else {
+                reloadCurrentSection()
+            }
+        }
         binding.btnUndoRefresh.setOnClickListener { undoRecommendRefresh() }
 
         subTabAdapter = ChipAdapter { pos, _ ->
@@ -182,6 +206,25 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupTopNav() {
+        listOf(
+            binding.navTvMode, binding.navRecommend, binding.navDiscover,
+            binding.navDynamic, binding.navMedia, binding.navLibrary,
+            binding.navSearch, binding.navSettings
+        ).forEach { pill ->
+            pill.setOnFocusChangeListener { v, hasFocus ->
+                val s = if (hasFocus) 1.045f else 1.0f
+                v.animate().cancel()
+                v.animate()
+                    .scaleX(s)
+                    .scaleY(s)
+                    .setDuration(if (hasFocus) 180L else 140L)
+                    .setInterpolator(
+                        if (hasFocus) android.view.animation.OvershootInterpolator(1.15f)
+                        else android.view.animation.DecelerateInterpolator(1.4f)
+                    )
+                    .start()
+            }
+        }
         binding.navRecommend.setOnClickListener {
             if (currentSection == Section.RECOMMEND) quickRefreshRecommend() else selectSection(Section.RECOMMEND)
         }
@@ -223,7 +266,7 @@ class MainActivity : AppCompatActivity() {
         when (section) {
             Section.RECOMMEND -> {
                 binding.rvFavFolders.visibility = View.GONE
-                binding.tvSectionHint.text = "菜单键 刷新推荐 · 顶部「回溯」按钮恢复上一批 · 长按不感兴趣或开启随心看"
+                binding.tvSectionHint.text = "推荐 · 菜单键刷新"
             }
             Section.DISCOVER -> {
                 binding.rvFavFolders.visibility = View.VISIBLE
@@ -315,8 +358,52 @@ class MainActivity : AppCompatActivity() {
         fetchPage(reset = false)
     }
 
+    private fun requiresLoginForCurrentView(): Boolean = when (currentSection) {
+        Section.DYNAMIC -> true
+        Section.MEDIA -> mediaSubIndex == 0 || mediaSubIndex == 1 || mediaSubIndex == 6
+        Section.LIBRARY -> true
+        else -> false
+    }
+
+    private fun loginPromptForCurrentView(): String = when (currentSection) {
+        Section.DYNAMIC -> "登录后即可查看已关注 UP 主的最新动态"
+        Section.MEDIA -> when (mediaSubIndex) {
+            0 -> "登录后即可同步我的追番列表"
+            1 -> "登录后即可同步我的追剧列表"
+            else -> "登录后即可查看已关注的直播间"
+        }
+        Section.LIBRARY -> when (librarySubIndex) {
+            0 -> "登录后即可同步云端观看历史"
+            1 -> "登录后即可查看稍后再看列表"
+            2 -> "登录后即可查看我的关注"
+            else -> "登录后即可查看我的收藏夹"
+        }
+        else -> "请先扫码登录"
+    }
+
     private fun fetchPage(reset: Boolean) {
-        if (isLoading) return
+        if (reset && requiresLoginForCurrentView() && !authStorage.isLoggedIn()) {
+            loadJob?.cancel()
+            isLoading = false
+            hasMore = false
+            binding.layoutSkeleton.animate().cancel()
+            binding.layoutSkeleton.visibility = View.GONE
+            adapter.submitNewList(emptyList())
+            binding.rvVideos.visibility = View.VISIBLE
+            binding.layoutLoading.visibility = View.VISIBLE
+            binding.pbMainLoading.visibility = View.GONE
+            binding.tvStatus.text = loginPromptForCurrentView()
+            binding.btnMainRetry.text = "立即扫码登录"
+            binding.btnMainRetry.visibility = View.VISIBLE
+            if (!isFocusInTopBar()) binding.btnMainRetry.requestFocus()
+            return
+        }
+        if (reset) {
+            loadJob?.cancel()
+            isLoading = false
+        } else if (isLoading) {
+            return
+        }
         isLoading = true
         if (reset) {
             binding.rvVideos.visibility = View.INVISIBLE
@@ -324,6 +411,7 @@ class MainActivity : AppCompatActivity() {
             binding.layoutSkeleton.alpha = 0.45f
             binding.layoutSkeleton.animate().alpha(0.85f).setDuration(260L).start()
             binding.layoutLoading.visibility = View.GONE
+            binding.btnMainRetry.text = "重试"
             binding.btnMainRetry.visibility = View.GONE
         }
 
@@ -386,7 +474,17 @@ class MainActivity : AppCompatActivity() {
             }.onSuccess { videos ->
                 binding.layoutSkeleton.animate().cancel()
                 binding.layoutSkeleton.visibility = View.GONE
-                binding.rvVideos.visibility = View.VISIBLE
+                if (reset) {
+                    binding.rvVideos.alpha = 0f
+                    binding.rvVideos.visibility = View.VISIBLE
+                    binding.rvVideos.animate()
+                        .alpha(1f)
+                        .setDuration(220L)
+                        .setInterpolator(android.view.animation.DecelerateInterpolator())
+                        .start()
+                } else {
+                    binding.rvVideos.visibility = View.VISIBLE
+                }
                 binding.layoutLoading.visibility = View.GONE
                 if (reset) {
                     adapter.submitNewList(videos)
@@ -435,11 +533,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun isFocusInTopBar(): Boolean {
-        val focused = currentFocus ?: return false
-        var p = focused.parent
-        while (p is View) {
-            if (p.id == binding.layoutTopBar.id) return true
-            p = p.parent
+        var cur: View? = currentFocus?.parent as? View
+        while (cur != null) {
+            if (cur.id == binding.layoutTopBar.id) return true
+            cur = cur.parent as? View
         }
         return false
     }
@@ -466,7 +563,7 @@ class MainActivity : AppCompatActivity() {
             favFolders.getOrNull(librarySubIndex - 3)?.takeIf { !it.isCollected }
         } else null
         val canDelete = isHistory || isToView || activeFavFolder != null
-        val options = buildList {
+        val options = buildList<String> {
             add("查看视频详情")
             add(
                 when {
@@ -539,6 +636,27 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleCardClick(item: VideoItem, forceDetail: Boolean) {
+        if (item.bvid.startsWith("cv", ignoreCase = true)) {
+            val link = CommentLink(
+                type = CommentLinkType.ARTICLE,
+                label = item.title,
+                target = item.bvid,
+                url = "https://www.bilibili.com/read/${item.bvid}"
+            )
+            ArticleReaderDialog.show(this, biliApi, link)
+            return
+        }
+        if (item.bvid.startsWith("opus_")) {
+            val opusId = item.bvid.removePrefix("opus_")
+            val link = CommentLink(
+                type = CommentLinkType.DYNAMIC,
+                label = item.title,
+                target = opusId,
+                url = "https://www.bilibili.com/opus/$opusId"
+            )
+            ArticleReaderDialog.show(this, biliApi, link)
+            return
+        }
         if (item.upMid > 0L && item.bvid.startsWith("up_")) {
             startActivity(
                 Intent(this, SpaceActivity::class.java).apply {
@@ -734,22 +852,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT || keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-            val focused = currentFocus
-            val holder = focused?.let { binding.rvVideos.findContainingViewHolder(it) }
-            if (holder != null) {
-                val pos = holder.bindingAdapterPosition
-                val count = adapter.itemCount
-                if (pos >= 0 && count > 0) {
-                    val col = pos % 4
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && (col == 3 || pos == count - 1)) {
-                        if (switchSectionByDelta(+1)) return true
-                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT && col == 0) {
-                        if (switchSectionByDelta(-1)) return true
-                    }
-                }
-            }
-        }
         if (keyCode == KeyEvent.KEYCODE_MENU) {
             if (currentSection == Section.RECOMMEND) {
                 quickRefreshRecommend()
@@ -785,19 +887,36 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            hoverPreviewCache.evictAll()
+        }
+    }
+
     override fun onDestroy() {
+        hoverPreviewJob?.cancel()
+        hoverPreviewCache.evictAll()
         ambientBackdrop.release()
         super.onDestroy()
     }
 
-    private val hoverPreviewCache = android.util.LruCache<String, List<Bitmap>>(12)
+    private var hoverPreviewJob: Job? = null
+    // Byte-bounded 6MB LRU cache so hover preview frames never starve ExoPlayer buffers
+    private val hoverPreviewCache = object : android.util.LruCache<String, List<Bitmap>>(6 * 1024) {
+        override fun sizeOf(key: String, value: List<Bitmap>): Int {
+            val bytes = value.sumOf { it.allocationByteCount }
+            return (bytes / 1024).coerceAtLeast(1)
+        }
+    }
 
     private fun loadHoverPreviewFrames(bvid: String, onReady: (List<Bitmap>) -> Unit) {
         hoverPreviewCache.get(bvid)?.let {
             onReady(it)
             return
         }
-        lifecycleScope.launch {
+        hoverPreviewJob?.cancel()
+        hoverPreviewJob = lifecycleScope.launch {
             val frames = withContext(Dispatchers.IO) {
                 runCatching {
                     val meta = biliApi.fetchVideoshot(bvid) ?: return@runCatching emptyList<Bitmap>()
@@ -806,29 +925,39 @@ class MainActivity : AppCompatActivity() {
                         .url(sheetUrl)
                         .header("Referer", com.bililitetv.network.BiliHttpClient.REFERER)
                         .build()
-                    val bytes = com.bililitetv.BiliApp.httpClient.okHttpClient.newCall(req).execute().use { it.body?.bytes() }
-                        ?: return@runCatching emptyList<Bitmap>()
+                    val bytes = com.bililitetv.BiliApp.httpClient.okHttpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) null else resp.body?.bytes()
+                    } ?: return@runCatching emptyList<Bitmap>()
+                    if (bytes.isEmpty() || bytes.size > 4 * 1024 * 1024) return@runCatching emptyList<Bitmap>()
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    if (bounds.outWidth <= 0 || bounds.outHeight <= 0 ||
+                        bounds.outWidth.toLong() * bounds.outHeight.toLong() > 4096L * 4096L
+                    ) return@runCatching emptyList<Bitmap>()
                     val sheet = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching emptyList<Bitmap>()
-                    val cols = meta.xLen.coerceAtLeast(1)
-                    val rows = meta.yLen.coerceAtLeast(1)
-                    val cellW = (sheet.width / cols).coerceAtLeast(1)
-                    val cellH = (sheet.height / rows).coerceAtLeast(1)
-                    val total = (cols * rows).coerceAtMost(meta.timestampsSec.size.coerceAtLeast(1))
-                    val step = (total / 6).coerceAtLeast(1)
-                    val out = mutableListOf<Bitmap>()
-                    var idx = 0
-                    while (idx < total && out.size < 6) {
-                        val r = idx / cols
-                        val c = idx % cols
-                        val x = c * cellW
-                        val y = r * cellH
-                        if (x + cellW <= sheet.width && y + cellH <= sheet.height) {
-                            out.add(Bitmap.createBitmap(sheet, x, y, cellW, cellH))
+                    try {
+                        val cols = meta.xLen.coerceAtLeast(1)
+                        val rows = meta.yLen.coerceAtLeast(1)
+                        val cellW = (sheet.width / cols).coerceAtLeast(1)
+                        val cellH = (sheet.height / rows).coerceAtLeast(1)
+                        val total = (cols * rows).coerceAtMost(meta.timestampsSec.size.coerceAtLeast(1))
+                        val step = (total / 6).coerceAtLeast(1)
+                        val out = mutableListOf<Bitmap>()
+                        var idx = 0
+                        while (idx < total && out.size < 6) {
+                            val r = idx / cols
+                            val c = idx % cols
+                            val x = c * cellW
+                            val y = r * cellH
+                            if (x + cellW <= sheet.width && y + cellH <= sheet.height) {
+                                out.add(Bitmap.createBitmap(sheet, x, y, cellW, cellH))
+                            }
+                            idx += step
                         }
-                        idx += step
+                        out
+                    } finally {
+                        sheet.recycle()
                     }
-                    sheet.recycle()
-                    out
                 }.getOrDefault(emptyList())
             }
             if (frames.isNotEmpty()) {

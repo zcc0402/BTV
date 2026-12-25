@@ -1,5 +1,6 @@
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 -keep class com.bililitetv.ui.DanmakuOverlayView { *; }
+-keep class com.bililitetv.ui.ChapterProgressBar { *; }
 -keep class com.bililitetv.BiliApp { *; }
 -dontwarn okhttp3.**
 -dontwarn okio.**

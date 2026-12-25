@@ -12,59 +12,74 @@ import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
-import java.util.Timer
-import java.util.TimerTask
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.zip.Inflater
 
 /**
- * Lightweight Bilibili Live WebSocket danmaku client (op=7 auth, op=2 heartbeat, op=5 DANMU_MSG).
+ * Resilient Bilibili Live WebSocket danmaku client:
+ * - Synchronized connect/disconnect lifecycle (prevents orphan heartbeat timer leaks)
+ * - Automatic exponential-backoff reconnect on WebSocket failure/drop (up to 3 retries)
+ * - 4MB decompression circuit breaker to prevent OOM on malformed zlib frames
  */
 class LiveDanmakuClient(
     private val okHttpClient: OkHttpClient,
     private val onDanmaku: (DanmakuItem) -> Unit
 ) {
 
+    companion object {
+        private const val MAX_INFLATE_BYTES = 4 * 1024 * 1024
+        private const val MAX_RECONNECT_ATTEMPTS = 3
+    }
+
+    private val stateLock = Any()
+
     @Volatile
     private var closed = false
     private var webSocket: WebSocket? = null
-    private var heartbeatTimer: Timer? = null
+    private var scheduler: java.util.concurrent.ScheduledExecutorService? = null
+
+    private fun ensureSchedulerLocked(): java.util.concurrent.ScheduledExecutorService {
+        val current = scheduler
+        if (current != null && !current.isShutdown) return current
+        return Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "LiveDmScheduler").apply { isDaemon = true }
+        }.also { scheduler = it }
+    }
+    private var heartbeatFuture: ScheduledFuture<*>? = null
+    private var reconnectFuture: ScheduledFuture<*>? = null
+    private var reconnectCount = 0
+    private var lastRoomId = 0L
+    private var lastUid = 0L
+    private var lastInfo: LiveDanmuInfo? = null
 
     fun connect(roomId: Long, uid: Long, info: LiveDanmuInfo) {
-        disconnect()
-        closed = false
-        val req = Request.Builder()
-            .url(info.wsUrl)
-            .header("User-Agent", BiliHttpClient.USER_AGENT)
-            .build()
-
-        webSocket = okHttpClient.newWebSocket(req, object : WebSocketListener() {
-            override fun onOpen(ws: WebSocket, response: Response) {
-                if (closed) {
-                    ws.cancel()
-                    return
-                }
-                val authJson = JSONObject()
-                    .put("uid", uid)
-                    .put("roomid", roomId)
-                    .put("protover", 2)
-                    .put("platform", "web")
-                    .put("type", 2)
-                    .put("key", info.token)
-                    .toString()
-                ws.send(packPacket(op = 7, body = authJson.toByteArray(Charsets.UTF_8)).toByteString())
-                startHeartbeat(ws)
-            }
-
-            override fun onMessage(ws: WebSocket, bytes: ByteString) {
-                if (!closed) parseFrame(bytes.toByteArray())
-            }
-        })
+        synchronized(stateLock) {
+            disconnectLocked()
+            closed = false
+            reconnectCount = 0
+            lastRoomId = roomId
+            lastUid = uid
+            lastInfo = info
+            openSocketLocked(roomId, uid, info)
+        }
     }
 
     fun disconnect() {
+        synchronized(stateLock) {
+            disconnectLocked()
+            runCatching { scheduler?.shutdownNow() }
+            scheduler = null
+        }
+    }
+
+    private fun disconnectLocked() {
         closed = true
-        heartbeatTimer?.cancel()
-        heartbeatTimer = null
+        heartbeatFuture?.cancel(false)
+        heartbeatFuture = null
+        reconnectFuture?.cancel(false)
+        reconnectFuture = null
         runCatching {
             webSocket?.close(1000, "closed")
             webSocket?.cancel()
@@ -72,17 +87,75 @@ class LiveDanmakuClient(
         webSocket = null
     }
 
-    private fun startHeartbeat(ws: WebSocket) {
-        heartbeatTimer?.cancel()
-        heartbeatTimer = Timer("LiveDmHeartbeat", true).apply {
-            scheduleAtFixedRate(object : TimerTask() {
-                override fun run() {
-                    runCatching {
-                        ws.send(packPacket(op = 2, body = "[object Object]".toByteArray()).toByteString())
+    private fun openSocketLocked(roomId: Long, uid: Long, info: LiveDanmuInfo) {
+        val req = Request.Builder()
+            .url(info.wsUrl)
+            .header("User-Agent", BiliHttpClient.USER_AGENT)
+            .build()
+
+        webSocket = okHttpClient.newWebSocket(req, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                synchronized(stateLock) {
+                    if (closed || this@LiveDanmakuClient.webSocket !== webSocket) {
+                        webSocket.cancel()
+                        return
+                    }
+                    reconnectCount = 0
+                    val authJson = JSONObject()
+                        .put("uid", uid)
+                        .put("roomid", roomId)
+                        .put("protover", 2)
+                        .put("platform", "web")
+                        .put("type", 2)
+                        .put("key", info.token)
+                        .toString()
+                    webSocket.send(packPacket(op = 7, body = authJson.toByteArray(Charsets.UTF_8)).toByteString())
+                    startHeartbeatLocked(webSocket)
+                }
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                if (!closed) parseFrame(bytes.toByteArray())
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                scheduleReconnectIfNeeded(webSocket)
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                scheduleReconnectIfNeeded(webSocket)
+            }
+        })
+    }
+
+    private fun scheduleReconnectIfNeeded(failedSocket: WebSocket) {
+        synchronized(stateLock) {
+            if (closed || this.webSocket !== failedSocket) return
+            heartbeatFuture?.cancel(false)
+            heartbeatFuture = null
+            if (reconnectCount >= MAX_RECONNECT_ATTEMPTS) return
+            val info = lastInfo ?: return
+            reconnectCount += 1
+            val delayMs = (1L shl reconnectCount) * 1500L // 3s -> 6s -> 12s
+            reconnectFuture?.cancel(false)
+            reconnectFuture = ensureSchedulerLocked().schedule({
+                synchronized(stateLock) {
+                    if (!closed) {
+                        openSocketLocked(lastRoomId, lastUid, info)
                     }
                 }
-            }, 25_000L, 30_000L)
+            }, delayMs, TimeUnit.MILLISECONDS)
         }
+    }
+
+    private fun startHeartbeatLocked(ws: WebSocket) {
+        heartbeatFuture?.cancel(false)
+        heartbeatFuture = ensureSchedulerLocked().scheduleAtFixedRate({
+            if (closed) return@scheduleAtFixedRate
+            runCatching {
+                ws.send(packPacket(op = 2, body = "[object Object]".toByteArray()).toByteString())
+            }
+        }, 25_000L, 30_000L, TimeUnit.MILLISECONDS)
     }
 
     private fun packPacket(op: Int, body: ByteArray): ByteArray {
@@ -146,11 +219,14 @@ class LiveDanmakuClient(
             inflater.setInput(src, offset, len)
             val out = ByteArrayOutputStream()
             val buf = ByteArray(4096)
+            var total = 0
             while (!inflater.finished()) {
                 val n = inflater.inflate(buf)
                 if (n == 0) {
                     if (inflater.needsInput() || inflater.needsDictionary()) break
                 } else {
+                    total += n
+                    if (total > MAX_INFLATE_BYTES) return null
                     out.write(buf, 0, n)
                 }
             }

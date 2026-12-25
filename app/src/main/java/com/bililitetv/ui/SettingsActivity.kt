@@ -2,6 +2,7 @@ package com.bililitetv.ui
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.widget.Toast
@@ -28,6 +29,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var authStorage: AuthStorage
     private lateinit var accountAdapter: ChipAdapter
     private var activeCategory = 0
+    private var activeLogServer: LanLogServer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -98,7 +100,7 @@ class SettingsActivity : AppCompatActivity() {
                 0 -> binding.btnSettingClickMode.requestFocus()
                 1 -> binding.btnSettingSponsor.requestFocus()
                 2 -> binding.btnSettingSidebarAlpha.requestFocus()
-                else -> binding.btnSettingUpdateRepo.requestFocus()
+                else -> binding.btnSettingCookieCheck.requestFocus()
             }
         }
     }
@@ -142,6 +144,14 @@ class SettingsActivity : AppCompatActivity() {
         }
         binding.btnSettingSubtitle.setOnClickListener {
             authStorage.cycleSubtitleAutoMode()
+            refreshLabels()
+        }
+        binding.btnSettingSubtitleSize.setOnClickListener {
+            authStorage.cycleSubtitleTextSizeSp()
+            refreshLabels()
+        }
+        binding.btnSettingSeekStep.setOnClickListener {
+            authStorage.cycleSeekStepSec()
             refreshLabels()
         }
         binding.btnSettingRememberSpeed.setOnClickListener {
@@ -308,15 +318,13 @@ class SettingsActivity : AppCompatActivity() {
             TvToast.show(this, "已清空不感兴趣与屏蔽 UP 列表")
         }
         binding.btnSettingClearCache.setOnClickListener {
-            lifecycleScope.launch {
-                withContext(Dispatchers.IO) {
-                    cacheDir.resolve("coil_image_cache").deleteRecursively()
-                }
-                TvToast.show(this@SettingsActivity, "图片缓存已清理")
-                refreshCacheLabelAsync()
-            }
+            clearImageCachesAsync()
         }
 
+        binding.btnSettingCookieCheck.setOnClickListener {
+            refreshCookieHealth(interactive = true)
+        }
+        refreshCookieHealth(interactive = false)
         binding.btnSettingUpdateRepo.setOnClickListener {
             TvDarkModal.showTextInput(
                 context = this,
@@ -331,6 +339,32 @@ class SettingsActivity : AppCompatActivity() {
         }
         binding.btnSettingCheckUpdate.setOnClickListener { checkForUpdateInteractive() }
         binding.btnSettingLogs.setOnClickListener { openDiagnosticLogs() }
+    }
+
+    private fun refreshCookieHealth(interactive: Boolean) {
+        if (!authStorage.isLoggedIn()) {
+            binding.btnSettingCookieCheck.text = "登录凭证检测  ·  未登录（点击扫码登录）"
+            if (interactive) startActivity(Intent(this, LoginActivity::class.java))
+            return
+        }
+        binding.btnSettingCookieCheck.text = "登录凭证检测  ·  检测中…"
+        lifecycleScope.launch {
+            val st = BiliApp.biliApi.checkCookieStatus()
+            val label = when {
+                !st.loggedIn -> "已失效（点击重新扫码）"
+                st.needsRefresh -> "需要续期（点击重新扫码）"
+                else -> "正常 (${st.uname.ifBlank { "已登录" }})"
+            }
+            binding.btnSettingCookieCheck.text = "登录凭证检测  ·  $label"
+            if (interactive) {
+                if (!st.loggedIn || st.needsRefresh) {
+                    TvToast.show(this@SettingsActivity, st.message)
+                    startActivity(Intent(this@SettingsActivity, LoginActivity::class.java))
+                } else {
+                    TvToast.show(this@SettingsActivity, "Cookie 登录态健康，无需续期")
+                }
+            }
+        }
     }
 
     private fun setupAccounts() {
@@ -366,6 +400,8 @@ class SettingsActivity : AppCompatActivity() {
         binding.btnSettingChapterMarkers.text = "进度条视频章节节点标记  ·  ${if (authStorage.showChapterMarkersEnabled) "开启" else "关闭"}"
         binding.btnSettingMiniProgress.text = "播放器底部极细迷你进度条  ·  ${if (authStorage.miniProgressBarEnabled) "开启" else "关闭"}"
         binding.btnSettingSubtitle.text = "CC / AI 字幕自动策略  ·  ${authStorage.subtitleAutoModeLabel()}"
+        binding.btnSettingSubtitleSize.text = "CC / AI 字幕字号  ·  ${authStorage.subtitleTextSizeSp.toInt()} sp"
+        binding.btnSettingSeekStep.text = "方向键快进/快退步长  ·  ${authStorage.seekStepSec} 秒"
         binding.btnSettingRememberSpeed.text = "记住上次播放倍速  ·  ${if (authStorage.rememberPlaybackSpeed) "开启 (${authStorage.lastPlaybackSpeed}x)" else "关闭（默认 1.0x）"}"
         binding.btnSettingIpPref.text = "网络 IP 偏好  ·  ${authStorage.ipPreferenceLabel()}"
 
@@ -465,7 +501,9 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun openDiagnosticLogs() {
+        activeLogServer?.stop()
         val server = LanLogServer()
+        activeLogServer = server
         val url = server.start()
         val qr = url?.let {
             runCatching {
@@ -492,15 +530,40 @@ class SettingsActivity : AppCompatActivity() {
             qrBitmap = qr,
             logText = CrashLogger.readRecent(12000),
             onClear = { CrashLogger.clear() },
-            onDismiss = { server.stop() }
+            onDismiss = {
+                server.stop()
+                if (activeLogServer === server) activeLogServer = null
+            }
         )
+    }
+
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
+    private fun clearImageCachesAsync() {
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                val loader = coil.Coil.imageLoader(this@SettingsActivity)
+                runCatching { loader.memoryCache?.clear() }
+                runCatching { loader.diskCache?.clear() }
+            }
+            TvToast.show(this@SettingsActivity, "图片缓存已清理")
+            refreshCacheLabelAsync()
+        }
     }
 
     private fun refreshCacheLabelAsync() {
         binding.btnSettingClearCache.text = "清理图片缓存  ·  统计中…"
         lifecycleScope.launch {
             val cacheMb = withContext(Dispatchers.IO) {
-                val bytes = cacheDir.resolve("coil_image_cache").walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                var bytes = 0L
+                val root = cacheDir.resolve("coil_image_cache")
+                if (root.exists()) {
+                    for (f in root.walkTopDown()) {
+                        kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.let { job ->
+                            if (!job.isActive) return@withContext 0.0
+                        }
+                        if (f.isFile) bytes += f.length()
+                    }
+                }
                 bytes / (1024.0 * 1024.0)
             }
             binding.btnSettingClearCache.text = "清理图片缓存  ·  当前 %.1f MB / 上限 200 MB".format(cacheMb)
@@ -565,5 +628,11 @@ class SettingsActivity : AppCompatActivity() {
                 TvToast.show(this, "已清空标题屏蔽词")
             }
         }
+    }
+
+    override fun onDestroy() {
+        activeLogServer?.stop()
+        activeLogServer = null
+        super.onDestroy()
     }
 }

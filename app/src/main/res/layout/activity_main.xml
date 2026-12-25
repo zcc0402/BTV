@@ -51,7 +51,7 @@
                 android:paddingStart="16dp"
                 android:paddingEnd="16dp"
                 android:text="随心看"
-                android:textColor="@color/tv_pink"
+                android:textColor="@color/pill_text_color"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 

@@ -11,8 +11,8 @@ android {
         applicationId = "com.bililitetv"
         minSdk = 24
         targetSdk = 34
-        versionCode = 42
-        versionName = "5.4.1"
+        versionCode = 67
+        versionName = "5.19.0"
     }
 
     signingConfigs {
@@ -59,6 +59,10 @@ android {
     buildFeatures {
         viewBinding = true
     }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
@@ -77,4 +81,6 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.4.1")
 
     implementation("com.google.zxing:core:3.5.3")
+
+    testImplementation("junit:junit:4.13.2")
 }

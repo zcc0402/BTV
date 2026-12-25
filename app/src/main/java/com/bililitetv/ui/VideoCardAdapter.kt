@@ -8,11 +8,13 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
 import coil.transform.CircleCropTransformation
 import com.bililitetv.databinding.ItemVideoCardBinding
 import com.bililitetv.model.VideoItem
+import com.bililitetv.util.ImageUrlOptimizer
 
 class VideoCardAdapter(
     private val onClick: (VideoItem) -> Unit,
@@ -24,6 +26,8 @@ class VideoCardAdapter(
 
     companion object {
         // Harmonious low-saturation Morandi palette for rare endpoints without avatar URLs
+        private val FOCUS_INTERPOLATOR = android.view.animation.OvershootInterpolator(1.12f)
+        private val BLUR_INTERPOLATOR = android.view.animation.DecelerateInterpolator(1.5f)
         private val FALLBACK_AVATAR_COLORS = intArrayOf(
             Color.parseColor("#3A6EA5"),
             Color.parseColor("#4B8B7B"),
@@ -38,12 +42,28 @@ class VideoCardAdapter(
 
     private val items = mutableListOf<VideoItem>()
 
+    init {
+        setHasStableIds(true)
+    }
+
+    override fun getItemId(position: Int): Long =
+        items.getOrNull(position)?.bvid?.hashCode()?.toLong() ?: position.toLong()
+
     fun currentItems(): List<VideoItem> = items.toList()
 
     fun submitNewList(newItems: List<VideoItem>) {
+        val oldList = items.toList()
+        val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize(): Int = oldList.size
+            override fun getNewListSize(): Int = newItems.size
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                oldList[oldItemPosition].bvid == newItems[newItemPosition].bvid
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                oldList[oldItemPosition] == newItems[newItemPosition]
+        })
         items.clear()
         items.addAll(newItems)
-        notifyDataSetChanged()
+        diff.dispatchUpdatesTo(this)
     }
 
     fun appendItems(moreItems: List<VideoItem>) {
@@ -66,8 +86,8 @@ class VideoCardAdapter(
 
     fun removeByUpMid(upMid: Long) {
         if (upMid <= 0L) return
-        val changed = items.removeAll { it.upMid == upMid }
-        if (changed) notifyDataSetChanged()
+        val filtered = items.filterNot { it.upMid == upMid }
+        if (filtered.size != items.size) submitNewList(filtered)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VideoViewHolder {
@@ -93,6 +113,11 @@ class VideoCardAdapter(
         }
     }
 
+    override fun onViewRecycled(holder: VideoViewHolder) {
+        holder.stopHoverPreview(null)
+        super.onViewRecycled(holder)
+    }
+
     override fun getItemCount(): Int = items.size
 
     inner class VideoViewHolder(
@@ -101,20 +126,26 @@ class VideoCardAdapter(
 
         private var previewFrames: List<Bitmap> = emptyList()
         private var previewFrameIdx = 0
+        private var previewActive = false
         private var previewBoundBvid = ""
         private var hoverStartRunnable: Runnable? = null
         private var frameCycleRunnable: Runnable? = null
 
-        private fun stopHoverPreview(restoreCoverUrl: String?) {
+        fun stopHoverPreview(restoreCoverUrl: String?) {
             hoverStartRunnable?.let { binding.root.removeCallbacks(it) }
             frameCycleRunnable?.let { binding.root.removeCallbacks(it) }
             hoverStartRunnable = null
             frameCycleRunnable = null
+            val wasActive = previewActive
+            previewActive = false
             previewFrames = emptyList()
             previewFrameIdx = 0
             binding.tvPreviewBadge.visibility = View.GONE
-            if (!restoreCoverUrl.isNullOrBlank()) {
-                binding.ivCover.load(restoreCoverUrl) { crossfade(false) }
+            if (wasActive && !restoreCoverUrl.isNullOrBlank()) {
+                binding.ivCover.load(ImageUrlOptimizer.forCardCover(restoreCoverUrl)) {
+                    size(480, 270)
+                    crossfade(false)
+                }
             }
         }
 
@@ -128,6 +159,7 @@ class VideoCardAdapter(
                     if (!binding.root.hasFocus() || previewBoundBvid != targetBvid || frames.isEmpty()) return@provider
                     previewFrames = frames
                     previewFrameIdx = 0
+                    previewActive = true
                     binding.tvPreviewBadge.visibility = View.VISIBLE
                     val cycle = object : Runnable {
                         override fun run() {
@@ -177,7 +209,8 @@ class VideoCardAdapter(
             binding.ivAvatar.setImageDrawable(null)
             if (item.avatarUrl.isNotBlank()) {
                 binding.ivAvatar.visibility = View.VISIBLE
-                binding.ivAvatar.load(item.avatarUrl) {
+                binding.ivAvatar.load(ImageUrlOptimizer.forAvatar(item.avatarUrl)) {
+                    size(120, 120)
                     crossfade(true)
                     transformations(CircleCropTransformation())
                     listener(
@@ -218,7 +251,11 @@ class VideoCardAdapter(
                 binding.tvWatchedBadge.visibility = View.GONE
             }
 
-            binding.ivCover.load(item.coverUrl) { crossfade(true) }
+            binding.ivCover.load(ImageUrlOptimizer.forCardCover(item.coverUrl)) {
+                placeholder(com.bililitetv.R.drawable.skeleton_card_bg)
+                size(480, 270)
+                crossfade(true)
+            }
             binding.root.setOnClickListener { onClick(item) }
             binding.root.setOnLongClickListener {
                 onLongClick(item)
@@ -226,25 +263,19 @@ class VideoCardAdapter(
             }
             binding.root.setOnFocusChangeListener { v, hasFocus ->
                 val scale = if (hasFocus) 1.055f else 1.0f
-                v.animate().scaleX(scale).scaleY(scale).setDuration(120).start()
-                v.elevation = if (hasFocus) 18f else 0f
+                v.animate().cancel()
+                v.animate()
+                    .scaleX(scale)
+                    .scaleY(scale)
+                    .translationZ(if (hasFocus) 18f else 0f)
+                    .setDuration(if (hasFocus) 200L else 150L)
+                    .setInterpolator(if (hasFocus) FOCUS_INTERPOLATOR else BLUR_INTERPOLATOR)
+                    .start()
                 binding.thumbContainer.isActivated = hasFocus
                 if (hasFocus) {
-                    val layout = binding.tvTitle.layout
-                    val truncated = layout != null && layout.lineCount > 0 && layout.getEllipsisCount(layout.lineCount - 1) > 0
-                    if (truncated) {
-                        binding.tvTitle.isSingleLine = true
-                        binding.tvTitle.ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
-                        binding.tvTitle.marqueeRepeatLimit = -1
-                        binding.tvTitle.isSelected = true
-                    }
                     onItemFocused(item)
                     startHoverPreview(item)
                 } else {
-                    binding.tvTitle.isSelected = false
-                    binding.tvTitle.isSingleLine = false
-                    binding.tvTitle.maxLines = 2
-                    binding.tvTitle.ellipsize = android.text.TextUtils.TruncateAt.END
                     stopHoverPreview(item.coverUrl)
                 }
             }

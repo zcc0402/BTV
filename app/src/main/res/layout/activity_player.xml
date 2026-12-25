@@ -175,7 +175,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="评论区 · 按确认展开楼中楼"
+                android:text="评论"
                 android:textColor="@color/tv_accent"
                 android:textSize="14sp"
                 android:textStyle="bold" />
@@ -465,7 +465,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="按返回 / 菜单键收起"
+                android:text=""
                 android:textColor="@color/tv_text_secondary"
                 android:textSize="11sp" />
         </LinearLayout>
@@ -933,7 +933,7 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:gravity="end"
-                android:text="按确认立即切换 · 按返回关闭"
+                android:text=""
                 android:textColor="@color/tv_text_secondary"
                 android:textSize="11sp" />
         </LinearLayout>
@@ -1025,7 +1025,7 @@
                 android:focusable="true"
                 android:text="取消连播"
                 android:textAllCaps="false"
-                android:textColor="@color/tv_text_primary"
+                android:textColor="@color/setting_row_text_color"
                 android:textSize="12sp" />
         </LinearLayout>
     </LinearLayout>
