@@ -1,0 +1,263 @@
+package com.bililitetv.ui
+
+import android.content.Intent
+import android.os.Bundle
+import android.view.View
+import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import com.bililitetv.BiliApp
+import com.bililitetv.databinding.ActivitySpaceBinding
+import com.bililitetv.model.CommentLink
+import com.bililitetv.model.CommentLinkType
+import com.bililitetv.model.UpLiveStatus
+import com.bililitetv.model.VideoItem
+import com.bililitetv.network.BiliApi
+import kotlinx.coroutines.launch
+
+class SpaceActivity : AppCompatActivity() {
+
+    companion object {
+        const val EXTRA_MID = "extra_mid"
+        const val EXTRA_NAME = "extra_name"
+    }
+
+    private enum class SpaceTab(val label: String) {
+        VIDEOS("投稿视频"),
+        DYNAMICS("动态"),
+        ARTICLES("专栏")
+    }
+
+    private lateinit var binding: ActivitySpaceBinding
+    private lateinit var biliApi: BiliApi
+    private lateinit var adapter: VideoCardAdapter
+    private lateinit var tabAdapter: ChipAdapter
+
+    private var mid = 0L
+    private var upName = ""
+    private var currentTab = SpaceTab.VIDEOS
+    private var page = 1
+    private var dynamicOffset = ""
+    private var isLoading = false
+    private var spaceLoadJob: kotlinx.coroutines.Job? = null
+    private var hasMore = true
+    private var isFollowing = false
+    private var liveStatus: UpLiveStatus = UpLiveStatus(false)
+    private val sortOptions = listOf("pubdate" to "最新发布", "click" to "最多播放", "stow" to "最多收藏")
+    private var sortIndex = 0
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivitySpaceBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        mid = intent.getLongExtra(EXTRA_MID, 0L)
+        upName = intent.getStringExtra(EXTRA_NAME).orEmpty()
+        if (mid <= 0L) {
+            finish()
+            return
+        }
+
+        val authStorage = BiliApp.authStorage
+        biliApi = BiliApp.biliApi
+
+        binding.tvUpName.text = upName.ifBlank { "UP 主空间" }
+        binding.tvUpUid.text = "UID: $mid"
+
+        tabAdapter = ChipAdapter { pos, _ ->
+            val target = SpaceTab.entries.getOrNull(pos) ?: return@ChipAdapter
+            if (target == currentTab) return@ChipAdapter
+            currentTab = target
+            tabAdapter.setSelected(pos)
+            binding.btnSortSpace.visibility = if (currentTab == SpaceTab.VIDEOS) View.VISIBLE else View.GONE
+            loadPage(reset = true)
+        }
+        binding.rvSpaceTabs.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        binding.rvSpaceTabs.adapter = tabAdapter
+        (binding.rvSpaceTabs.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
+        tabAdapter.submit(SpaceTab.entries.map { it.label })
+        tabAdapter.setSelected(0)
+
+        adapter = VideoCardAdapter(
+            onClick = { item -> handleItemClick(item, authStorage.directPlayOnClick) },
+            onLongClick = { item -> handleItemClick(item, directPlay = false) },
+            onNearEnd = { loadPage(reset = false) }
+        )
+        val gridLm = TvGridLayoutManager(this, 4).apply { initialPrefetchItemCount = 8 }
+        binding.rvUpVideos.layoutManager = gridLm
+        binding.rvUpVideos.setHasFixedSize(true)
+        binding.rvUpVideos.setItemViewCacheSize(12)
+        binding.btnSpaceRetry.setOnClickListener { loadPage(reset = true) }
+        binding.rvUpVideos.adapter = adapter
+        (binding.rvUpVideos.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
+
+        binding.btnUpLive.setOnClickListener {
+            if (liveStatus.isLive && liveStatus.roomId > 0L) {
+                startActivity(
+                    Intent(this, LivePlayerActivity::class.java).apply {
+                        putExtra(LivePlayerActivity.EXTRA_ROOM_ID, liveStatus.roomId)
+                        putExtra(LivePlayerActivity.EXTRA_TITLE, liveStatus.title.ifBlank { "$upName 的直播间" })
+                        putExtra(LivePlayerActivity.EXTRA_UNAME, upName)
+                    }
+                )
+            }
+        }
+
+        binding.btnSpaceHome.setOnClickListener {
+            startActivity(Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            })
+            finish()
+        }
+        binding.btnSortSpace.setOnClickListener {
+            sortIndex = (sortIndex + 1) % sortOptions.size
+            binding.btnSortSpace.text = "排序 · ${sortOptions[sortIndex].second}"
+            loadPage(reset = true)
+        }
+
+        binding.btnFollowUp.setOnClickListener {
+            if (!authStorage.isLoggedIn()) {
+                TvDarkModal.showMessage(
+                    context = this,
+                    title = "需要登录",
+                    message = "扫码登录后即可关注 $upName，是否前往登录？",
+                    positiveLabel = "立即扫码登录"
+                ) {
+                    startActivity(Intent(this, LoginActivity::class.java))
+                }
+                return@setOnClickListener
+            }
+            lifecycleScope.launch {
+                val target = !isFollowing
+                val ok = biliApi.modifyFollow(mid, target)
+                if (ok) {
+                    isFollowing = target
+                    updateFollowButton()
+                    TvToast.show(this@SpaceActivity, if (isFollowing) "已关注" else "已取消关注")
+                } else {
+                    TvToast.show(this@SpaceActivity, "操作失败，请稍后重试")
+                }
+            }
+        }
+
+        lifecycleScope.launch {
+            isFollowing = biliApi.checkFollowing(mid)
+            updateFollowButton()
+        }
+        lifecycleScope.launch {
+            val st = biliApi.fetchUpLiveStatus(mid)
+            liveStatus = st
+            if (st.isLive && st.roomId > 0L) {
+                binding.btnUpLive.text = if (st.title.isNotBlank()) "直播中 · ${st.title.take(14)}" else "直播中 · 进入直播间"
+                binding.btnUpLive.visibility = View.VISIBLE
+            }
+        }
+        loadPage(reset = true)
+    }
+
+    private fun handleItemClick(item: VideoItem, directPlay: Boolean) {
+        if (item.bvid.startsWith("cv", ignoreCase = true)) {
+            val link = CommentLink(
+                type = CommentLinkType.ARTICLE,
+                label = item.title,
+                target = item.bvid,
+                url = "https://www.bilibili.com/read/${item.bvid}"
+            )
+            ArticleReaderDialog.show(this, biliApi, link)
+            return
+        }
+        if (item.bvid.startsWith("opus_")) {
+            val opusId = item.bvid.removePrefix("opus_")
+            val link = CommentLink(
+                type = CommentLinkType.DYNAMIC,
+                label = item.title,
+                target = opusId,
+                url = "https://www.bilibili.com/opus/$opusId"
+            )
+            ArticleReaderDialog.show(this, biliApi, link)
+            return
+        }
+        if (directPlay) {
+            startActivity(
+                Intent(this, PlayerActivity::class.java).apply {
+                    putExtra(PlayerActivity.EXTRA_BVID, item.bvid)
+                    putExtra(PlayerActivity.EXTRA_AID, item.aid)
+                    putExtra(PlayerActivity.EXTRA_TITLE, item.title)
+                    putExtra(PlayerActivity.EXTRA_AUTHOR, item.author)
+                }
+            )
+        } else {
+            openDetail(item)
+        }
+    }
+
+    private fun openDetail(item: VideoItem) {
+        startActivity(
+            Intent(this, DetailActivity::class.java).apply {
+                putExtra(DetailActivity.EXTRA_BVID, item.bvid)
+                putExtra(DetailActivity.EXTRA_TITLE, item.title)
+                putExtra(DetailActivity.EXTRA_AUTHOR, item.author)
+                putExtra(DetailActivity.EXTRA_COVER, item.coverUrl)
+            }
+        )
+    }
+
+    private fun updateFollowButton() {
+        binding.btnFollowUp.text = if (isFollowing) "✓ 已关注 UP 主" else "+ 关注 UP 主"
+    }
+
+    private fun loadPage(reset: Boolean) {
+        if (reset) {
+            spaceLoadJob?.cancel()
+            isLoading = false
+            page = 1
+            dynamicOffset = ""
+            hasMore = true
+            binding.btnSpaceRetry.visibility = View.GONE
+        binding.tvSpaceStatus.text = "正在加载${currentTab.label}…"
+        } else {
+            if (isLoading || !hasMore) return
+            page += 1
+        }
+        isLoading = true
+
+        val tabSnapshot = currentTab
+        spaceLoadJob = lifecycleScope.launch {
+            runCatching {
+                when (tabSnapshot) {
+                    SpaceTab.VIDEOS -> biliApi.fetchUpSpaceVideos(mid, page, sortOptions[sortIndex].first)
+                    SpaceTab.ARTICLES -> biliApi.fetchUpSpaceArticles(mid, page)
+                    SpaceTab.DYNAMICS -> {
+                        val res = biliApi.fetchUpSpaceDynamics(mid, dynamicOffset)
+                        dynamicOffset = res.nextOffset
+                        if (dynamicOffset.isBlank()) hasMore = false
+                        res.items
+                    }
+                }
+            }.onSuccess { list ->
+                if (tabSnapshot != currentTab) {
+                    isLoading = false
+                    return@onSuccess
+                }
+                binding.tvSpaceStatus.text = if (list.isEmpty() && reset) "暂无${tabSnapshot.label}" else tabSnapshot.label
+                if (reset) {
+                    adapter.submitNewList(list)
+                    binding.rvUpVideos.post {
+                        binding.rvUpVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                            ?: binding.btnFollowUp.requestFocus()
+                    }
+                } else {
+                    if (list.isEmpty()) hasMore = false
+                    adapter.appendItems(list)
+                }
+            }.onFailure { err ->
+                if (reset) {
+                    binding.tvSpaceStatus.text = "加载失败: ${err.message}"
+                    binding.btnSpaceRetry.visibility = View.VISIBLE
+                    binding.btnSpaceRetry.requestFocus()
+                }
+            }
+            isLoading = false
+        }
+    }
+}

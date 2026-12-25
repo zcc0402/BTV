@@ -1,0 +1,11 @@
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-keep class com.bililitetv.ui.DanmakuOverlayView { *; }
+-keep class com.bililitetv.ui.ChapterProgressBar { *; }
+-keep class com.bililitetv.BiliApp { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+-dontwarn javax.annotation.**
+-dontwarn kotlin.jvm.internal.**

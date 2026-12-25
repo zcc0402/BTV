@@ -1,0 +1,154 @@
+package com.bililitetv.util
+
+import com.bililitetv.BiliApp
+import com.bililitetv.model.PlayStreamInfo
+import com.bililitetv.model.VideoItem
+import com.bililitetv.network.BiliApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Infinite channel-zapping queue with TTL-guarded next-stream prefetching
+ * for TikTok / TV-channel style seamless switching.
+ */
+class TvChannelFeed {
+
+    companion object {
+        private const val PREFETCH_TTL_MS = 45 * 60 * 1000L // 45 min TTL for signed Bilibili CDN URLs
+    }
+
+    private data class PrefetchedStream(val info: PlayStreamInfo, val fetchedAtMs: Long)
+
+    private val queue = mutableListOf<VideoItem>()
+    private val seenBvids = HashSet<String>()
+    private val prefetchedStreams = ConcurrentHashMap<String, PrefetchedStream>()
+    private val prefetchedCids = ConcurrentHashMap<String, Long>()
+    private val fetchMutex = Mutex()
+
+    @Volatile
+    var currentIndex: Int = 0
+        private set
+
+    private fun isPlayableVideo(item: VideoItem): Boolean =
+        item.roomId == 0L &&
+            item.seasonId == 0L &&
+            item.bvid.isNotBlank() &&
+            !item.bvid.startsWith("up_") &&
+            !item.bvid.startsWith("cv", ignoreCase = true) &&
+            !item.bvid.startsWith("opus_")
+
+    @Synchronized
+    fun seed(initialItems: List<VideoItem>, startIndex: Int = 0, shuffleAll: Boolean = false) {
+        queue.clear()
+        seenBvids.clear()
+        prefetchedStreams.clear()
+        prefetchedCids.clear()
+
+        // Resolve the target bvid BEFORE filtering out non-video items so startIndex never shifts.
+        val requestedBvid = initialItems.getOrNull(startIndex)?.bvid.orEmpty()
+        val playable = initialItems.filter(::isPlayableVideo)
+        val ordered = when {
+            playable.isEmpty() -> emptyList()
+            shuffleAll -> playable.shuffled()
+            else -> {
+                val matchedIdx = if (requestedBvid.isNotBlank()) {
+                    playable.indexOfFirst { it.bvid == requestedBvid }
+                } else {
+                    -1
+                }
+                val safeIdx = if (matchedIdx >= 0) matchedIdx else startIndex.coerceIn(0, playable.lastIndex)
+                val first = playable[safeIdx]
+                val rest = playable.filterIndexed { i, _ -> i != safeIdx }.shuffled()
+                listOf(first) + rest
+            }
+        }
+        for (item in ordered) {
+            if (seenBvids.add(item.bvid)) queue.add(item)
+        }
+        currentIndex = 0
+    }
+
+    @Synchronized
+    fun current(): VideoItem? = queue.getOrNull(currentIndex)
+
+    @Synchronized
+    fun peekNext(): VideoItem? = queue.getOrNull(currentIndex + 1)
+
+    @Synchronized
+    fun channelNumber(): Int = currentIndex + 1
+
+    @Synchronized
+    fun remainingCount(): Int = (queue.size - 1 - currentIndex).coerceAtLeast(0)
+
+    @Synchronized
+    fun step(delta: Int): VideoItem? {
+        if (queue.isEmpty()) return null
+        val target = currentIndex + delta
+        if (target < 0 || target >= queue.size) return null
+        currentIndex = target
+        return queue[currentIndex]
+    }
+
+    fun takePrefetchedStream(bvid: String): PlayStreamInfo? {
+        val entry = prefetchedStreams.remove(bvid) ?: return null
+        if (System.currentTimeMillis() - entry.fetchedAtMs > PREFETCH_TTL_MS) return null
+        return entry.info
+    }
+
+    fun getPrefetchedCid(bvid: String): Long = prefetchedCids[bvid] ?: 0L
+
+    suspend fun ensureSeeded(biliApi: BiliApi): Boolean = withContext(Dispatchers.IO) {
+        if (current() != null) return@withContext true
+        val (idx, idx1h) = BiliApp.recommendEngine.nextFreshPair()
+        val fresh = runCatching { BiliApp.recommendEngine.filterFresh(biliApi.fetchWebRecommendations(idx, idx1h)) }.getOrDefault(emptyList())
+        seed(fresh, 0)
+        current() != null
+    }
+
+    suspend fun ensureBufferAndPrefetch(biliApi: BiliApi, preferredQn: Int) = withContext(Dispatchers.IO) {
+        if (remainingCount() < 4) {
+            fetchMutex.withLock {
+                if (remainingCount() < 4) {
+                    val (idx, idx1h) = BiliApp.recommendEngine.nextFreshPair()
+                    val more = runCatching { BiliApp.recommendEngine.filterFresh(biliApi.fetchWebRecommendations(idx, idx1h)) }.getOrDefault(emptyList())
+                    synchronized(this@TvChannelFeed) {
+                        for (item in more) {
+                            if (isPlayableVideo(item) && seenBvids.add(item.bvid)) {
+                                queue.add(item)
+                            }
+                        }
+                        if (queue.size > 200 && currentIndex > 60) {
+                            val trim = currentIndex - 40
+                            repeat(trim) {
+                                val removed = queue.removeAt(0)
+                                seenBvids.remove(removed.bvid)
+                            }
+                            currentIndex -= trim
+                        }
+                    }
+                }
+            }
+        }
+        val next = peekNext() ?: return@withContext
+        val existing = prefetchedStreams[next.bvid]
+        if (existing != null && System.currentTimeMillis() - existing.fetchedAtMs <= PREFETCH_TTL_MS) {
+            return@withContext
+        }
+        runCatching {
+            var cid = next.cid
+            if (cid <= 0L) {
+                cid = biliApi.fetchVideoDetail(next.bvid).cid
+            }
+            if (cid > 0L) {
+                if (prefetchedCids.size > 6) prefetchedCids.clear()
+                if (prefetchedStreams.size > 4) prefetchedStreams.clear()
+                prefetchedCids[next.bvid] = cid
+                val info = biliApi.fetchPlayStream(next.bvid, cid, preferredQn)
+                prefetchedStreams[next.bvid] = PrefetchedStream(info, System.currentTimeMillis())
+            }
+        }
+    }
+}

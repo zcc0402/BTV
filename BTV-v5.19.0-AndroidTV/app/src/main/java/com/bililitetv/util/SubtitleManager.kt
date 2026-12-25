@@ -1,0 +1,113 @@
+package com.bililitetv.util
+
+import com.bililitetv.model.SubtitleCue
+import com.bililitetv.model.SubtitleTrack
+import com.bililitetv.network.BiliHttpClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Fetches and performs O(log N) binary-search lookup on Bilibili CC / AI JSON subtitles.
+ */
+class SubtitleManager(private val httpClient: BiliHttpClient) {
+
+    @Volatile
+    private var cues: List<SubtitleCue> = emptyList()
+
+    private val selectionSeq = AtomicLong(0L)
+
+    var tracks: List<SubtitleTrack> = emptyList()
+        private set
+
+    @Volatile
+    var activeTrack: SubtitleTrack? = null
+        private set
+
+    fun reset(newTracks: List<SubtitleTrack>) {
+        selectionSeq.incrementAndGet()
+        tracks = newTracks
+        activeTrack = null
+        cues = emptyList()
+    }
+
+    fun clearActiveTrack() {
+        selectionSeq.incrementAndGet()
+        activeTrack = null
+        cues = emptyList()
+    }
+
+    suspend fun selectTrack(track: SubtitleTrack): Boolean = withContext(Dispatchers.IO) {
+        val reqSeq = selectionSeq.incrementAndGet()
+        val url = if (track.url.startsWith("//")) "https:${track.url}" else track.url
+        val loaded = runCatching {
+            httpClient.get(url).use { resp ->
+                if (!resp.isSuccessful) return@use emptyList<SubtitleCue>()
+                val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("body")
+                    ?: return@use emptyList()
+                val list = ArrayList<SubtitleCue>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val text = o.optString("content").trim()
+                    if (text.isNotEmpty()) {
+                        list.add(SubtitleCue(o.optDouble("from", 0.0), o.optDouble("to", 0.0), text))
+                    }
+                }
+                list.sortBy { it.fromSec }
+                list
+            }
+        }.getOrDefault(emptyList())
+
+        // Ignore stale responses if user switched tracks or reset while fetching.
+        if (reqSeq != selectionSeq.get()) return@withContext false
+        if (loaded.isEmpty()) return@withContext false
+
+        activeTrack = track
+        cues = loaded
+        true
+    }
+
+    fun pickPreferredTrack(mode: Int = 0, videoTitle: String = ""): SubtitleTrack? {
+        if (tracks.isEmpty() || mode == 3) return null
+        val humanTracks = tracks.filterNot { it.lang.startsWith("ai-", ignoreCase = true) }
+        val humanZh = humanTracks.firstOrNull {
+            it.lang.startsWith("zh", ignoreCase = true) || it.langDoc.contains("中文")
+        }
+        val aiZh = tracks.firstOrNull { it.lang.startsWith("ai-zh", ignoreCase = true) }
+        val hasForeignAi = tracks.any {
+            it.lang.startsWith("ai-", ignoreCase = true) && !it.lang.startsWith("ai-zh", ignoreCase = true)
+        }
+        val titleLooksForeign = videoTitle.isNotBlank() && videoTitle.none { it in '一'..'鿿' }
+
+        return when (mode) {
+            // 0: Smart mode — always prefer human CC; auto-enable AI zh only for foreign videos
+            0 -> humanZh ?: humanTracks.firstOrNull() ?: if (hasForeignAi || titleLooksForeign) aiZh else null
+            // 1: Always auto-enable (including AI zh)
+            1 -> humanZh ?: aiZh ?: humanTracks.firstOrNull() ?: tracks.firstOrNull()
+            // 2: Human CC only
+            2 -> humanZh ?: humanTracks.firstOrNull()
+            else -> null
+        }
+    }
+
+    fun cueAt(posSec: Double): String? {
+        val list = cues
+        if (list.isEmpty()) return null
+        var low = 0
+        var high = list.lastIndex
+        var candidate = -1
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            if (list[mid].fromSec <= posSec) {
+                candidate = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        if (candidate < 0) return null
+        val cue = list[candidate]
+        return if (posSec <= cue.toSec) cue.content else null
+    }
+}

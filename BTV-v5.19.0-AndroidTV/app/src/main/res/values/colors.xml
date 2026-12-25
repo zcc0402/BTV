@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="tv_bg">#000000</color>
+    <color name="tv_sidebar_bg">#121214</color>
+    <color name="tv_surface">#1C1C1E</color>
+    <color name="tv_surface_focused">#2C2C2E</color>
+    <color name="tv_glass">#14FFFFFF</color>
+    <color name="tv_glass_strong">#EB161618</color>
+    <color name="tv_accent">#FFFFFF</color>
+    <color name="tv_pink">#FF375F</color>
+    <color name="tv_text_primary">#FFFFFF</color>
+    <color name="tv_text_secondary">#8E8E93</color>
+    <color name="tv_badge_bg">#B8000000</color>
+    <color name="tv_divider">#18FFFFFF</color>
+</resources>
