@@ -17,6 +17,7 @@ import android.graphics.Bitmap
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -436,7 +437,15 @@ object TvDarkModal {
             btn.nextFocusDownId = btn.id
         }
         val targetBtn = pillButtons.getOrNull(targetIdx)
-        root.addView(pillRow)
+        val hsv = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            clipChildren = false
+            clipToPadding = false
+            setPadding(dp(context, 4), dp(context, 4), dp(context, 4), dp(context, 4))
+            addView(pillRow)
+        }
+        val maxDockW = (context.resources.displayMetrics.widthPixels - dp(context, 48)).coerceAtLeast(dp(context, 320))
+        root.addView(hsv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         dialog.setContentView(root)
         dialog.window?.let { win ->
@@ -444,6 +453,11 @@ object TvDarkModal {
             params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             params.y = dp(context, 34)
             params.dimAmount = 0.22f
+            root.measure(
+                View.MeasureSpec.makeMeasureSpec(maxDockW, View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            )
+            params.width = root.measuredWidth.coerceAtMost(maxDockW)
             win.attributes = params
         }
         safeShow(context, dialog)
@@ -602,32 +616,51 @@ object TvDarkModal {
         root.addView(labelTv)
 
         val targetIdx = initialSelectedIndex.coerceIn(0, speeds.lastIndex)
+        val btnRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
+        val hsv = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            clipChildren = false
+            clipToPadding = false
+            setPadding(dp(context, 4), dp(context, 4), dp(context, 4), dp(context, 4))
+            addView(btnRow)
+        }
         val buttons = mutableListOf<Button>()
         speeds.forEachIndexed { idx, sp ->
+            val active = idx == targetIdx
             val btn = Button(context).apply {
                 id = android.view.View.generateViewId()
-                text = "${sp}×"
+                text = if (active) "✓ ${sp}×" else "${sp}×"
+                isSelected = active
                 isAllCaps = false
-                textSize = 13.5f
+                textSize = 13f
                 minWidth = 0
                 minimumWidth = 0
                 setTextColor(ContextCompat.getColorStateList(context, R.color.pill_text_color))
                 setBackgroundResource(R.drawable.btn_focus_bg)
-                setPadding(dp(context, 16), 0, dp(context, 16), 0)
+                setPadding(dp(context, 13), 0, dp(context, 13), 0)
                 isFocusable = true
                 setOnFocusChangeListener { v, hasFocus ->
-                    val sc = if (hasFocus) 1.08f else 1.0f
+                    val sc = if (hasFocus) 1.06f else 1.0f
                     v.animate().scaleX(sc).scaleY(sc).setDuration(130L).start()
+                    if (hasFocus) {
+                        val targetScroll = (v.left - hsv.width / 2 + v.width / 2).coerceAtLeast(0)
+                        hsv.smoothScrollTo(targetScroll, 0)
+                    }
                 }
                 setOnClickListener {
                     dialog.dismiss()
                     onSelect(idx)
                 }
             }
-            root.addView(
+            btnRow.addView(
                 btn,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(context, 38)).apply {
-                    if (idx < speeds.lastIndex) marginEnd = dp(context, 8)
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(context, 36)).apply {
+                    if (idx < speeds.lastIndex) marginEnd = dp(context, 6)
                 }
             )
             buttons.add(btn)
@@ -638,6 +671,7 @@ object TvDarkModal {
             btn.nextFocusUpId = btn.id
             btn.nextFocusDownId = btn.id
         }
+        root.addView(hsv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         dialog.setContentView(root)
         if (onDismiss != null) {
@@ -646,17 +680,19 @@ object TvDarkModal {
         dialog.window?.let { win ->
             win.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             val params = win.attributes
+            val screenW = context.resources.displayMetrics.widthPixels
+            val margin = dp(context, 16)
+            val maxPopW = (screenW - margin * 2).coerceAtLeast(dp(context, 300))
+            root.measure(
+                View.MeasureSpec.makeMeasureSpec(maxPopW, View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            )
+            val popW = root.measuredWidth.coerceAtMost(maxPopW)
+            val popH = root.measuredHeight
+            params.width = popW
             if (anchorView != null && anchorView.isAttachedToWindow && anchorView.width > 0) {
                 val loc = IntArray(2)
                 anchorView.getLocationOnScreen(loc)
-                root.measure(
-                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-                )
-                val popW = root.measuredWidth
-                val popH = root.measuredHeight
-                val screenW = context.resources.displayMetrics.widthPixels
-                val margin = dp(context, 16)
                 val anchorCenterX = loc[0] + anchorView.width / 2
                 val targetX = (anchorCenterX - popW / 2).coerceIn(margin, (screenW - popW - margin).coerceAtLeast(margin))
                 val targetY = (loc[1] - popH - dp(context, 10)).coerceAtLeast(margin)
@@ -670,6 +706,8 @@ object TvDarkModal {
             win.attributes = params
         }
         safeShow(context, dialog)
-        buttons.getOrNull(targetIdx)?.requestFocus()
+        buttons.getOrNull(targetIdx)?.post {
+            buttons.getOrNull(targetIdx)?.requestFocus()
+        }
     }
 }

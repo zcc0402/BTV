@@ -218,13 +218,28 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/rvPlayerComments"
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1" 
-        android:clipChildren="false" 
-        android:clipToPadding="false" />
+            android:layout_weight="1">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvPlayerComments"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipChildren="false"
+                android:clipToPadding="false" />
+
+            <TextView
+                android:id="@+id/tvPlayerCommentsStatus"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:text="正在加载评论…"
+                android:textColor="@color/tv_text_secondary"
+                android:textSize="13sp"
+                android:visibility="gone" />
+        </FrameLayout>
     </LinearLayout>
 
     <!-- Custom Minimalist Cinema Bottom Progress Bar & Icon-First Quick Bar -->
@@ -1028,22 +1043,38 @@
                 android:visibility="gone" />
 
             <TextView
+                android:id="@+id/tvShelfHint"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:gravity="end"
-                android:text=""
+                android:text="↑ 返回控制栏  ·  返回键关闭"
                 android:textColor="@color/tv_text_secondary"
-                android:textSize="11sp" />
+                android:textSize="11.5sp" />
         </LinearLayout>
 
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/rvPlayerRelated"
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1"
-            android:clipToPadding="false" 
-        android:clipChildren="false" />
+            android:layout_weight="1">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvPlayerRelated"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipChildren="false"
+                android:clipToPadding="false" />
+
+            <TextView
+                android:id="@+id/tvShelfEmpty"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:text="正在加载…"
+                android:textColor="@color/tv_text_secondary"
+                android:textSize="13.5sp"
+                android:visibility="gone" />
+        </FrameLayout>
     </LinearLayout>
 
     <!-- Compact Corner Auto-Play Up-Next Bar (non-intrusive) -->

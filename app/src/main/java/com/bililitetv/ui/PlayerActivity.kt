@@ -404,7 +404,6 @@ class PlayerActivity : AppCompatActivity() {
             showCustomController()
         }
         binding.btnCtrlInteract.setOnClickListener {
-            hideCustomController()
             showInteractModal()
         }
         binding.btnCtrlComments.setOnClickListener {
@@ -443,9 +442,25 @@ class PlayerActivity : AppCompatActivity() {
         )
         quickHints.forEach { (btn, label) ->
             btn.setOnFocusChangeListener { v, hasFocus ->
+                refreshQuickBarIconAlpha()
                 if (hasFocus) {
                     lastFocusedCtrlBtnId = v.id
-                    binding.tvCtrlFocusHint.text = label
+                    scheduleQuickBarIdleHide()
+                    val dynamicLabel = when (v.id) {
+                        binding.btnCtrlDanmaku.id -> if (authStorage.danmakuEnabled) "弹幕：已开启" else "弹幕：已关闭"
+                        binding.btnCtrlSubtitle.id -> {
+                            val activeSub = subtitleManager.activeTrack
+                            when {
+                                activeSub != null -> "字幕：${activeSub.langDoc}"
+                                subtitleManager.tracks.isEmpty() -> "字幕：无可用"
+                                else -> "字幕：已关闭"
+                            }
+                        }
+                        binding.btnCtrlQuality.id -> "画质：${currentQualityLabel.ifBlank { AuthStorage.qnToLabel(currentQn) }}"
+                        binding.btnCtrlSpeed.id -> "倍速：${speedSteps.getOrElse(speedIndex) { 1.0f }}×"
+                        else -> label
+                    }
+                    binding.tvCtrlFocusHint.text = dynamicLabel
                     binding.tvCtrlFocusHint.visibility = View.VISIBLE
                     binding.tvCtrlFocusHint.post {
                         val anchorParent = binding.layoutCtrlHintAnchor
@@ -886,6 +901,10 @@ class PlayerActivity : AppCompatActivity() {
                                 currentPartIndex = bvids.indexOf(bvid).coerceAtLeast(0)
                             }
                             updateMenuLabels()
+                            if (binding.layoutRelatedShelf.visibility == View.VISIBLE) {
+                                binding.btnShelfTabEpisodes.visibility = if (cids.size > 1) View.VISIBLE else View.GONE
+                                binding.btnShelfTabUpVideos.visibility = if (upMid > 0L) View.VISIBLE else View.GONE
+                            }
                         }
                     }
                 }
@@ -1205,10 +1224,42 @@ class PlayerActivity : AppCompatActivity() {
             else -> ""
         }
         binding.btnCtrlSubtitle.text = ""
-        binding.btnCtrlSubtitle.alpha = if (subtitleManager.activeTrack != null) 1.0f else 0.55f
         binding.btnCtrlDanmaku.text = ""
-        binding.btnCtrlDanmaku.alpha = if (authStorage.danmakuEnabled) 1.0f else 0.45f
         binding.btnCtrlMore.text = ""
+        refreshQuickBarIconAlpha()
+    }
+
+    internal fun refreshQuickBarIconAlpha() {
+        binding.btnCtrlSubtitle.alpha = if (binding.btnCtrlSubtitle.hasFocus() || subtitleManager.activeTrack != null) 1.0f else 0.55f
+        binding.btnCtrlDanmaku.alpha = if (binding.btnCtrlDanmaku.hasFocus() || authStorage.danmakuEnabled) 1.0f else 0.50f
+    }
+
+    internal fun activeShelfTabButton(): View = when (shelfTabMode) {
+        1 -> if (binding.btnShelfTabEpisodes.visibility == View.VISIBLE) binding.btnShelfTabEpisodes else binding.btnShelfTabRelated
+        2 -> if (binding.btnShelfTabUpVideos.visibility == View.VISIBLE) binding.btnShelfTabUpVideos else binding.btnShelfTabRelated
+        else -> binding.btnShelfTabRelated
+    }
+
+    internal fun focusCtrlQuickBar() {
+        binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
+        setCtrlQuickBarFocusable(true)
+        val remembered = if (lastFocusedCtrlBtnId != View.NO_ID) {
+            binding.layoutCtrlQuickBar.findViewById<View>(lastFocusedCtrlBtnId)
+                ?.takeIf { it.visibility == View.VISIBLE }
+        } else null
+        when {
+            remembered != null -> remembered.requestFocus()
+            isTvChannelMode && binding.btnCtrlNextChannel.visibility == View.VISIBLE -> binding.btnCtrlNextChannel.requestFocus()
+            else -> binding.btnCtrlQuality.requestFocus()
+        }
+        scheduleQuickBarIdleHide()
+    }
+
+    internal fun scheduleQuickBarIdleHide() {
+        binding.layoutCustomController.removeCallbacks(hideQuickBarIdleRunnable)
+        if (player?.isPlaying == true && !isScrubbing && isFocusInCtrlQuickBar()) {
+            binding.layoutCustomController.postDelayed(hideQuickBarIdleRunnable, 6500L)
+        }
     }
 
     internal fun updatePlayerBackgroundFocus() {
@@ -1350,6 +1401,13 @@ class PlayerActivity : AppCompatActivity() {
     }
     internal val hideHudRunnable = Runnable { binding.layoutTopHud.visibility = View.GONE }
     internal val hideControllerRunnable = Runnable { if (!isFocusInCtrlQuickBar() && !isScrubbing) hideCustomController() }
+    internal val hideQuickBarIdleRunnable = Runnable {
+        if (player?.isPlaying == true && !isScrubbing && isCustomControllerVisible()) {
+            hideCustomController()
+            binding.layoutTopHud.removeCallbacks(hideHudRunnable)
+            binding.layoutTopHud.visibility = View.GONE
+        }
+    }
 
 
 
@@ -1375,41 +1433,131 @@ class PlayerActivity : AppCompatActivity() {
                         val delta = if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) +1 else -1
                         val fid = currentFocus?.id ?: -1
                         if (handleQuickMenuAdjust(fid, delta)) return true
+                        if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                            if (fid != binding.btnPlayerAudioOnly.id && fid != binding.btnPlayerDetail.id) {
+                                setQuickMenuVisible(false)
+                                return true
+                            }
+                        } else {
+                            if (fid != binding.btnPlayerSendDanmaku.id && fid != binding.btnPlayerMore.id) {
+                                return true
+                            }
+                        }
                     }
                 }
-            } else if (binding.layoutRelatedShelf.visibility == View.VISIBLE && event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+            } else if (binding.layoutRelatedShelf.visibility == View.VISIBLE) {
                 val fid = currentFocus?.id
-                if (fid == binding.btnShelfTabRelated.id ||
+                val isTab = fid == binding.btnShelfTabRelated.id ||
                     fid == binding.btnShelfTabEpisodes.id ||
                     fid == binding.btnShelfTabUpVideos.id
-                ) {
-                    setRelatedShelfVisible(false)
-                    return true
-                }
-            } else if (binding.layoutCommentSidebar.visibility == View.VISIBLE &&
-                (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
-            ) {
-                val f = currentFocus
-                if (f != null) {
-                    val dir = if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) View.FOCUS_LEFT else View.FOCUS_RIGHT
-                    val next = f.focusSearch(dir)
-                    var cur: View? = next
-                    var inside = false
-                    while (cur != null) {
-                        if (cur.id == binding.layoutCommentSidebar.id) { inside = true; break }
-                        cur = cur.parent as? View
+                val inRv = run {
+                    var c: View? = currentFocus
+                    var found = false
+                    while (c != null) {
+                        if (c.id == binding.rvPlayerRelated.id) { found = true; break }
+                        c = c.parent as? View
                     }
-                    if (!inside) {
-                        if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) setCommentSidebarVisible(false)
-                        return true
+                    found
+                }
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_UP -> {
+                        if (inRv) {
+                            activeShelfTabButton().requestFocus()
+                            return true
+                        }
+                        if (isTab) {
+                            setRelatedShelfVisible(false)
+                            updatePlayerEndTime()
+                            showCustomController()
+                            binding.layoutTopHud.visibility = View.VISIBLE
+                            binding.layoutTopHud.removeCallbacks(hideHudRunnable)
+                            focusCtrlQuickBar()
+                            return true
+                        }
+                    }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        if (isTab) {
+                            val lm = binding.rvPlayerRelated.layoutManager as? LinearLayoutManager
+                            val firstPos = lm?.findFirstCompletelyVisibleItemPosition()?.takeIf { it >= 0 }
+                                ?: lm?.findFirstVisibleItemPosition()?.takeIf { it >= 0 } ?: 0
+                            val target = binding.rvPlayerRelated.findViewHolderForAdapterPosition(firstPos)?.itemView
+                                ?: binding.rvPlayerRelated.findViewHolderForAdapterPosition(0)?.itemView
+                            target?.requestFocus()
+                            return true
+                        }
+                        if (inRv) return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        if (isTab && fid == binding.btnShelfTabRelated.id) return true
+                        if (inRv) {
+                            val holder = currentFocus?.let { binding.rvPlayerRelated.findContainingViewHolder(it) }
+                            if (holder == null || holder.bindingAdapterPosition <= 0) return true
+                        }
+                    }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (isTab) {
+                            val rightmostId = when {
+                                binding.btnShelfTabUpVideos.visibility == View.VISIBLE -> binding.btnShelfTabUpVideos.id
+                                binding.btnShelfTabEpisodes.visibility == View.VISIBLE -> binding.btnShelfTabEpisodes.id
+                                else -> binding.btnShelfTabRelated.id
+                            }
+                            if (fid == rightmostId) return true
+                        }
+                        if (inRv) {
+                            val holder = currentFocus?.let { binding.rvPlayerRelated.findContainingViewHolder(it) }
+                            val lastIdx = (miniRelatedAdapter.itemCount - 1).coerceAtLeast(0)
+                            if (holder != null && holder.bindingAdapterPosition >= lastIdx) return true
+                        }
                     }
                 }
-            } else if (isFocusInCtrlQuickBar() &&
-                (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
-            ) {
-                val fid = currentFocus?.id
-                if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && fid == binding.btnCtrlQuality.id) return true
-                if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && fid == binding.btnCtrlMore.id) return true
+            } else if (binding.layoutCommentSidebar.visibility == View.VISIBLE) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_UP -> {
+                        if (currentFocus?.id == binding.btnCommentSort.id) return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        val f = currentFocus
+                        if (f == null) {
+                            setCommentSidebarVisible(false)
+                            return true
+                        }
+                        val next = f.focusSearch(View.FOCUS_LEFT)
+                        var cur: View? = next
+                        var inside = false
+                        while (cur != null) {
+                            if (cur.id == binding.layoutCommentSidebar.id) { inside = true; break }
+                            cur = cur.parent as? View
+                        }
+                        if (!inside) {
+                            setCommentSidebarVisible(false)
+                            return true
+                        }
+                    }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        val f = currentFocus
+                        if (f == null) return true
+                        val next = f.focusSearch(View.FOCUS_RIGHT)
+                        var cur: View? = next
+                        var inside = false
+                        while (cur != null) {
+                            if (cur.id == binding.layoutCommentSidebar.id) { inside = true; break }
+                            cur = cur.parent as? View
+                        }
+                        if (!inside) return true
+                    }
+                }
+            } else if (isFocusInCtrlQuickBar()) {
+                scheduleQuickBarIdleHide()
+                if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    val fid = currentFocus?.id
+                    val leftmostId = if (isTvChannelMode && binding.btnCtrlNextChannel.visibility == View.VISIBLE) {
+                        binding.btnCtrlNextChannel.id
+                    } else {
+                        binding.btnCtrlQuality.id
+                    }
+                    if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && fid == leftmostId) return true
+                    if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && fid == binding.btnCtrlMore.id) return true
+                }
             }
         }
         return super.dispatchKeyEvent(event)
@@ -1583,31 +1731,18 @@ class PlayerActivity : AppCompatActivity() {
                 if (isScrubbing) {
                     commitScrubSeek()
                 }
-                if (isCustomControllerVisible()) {
-                    if (isFocusInCtrlQuickBar()) {
-                        hideCustomController()
-                        binding.layoutTopHud.removeCallbacks(hideHudRunnable)
-                        binding.layoutTopHud.visibility = View.GONE
-                        if (isTvChannelMode) shelfTabMode = 0
-                        setRelatedShelfVisible(true)
-                    } else {
-                        binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
-                        setCtrlQuickBarFocusable(true)
-                        val remembered = if (lastFocusedCtrlBtnId != View.NO_ID) {
-                            binding.layoutCtrlQuickBar.findViewById<View>(lastFocusedCtrlBtnId)
-                                ?.takeIf { it.visibility == View.VISIBLE }
-                        } else null
-                        when {
-                            remembered != null -> remembered.requestFocus()
-                            isTvChannelMode && binding.btnCtrlNextChannel.visibility == View.VISIBLE -> binding.btnCtrlNextChannel.requestFocus()
-                            else -> binding.btnCtrlQuality.requestFocus()
-                        }
-                    }
+                if (isCustomControllerVisible() && isFocusInCtrlQuickBar()) {
+                    hideCustomController()
+                    binding.layoutTopHud.removeCallbacks(hideHudRunnable)
+                    binding.layoutTopHud.visibility = View.GONE
+                    if (isTvChannelMode) shelfTabMode = 0
+                    setRelatedShelfVisible(true)
                 } else {
                     updatePlayerEndTime()
                     showCustomController()
                     binding.layoutTopHud.visibility = View.VISIBLE
-                    hideTopHudDelayed()
+                    binding.layoutTopHud.removeCallbacks(hideHudRunnable)
+                    focusCtrlQuickBar()
                 }
                 true
             }
@@ -1801,8 +1936,12 @@ class PlayerActivity : AppCompatActivity() {
     private fun togglePlayPauseNow(exo: ExoPlayer) {
         if (exo.isPlaying) {
             exo.pause()
+            updatePlayerEndTime()
             showCustomController()
             binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
+            binding.layoutCustomController.removeCallbacks(hideQuickBarIdleRunnable)
+            binding.layoutTopHud.visibility = View.VISIBLE
+            binding.layoutTopHud.removeCallbacks(hideHudRunnable)
             binding.tvCtrlPlayState.text = "▶"
             showCenterFeedback(isPlaying = false)
         } else {
@@ -1820,6 +1959,7 @@ class PlayerActivity : AppCompatActivity() {
             binding.tvCtrlPlayState.text = "❚❚"
             binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
             binding.layoutCustomController.postDelayed(hideControllerRunnable, 3600L)
+            hideTopHudDelayed()
             showCenterFeedback(isPlaying = true)
         }
     }
@@ -2051,6 +2191,7 @@ class PlayerActivity : AppCompatActivity() {
         binding.tvSponsorNotice.removeCallbacks(hideNoticeRunnable)
         binding.layoutTopHud.removeCallbacks(hideHudRunnable)
         binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
+        binding.layoutCustomController.removeCallbacks(hideQuickBarIdleRunnable)
         binding.layoutSeekPreview.removeCallbacks(hideSeekPreviewRunnable)
         partSessionGen += 1L
         loadPartJob?.cancel()
@@ -2091,6 +2232,11 @@ class PlayerActivity : AppCompatActivity() {
 
     internal fun switchToVideoInPlace(next: VideoItem) {
         reportFinalProgress()
+        relatedVideos = emptyList()
+        upMoreVideos = emptyList()
+        upMoreVideosMid = 0L
+        lastShelfRenderKey = ""
+        shelfTabMode = 0
         bvid = next.bvid
         aid = next.aid
         upMid = next.upMid

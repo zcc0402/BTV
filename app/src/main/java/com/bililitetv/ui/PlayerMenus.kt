@@ -113,25 +113,29 @@ internal fun PlayerActivity.switchQualityInPlace(targetQn: Int) {
 }
 
 internal fun PlayerActivity.showSpeedPicker() {
+    val capsuleSpeeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f, 4.0f)
+    val curSpeed = speedSteps.getOrElse(speedIndex) { 1.0f }
+    val initCapsuleIdx = capsuleSpeeds.indices.minByOrNull { kotlin.math.abs(capsuleSpeeds[it] - curSpeed) } ?: 2
     val anchor = if (isCustomControllerVisible() && binding.btnCtrlSpeed.visibility == View.VISIBLE) {
         binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
+        binding.layoutCustomController.removeCallbacks(hideQuickBarIdleRunnable)
         binding.btnCtrlSpeed
     } else null
     TvDarkModal.showSpeedCapsule(
         context = this,
-        speeds = speedSteps.toList(),
-        initialSelectedIndex = speedIndex,
+        speeds = capsuleSpeeds,
+        initialSelectedIndex = initCapsuleIdx,
         anchorView = anchor,
         onDismiss = {
             if (anchor != null && isCustomControllerVisible()) {
                 setCtrlQuickBarFocusable(true)
                 binding.btnCtrlSpeed.requestFocus()
-                showCustomController()
+                scheduleQuickBarIdleHide()
             }
         }
     ) { which ->
-        speedIndex = which
-        val speed = speedSteps[speedIndex]
+        val speed = capsuleSpeeds[which]
+        speedIndex = speedSteps.indices.minByOrNull { kotlin.math.abs(speedSteps[it] - speed) } ?: 2
         applyPlaybackSpeed(speed)
         updateMenuLabels()
         showNotice("播放倍速 ${speed}×")
@@ -253,7 +257,7 @@ internal fun PlayerActivity.showSleepTimerPicker() {
     }
 }
 
-internal fun PlayerActivity.showMorePlayerSettingsModal() {
+internal fun PlayerActivity.showMorePlayerSettingsModal(focusIndex: Int = 0) {
     val cdnCount = currentStreamInfo?.videoUrls?.size ?: 1
     val items = listOf(
         "播完行为  ·  ${authStorage.playEndModeLabel()}",
@@ -266,7 +270,7 @@ internal fun PlayerActivity.showMorePlayerSettingsModal() {
         "空降助手（跳过广告）  ·  ${if (authStorage.sponsorBlockEnabled) "开启" else "关闭"}",
         "实时参数面板  ·  ${if (showStatsOverlay) "显示" else "隐藏"}"
     )
-    TvDarkModal.showRightSheet(this, "更多播放设置", items) { which ->
+    TvDarkModal.showRightSheet(this, "更多播放设置", items, initialSelectedIndex = focusIndex) { which ->
         when (which) {
             0 -> {
                 authStorage.cyclePlayEndMode()
@@ -309,6 +313,9 @@ internal fun PlayerActivity.showMorePlayerSettingsModal() {
             }
         }
         updateMenuLabels()
+        if (which != 1 && which != 6) {
+            showMorePlayerSettingsModal(focusIndex = which)
+        }
     }
 }
 
@@ -416,7 +423,7 @@ internal suspend fun PlayerActivity.ensureAid(): Long {
 
 internal fun PlayerActivity.showInteractModal() {
     setQuickMenuVisible(false)
-    hideCustomController()
+    showNotice("正在读取互动状态…")
     lifecycleScope.launch {
         val targetAid = ensureAid()
         val st = if (targetAid > 0L) {
@@ -425,13 +432,14 @@ internal fun PlayerActivity.showInteractModal() {
             com.bililitetv.model.VideoInteractState()
         }
         if (isFinishing || isDestroyed) return@launch
+        hideCustomController()
         val actions = listOf(
-            if (st.liked) "✓ 已点赞（取消）" else "点赞",
-            if (st.coins > 0) "✓ 已投币 (${st.coins})" else "投币 (1枚)",
+            if (st.liked) "✓ 已点赞" else "点赞",
+            if (st.coins > 0) "✓ 已投币(${st.coins})" else "投币",
             "一键三连",
-            if (st.favoured) "✓ 已收藏（管理）" else "收藏",
-            if (st.inToView) "✓ 稍后再看（移出）" else "稍后再看",
-            if (st.followingUp) "✓ 已关注 UP" else "+ 关注 UP",
+            if (st.favoured) "✓ 已收藏" else "收藏",
+            if (st.inToView) "✓ 稍后再看" else "稍后再看",
+            if (st.followingUp) "✓ 已关注" else "+ 关注 UP",
             "UP 主空间"
         )
         TvDarkModal.showBottomActionDock(
@@ -571,7 +579,7 @@ internal fun PlayerActivity.showAudioTrackPicker() {
     }
 }
 
-internal fun PlayerActivity.showDanmakuSettingsModal() {
+internal fun PlayerActivity.showDanmakuSettingsModal(focusIndex: Int = 0) {
     val speedText = when {
         authStorage.danmakuSpeedFactor < 0.85f -> "慢速 (0.7x)"
         authStorage.danmakuSpeedFactor < 1.15f -> "正常 (1.0x)"
@@ -606,7 +614,7 @@ internal fun PlayerActivity.showDanmakuSettingsModal() {
         context = this,
         title = "弹幕详细设置（即时生效）",
         items = items,
-        initialSelectedIndex = 0
+        initialSelectedIndex = focusIndex
     ) { which ->
         when (which) {
             0 -> {
@@ -653,6 +661,6 @@ internal fun PlayerActivity.showDanmakuSettingsModal() {
         }
         applyDanmakuStyleFromPrefs()
         updateMenuLabels()
-        showDanmakuSettingsModal()
+        showDanmakuSettingsModal(focusIndex = which)
     }
 }

@@ -21,8 +21,10 @@ class MiniRelatedAdapter(
         setHasStableIds(true)
     }
 
-    override fun getItemId(position: Int): Long =
-        items.getOrNull(position)?.bvid?.hashCode()?.toLong() ?: position.toLong()
+    override fun getItemId(position: Int): Long {
+        val it = items.getOrNull(position) ?: return position.toLong()
+        return "${it.bvid}:${it.cid}".hashCode().toLong()
+    }
 
     fun submit(list: List<VideoItem>) {
         val oldList = items.toList()
@@ -30,7 +32,8 @@ class MiniRelatedAdapter(
             override fun getOldListSize(): Int = oldList.size
             override fun getNewListSize(): Int = list.size
             override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
-                oldList[oldItemPosition].bvid == list[newItemPosition].bvid
+                oldList[oldItemPosition].bvid == list[newItemPosition].bvid &&
+                    oldList[oldItemPosition].cid == list[newItemPosition].cid
             override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
                 oldList[oldItemPosition] == list[newItemPosition]
         })

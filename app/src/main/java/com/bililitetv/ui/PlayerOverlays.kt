@@ -79,6 +79,9 @@ internal fun PlayerActivity.setCommentSidebarVisible(visible: Boolean) {
     if (visible) closeOtherOverlays(PlayerActivity.PlayerOverlay.COMMENTS)
     else if (activeOverlay == PlayerActivity.PlayerOverlay.COMMENTS) activeOverlay = PlayerActivity.PlayerOverlay.NONE
     binding.layoutCommentSidebar.visibility = if (visible) View.VISIBLE else View.GONE
+    if (visible) {
+        binding.btnCommentSort.requestFocus()
+    }
     updatePlayerBackgroundFocus()
 }
 
@@ -88,7 +91,6 @@ internal fun PlayerActivity.toggleCommentSidebar() {
         setCommentSidebarVisible(false)
         return
     }
-    setQuickMenuVisible(false)
     setCommentSidebarVisible(true)
     loadPlayerSidebarComments(reset = true, closeIfEmpty = true)
 }
@@ -194,6 +196,7 @@ internal fun PlayerActivity.showCustomController() {
 
 internal fun PlayerActivity.hideCustomController() {
     binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
+    binding.layoutCustomController.removeCallbacks(hideQuickBarIdleRunnable)
     setCtrlQuickBarFocusable(false)
     binding.tvSubtitle.animate().translationY(0f).setDuration(180L).start()
     if (binding.layoutCustomController.visibility != View.VISIBLE) return
@@ -229,14 +232,13 @@ internal fun PlayerActivity.updateCustomControllerProgress() {
         } else {
             binding.pbCtrlProgress.setAbLoopRange(null, null)
         }
-        val showHint = binding.tvCtrlFocusHint.visibility == View.VISIBLE
-        if (!showHint && authStorage.showOnlineWatchingEnabled && onlineWatchingText.isNotBlank()) {
+        if (authStorage.showOnlineWatchingEnabled && onlineWatchingText.isNotBlank()) {
             binding.tvCtrlOnline.text = "$onlineWatchingText 人正在看"
             binding.tvCtrlOnline.visibility = View.VISIBLE
         } else {
             binding.tvCtrlOnline.visibility = View.GONE
         }
-        if (!showHint && authStorage.showChapterMarkersEnabled && chapters.isNotEmpty()) {
+        if (authStorage.showChapterMarkersEnabled && chapters.isNotEmpty()) {
             val durSec = (dur / 1000f).coerceAtLeast(1f)
             binding.pbCtrlProgress.setChapterFractions(chapters.map { it.fromSec / durSec })
             val posSec = (pos / 1000L).toInt()
@@ -313,6 +315,10 @@ internal fun PlayerActivity.loadPlayerSidebarComments(reset: Boolean = true, clo
     if (reset) {
         sidebarCommentCursor = 0
         sidebarCommentsEnd = false
+        if (sidebarCommentAdapter.itemCount == 0) {
+            binding.tvPlayerCommentsStatus.text = "正在加载评论…"
+            binding.tvPlayerCommentsStatus.visibility = View.VISIBLE
+        }
     }
     commentsLoadJob?.cancel()
     commentsLoadJob = lifecycleScope.launch {
@@ -336,11 +342,14 @@ internal fun PlayerActivity.loadPlayerSidebarComments(reset: Boolean = true, clo
         if (reset) {
             sidebarCommentAdapter.submit(items)
             if (items.isNotEmpty()) {
+                binding.tvPlayerCommentsStatus.visibility = View.GONE
                 binding.rvPlayerComments.post {
                     binding.rvPlayerComments.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
                         ?: binding.rvPlayerComments.requestFocus()
                 }
             } else {
+                binding.tvPlayerCommentsStatus.text = "暂无评论"
+                binding.tvPlayerCommentsStatus.visibility = View.VISIBLE
                 if (closeIfEmpty) setCommentSidebarVisible(false)
                 showNotice("暂无评论或评论区已关闭")
             }
@@ -386,10 +395,14 @@ internal fun PlayerActivity.setRelatedShelfVisible(visible: Boolean) {
             if (win.isNotEmpty()) (curIdx + 1).coerceAtMost(win.lastIndex).coerceAtLeast(0) else 0
         } else 0
         binding.rvPlayerRelated.post {
-            binding.rvPlayerRelated.scrollToPosition(focusIdx)
-            binding.rvPlayerRelated.findViewHolderForAdapterPosition(focusIdx)?.itemView?.requestFocus()
-                ?: binding.rvPlayerRelated.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
-                ?: binding.btnShelfTabRelated.requestFocus()
+            if (miniRelatedAdapter.itemCount > 0) {
+                binding.rvPlayerRelated.scrollToPosition(focusIdx)
+                binding.rvPlayerRelated.findViewHolderForAdapterPosition(focusIdx)?.itemView?.requestFocus()
+                    ?: binding.rvPlayerRelated.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                    ?: activeShelfTabButton().requestFocus()
+            } else {
+                activeShelfTabButton().requestFocus()
+            }
         }
     }
     updatePlayerBackgroundFocus()
@@ -429,6 +442,16 @@ internal fun PlayerActivity.refreshRelatedShelfContent() {
             }
         }
     }
+    if (targetList.isEmpty()) {
+        binding.tvShelfEmpty.text = when (shelfTabMode) {
+            2 -> if (upMoreVideosMid == upMid) "该 UP 主暂无更多视频" else "正在加载 UP 主更多视频…"
+            1 -> "当前视频仅 1 集"
+            else -> "正在加载相关推荐…"
+        }
+        binding.tvShelfEmpty.visibility = View.VISIBLE
+    } else {
+        binding.tvShelfEmpty.visibility = View.GONE
+    }
     val renderKey = "$bvid|$shelfTabMode|$currentPartIndex|${targetList.size}|${targetList.firstOrNull()?.bvid.orEmpty()}"
     if (renderKey == lastShelfRenderKey && miniRelatedAdapter.itemCount == targetList.size) {
         return
@@ -440,6 +463,13 @@ internal fun PlayerActivity.refreshRelatedShelfContent() {
 @OptIn(UnstableApi::class)
 internal fun PlayerActivity.updateUpNextCountdown(exo: ExoPlayer) {
     if (!authStorage.upNextCountdownEnabled || upNextDismissedForCurrent || isAudioOnlyMode) return
+    if (binding.layoutRelatedShelf.visibility == View.VISIBLE ||
+        binding.layoutCommentSidebar.visibility == View.VISIBLE ||
+        binding.layoutQuickMenu.visibility == View.VISIBLE ||
+        isFocusInCtrlQuickBar()
+    ) {
+        return
+    }
     if (authStorage.playEndMode != 0 && currentPartIndex + 1 >= cids.size) return
     val dur = exo.duration
     if (dur <= 15_000L || !exo.isPlaying) return
