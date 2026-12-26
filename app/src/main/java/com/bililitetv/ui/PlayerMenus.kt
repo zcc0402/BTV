@@ -61,7 +61,7 @@ internal fun PlayerActivity.showQualityPicker() {
         val mark = if (qn == currentQn) "✓ " else "   "
         "$mark${AuthStorage.qnToLabel(qn)}"
     }
-    TvDarkModal.showChoiceList(
+    TvDarkModal.showRightSheet(
         context = this,
         title = "选择画质",
         items = labels,
@@ -78,6 +78,7 @@ internal fun PlayerActivity.switchQualityInPlace(targetQn: Int) {
     val cid = cids.getOrNull(currentPartIndex) ?: return
     val epId = epIds.getOrNull(currentPartIndex) ?: 0L
     val resumeMs = (player?.currentPosition ?: 0L).coerceAtLeast(0L)
+    val wasPlaying = player?.isPlaying ?: true
     val prevQn = currentQn
     currentQn = targetQn
     cdnIndex = 0
@@ -96,7 +97,7 @@ internal fun PlayerActivity.switchQualityInPlace(targetQn: Int) {
             currentQualityLabel = streamInfo.qualityLabel
             if (streamInfo.availableQns.isNotEmpty()) availableQns = streamInfo.availableQns
             updateMenuLabels()
-            startExoPlayback(streamInfo, resumeSec = 0, resumeMsOverride = resumeMs)
+            startExoPlayback(streamInfo, resumeSec = 0, resumeMsOverride = resumeMs, autoPlay = wasPlaying)
             val msg = if (streamInfo.actualQn == targetQn) {
                 "已切换: ${streamInfo.qualityLabel}"
             } else {
@@ -112,43 +113,86 @@ internal fun PlayerActivity.switchQualityInPlace(targetQn: Int) {
 }
 
 internal fun PlayerActivity.showSpeedPicker() {
-    val labels = speedSteps.map { s ->
-        val mark = if (s == speedSteps[speedIndex]) "✓ " else "   "
-        val suffix = if (s == 1.0f) " (正常)" else ""
-        "$mark${s}x$suffix"
-    }
-    TvDarkModal.showChoiceList(
+    TvDarkModal.showSpeedCapsule(
         context = this,
-        title = "选择播放倍速",
-        items = labels,
+        speeds = speedSteps.toList(),
         initialSelectedIndex = speedIndex
     ) { which ->
         speedIndex = which
         val speed = speedSteps[speedIndex]
         applyPlaybackSpeed(speed)
         updateMenuLabels()
-        showNotice("播放倍速: ${speed}x")
+        showNotice("播放倍速 ${speed}×")
     }
 }
 
 internal fun PlayerActivity.showEpisodePicker() {
-    if (cids.size <= 1) return
-    val labels = cids.indices.map { idx ->
-        val mark = if (idx == currentPartIndex) "▶ " else "   "
-        val name = partTitles.getOrNull(idx).orEmpty().ifBlank { "第 ${idx + 1} 集" }
-        "$mark$name"
+    if (cids.size > 1) {
+        val labels = cids.indices.map { idx ->
+            val mark = if (idx == currentPartIndex) "▶ " else "   "
+            val name = partTitles.getOrNull(idx).orEmpty().ifBlank { "第 ${idx + 1} 集" }
+            "$mark$name"
+        }
+        TvDarkModal.showRightSheet(
+            context = this,
+            title = "分P / 合集队列 (${currentPartIndex + 1}/${cids.size})",
+            items = labels,
+            initialSelectedIndex = currentPartIndex,
+            subtitle = "按确定切集 · 按左键收起"
+        ) { which ->
+            if (which != currentPartIndex) {
+                currentPartIndex = which
+                binding.layoutQuickMenu.visibility = View.GONE
+                binding.layoutTopHud.visibility = View.GONE
+                loadPart(currentPartIndex, resumeSec = 0)
+            }
+        }
+        return
     }
-    TvDarkModal.showChoiceList(
+
+    if (relatedVideos.isEmpty()) {
+        showNotice("当前暂无待播视频")
+        return
+    }
+    val curTitle = binding.tvPlayerTitle.text?.toString().orEmpty().ifBlank { "当前视频" }
+    val queueItems = relatedVideos.take(24)
+    val labels = buildList<String> {
+        add("▶ 当前播放 · $curTitle")
+        queueItems.forEachIndexed { idx, v ->
+            val up = v.author.takeIf { it.isNotBlank() }?.let { "  ·  $it" }.orEmpty()
+            add("${idx + 1}. ${v.title}$up")
+        }
+    }
+    TvDarkModal.showRightSheet(
         context = this,
-        title = "选集 (${currentPartIndex + 1}/${cids.size})",
+        title = "待播队列 (${queueItems.size})",
         items = labels,
-        initialSelectedIndex = currentPartIndex
+        initialSelectedIndex = if (queueItems.isNotEmpty()) 1 else 0,
+        subtitle = "确定切播 · 菜单/长按移出队列 · 左键收起",
+        onItemRemove = { which ->
+            if (which <= 0) {
+                showNotice("当前播放的视频无法移出")
+            } else {
+                val target = queueItems.getOrNull(which - 1)
+                if (target != null) {
+                    relatedVideos = relatedVideos.filterNot { it.bvid == target.bvid }
+                    updateMenuLabels()
+                    if (binding.layoutRelatedShelf.visibility == View.VISIBLE && shelfTabMode == 0) {
+                        refreshRelatedShelfContent()
+                    }
+                    showNotice("已移出待播：${target.title.take(14)}")
+                    if (relatedVideos.isNotEmpty()) {
+                        showEpisodePicker()
+                    }
+                }
+            }
+        }
     ) { which ->
-        if (which != currentPartIndex) {
-            currentPartIndex = which
+        if (which > 0) {
+            val target = queueItems.getOrNull(which - 1) ?: return@showRightSheet
             binding.layoutQuickMenu.visibility = View.GONE
             binding.layoutTopHud.visibility = View.GONE
-            loadPart(currentPartIndex, resumeSec = 0)
+            switchToVideoInPlace(target)
         }
     }
 }
@@ -162,7 +206,7 @@ internal fun PlayerActivity.showSleepTimerPicker() {
         -1 -> 4
         else -> 0
     }
-    TvDarkModal.showChoiceList(this, "睡眠定时关闭", options, initIdx) { which ->
+    TvDarkModal.showRightSheet(this, "睡眠定时关闭", options, initIdx) { which ->
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         when (which) {
@@ -210,7 +254,7 @@ internal fun PlayerActivity.showMorePlayerSettingsModal() {
         "空降助手（跳过广告）  ·  ${if (authStorage.sponsorBlockEnabled) "开启" else "关闭"}",
         "实时参数面板  ·  ${if (showStatsOverlay) "显示" else "隐藏"}"
     )
-    TvDarkModal.showChoiceList(this, "更多播放设置", items) { which ->
+    TvDarkModal.showRightSheet(this, "更多播放设置", items) { which ->
         when (which) {
             0 -> {
                 authStorage.cyclePlayEndMode()
@@ -259,7 +303,7 @@ internal fun PlayerActivity.showMorePlayerSettingsModal() {
 internal fun PlayerActivity.showSendDanmakuModal() {
     val cid = cids.getOrNull(currentPartIndex) ?: return
     val presets = listOf("哈哈哈", "666666", "前方高能", "太强了！", "自定义输入…")
-    TvDarkModal.showChoiceList(this, "发送弹幕", presets) { which ->
+    TvDarkModal.showRightSheet(this, "发送弹幕", presets) { which ->
         if (which == presets.lastIndex) {
             TvDarkModal.showTextInput(this, "输入弹幕内容", "", "说点什么吧…", "发送") { text ->
                 sendDanmakuNow(cid, text)
@@ -275,6 +319,16 @@ internal fun PlayerActivity.sendDanmakuNow(cid: Long, text: String) {
     val posMs = player?.currentPosition ?: 0L
     lifecycleScope.launch {
         val ok = biliApi.sendDanmaku(aid, cid, text, posMs)
+        if (ok) {
+            binding.danmakuView.pushLiveDanmaku(
+                DanmakuItem(
+                    timeSec = posMs / 1000.0,
+                    mode = 1,
+                    color = 0xFFFF6699.toInt(),
+                    text = text
+                )
+            )
+        }
         showNotice(if (ok) "弹幕已发送: $text" else "发送失败或未登录")
     }
 }
@@ -291,7 +345,7 @@ internal fun PlayerActivity.showSubtitlePicker() {
         "$tag${it.langDoc}"
     } + listOf("切换字幕字号  ·  当前 ${authStorage.subtitleTextSizeSp.toInt()} sp")
     val activeIdx = tracks.indexOfFirst { it.lang == subtitleManager.activeTrack?.lang }
-    TvDarkModal.showChoiceList(
+    TvDarkModal.showRightSheet(
         context = this,
         title = "选择字幕（全局策略可在设置调整）",
         items = labels,
@@ -324,7 +378,7 @@ internal fun PlayerActivity.showSubtitlePicker() {
 internal fun PlayerActivity.showChapterPicker() {
     if (chapters.isEmpty()) return
     val labels = chapters.map { "${formatMs(it.fromSec * 1000L)}  ${it.title}" }
-    TvDarkModal.showChoiceList(
+    TvDarkModal.showRightSheet(
         context = this,
         title = "视频章节跳转",
         items = labels
@@ -397,7 +451,7 @@ internal fun PlayerActivity.showInteractModal() {
                     if (targetAid <= 0L || folders.isEmpty()) {
                         showNotice("请先登录或创建收藏夹")
                     } else {
-                        TvDarkModal.showChoiceList(
+                        TvDarkModal.showRightSheet(
                             context = this@showInteractModal,
                             title = "选择收藏夹",
                             items = folders.map { "${it.title} (${it.mediaCount})" }
@@ -458,7 +512,7 @@ internal fun PlayerActivity.showAudioTrackPicker() {
         val mark = if (idx == activeAudioTrackIndex) "✓ " else "   "
         "$mark${t.label}"
     }
-    TvDarkModal.showChoiceList(
+    TvDarkModal.showRightSheet(
         context = this,
         title = "选择音轨",
         items = labels,
@@ -468,9 +522,10 @@ internal fun PlayerActivity.showAudioTrackPicker() {
             activeAudioTrackIndex = which
             usingFallbackAudio = false
             val resumeMs = (player?.currentPosition ?: 0L).coerceAtLeast(0L)
+            val wasPlaying = player?.isPlaying ?: true
             setQuickMenuVisible(false)
             updateMenuLabels()
-            startExoPlayback(info, resumeSec = 0, resumeMsOverride = resumeMs)
+            startExoPlayback(info, resumeSec = 0, resumeMsOverride = resumeMs, autoPlay = wasPlaying)
             showNotice("已切换音轨: ${tracks[which].label}")
         }
     }
@@ -507,7 +562,7 @@ internal fun PlayerActivity.showDanmakuSettingsModal() {
         "屏蔽底部固定弹幕：${if (authStorage.danmakuBlockBottom) "已屏蔽" else "显示"}",
         "屏蔽滚动弹幕：${if (authStorage.danmakuBlockScroll) "已屏蔽" else "显示"}"
     )
-    TvDarkModal.showChoiceList(
+    TvDarkModal.showRightSheet(
         context = this,
         title = "弹幕详细设置（即时生效）",
         items = items,

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Bundle
+import androidx.activity.OnBackPressedCallback
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.KeyEvent
@@ -29,6 +30,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class SearchActivity : AppCompatActivity() {
+
+    companion object {
+        const val EXTRA_QUERY = "extra_query"
+    }
 
     private val searchTypes = listOf(
         "video" to "视频",
@@ -110,7 +115,7 @@ class SearchActivity : AppCompatActivity() {
                 }
             }
         )
-        val gridLm = TvGridLayoutManager(this, 4).apply { initialPrefetchItemCount = 8 }
+        val gridLm = TvGridLayoutManager(this, if (authStorage.largeFontModeEnabled) 3 else 4, trapHorizontalEdges = true).apply { initialPrefetchItemCount = 8 }
         binding.rvSearchResults.layoutManager = gridLm
         binding.rvSearchResults.setHasFixedSize(true)
         binding.rvSearchResults.setItemViewCacheSize(12)
@@ -166,10 +171,55 @@ class SearchActivity : AppCompatActivity() {
             }
         })
 
+        val initialQuery = intent.getStringExtra(EXTRA_QUERY)?.trim().orEmpty()
+        if (initialQuery.isNotBlank()) {
+            binding.etSearch.setText(initialQuery)
+            doSearch(initialQuery, reset = true)
+        }
         lifecycleScope.launch {
             hotWords = biliApi.fetchHotSearchWords()
-            refreshDiscoveryChips()
+            if (lastKeyword.isBlank()) refreshDiscoveryChips()
         }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val f = currentFocus
+                val inTop = f === binding.etSearch || f === binding.btnDoSearch ||
+                    f === binding.btnPhoneInput || f === binding.btnClearHistory
+                if (!inTop) {
+                    binding.rvSearchResults.scrollToPosition(0)
+                    binding.etSearch.requestFocus()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+            var cur = currentFocus
+            var itemRoot: View? = null
+            while (cur != null && cur.parent is View) {
+                if (cur.parent === binding.rvSearchResults) { itemRoot = cur; break }
+                cur = cur.parent as View
+            }
+            if (itemRoot != null) {
+                val pos = binding.rvSearchResults.getChildAdapterPosition(itemRoot)
+                if (pos in 0 until 4) {
+                    if (binding.rvHotWords.visibility == View.VISIBLE && (binding.rvHotWords.adapter?.itemCount ?: 0) > 0) {
+                        binding.rvHotWords.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                            ?: binding.etSearch.requestFocus()
+                    } else {
+                        val sel = typeAdapter.getSelectedPos().coerceIn(0, (typeAdapter.itemCount - 1).coerceAtLeast(0))
+                        binding.rvSearchTypes.findViewHolderForAdapterPosition(sel)?.itemView?.requestFocus()
+                            ?: binding.etSearch.requestFocus()
+                    }
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun currentSortOptions(): List<Pair<String, String>> = when (activeType) {
@@ -196,8 +246,34 @@ class SearchActivity : AppCompatActivity() {
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) {
                     phoneQrDialog?.dismiss()
-                    binding.etSearch.setText(query)
-                    doSearch(query, reset = true)
+                    when (val target = com.bililitetv.util.BiliPushLinkParser.parse(query)) {
+                        is com.bililitetv.util.BiliPushLinkParser.PushTarget.Video -> {
+                            TvToast.show(this, "收到手机推片，正在打开 ${target.bvid}")
+                            val cls = if (authStorage.directPlayOnClick) PlayerActivity::class.java else DetailActivity::class.java
+                            startActivity(Intent(this, cls).apply {
+                                putExtra(if (authStorage.directPlayOnClick) PlayerActivity.EXTRA_BVID else DetailActivity.EXTRA_BVID, target.bvid)
+                            })
+                        }
+                        is com.bililitetv.util.BiliPushLinkParser.PushTarget.LiveRoom -> {
+                            TvToast.show(this, "收到手机推送，正在进入直播间 ${target.roomId}")
+                            startActivity(Intent(this, LivePlayerActivity::class.java).apply {
+                                putExtra(LivePlayerActivity.EXTRA_ROOM_ID, target.roomId)
+                                putExtra(LivePlayerActivity.EXTRA_TITLE, "直播间 ${target.roomId}")
+                            })
+                        }
+                        is com.bililitetv.util.BiliPushLinkParser.PushTarget.Article -> {
+                            TvToast.show(this, "收到手机推送，正在打开专栏 ${target.cvId}")
+                            ArticleReaderDialog.show(
+                                this,
+                                biliApi,
+                                CommentLink(CommentLinkType.ARTICLE, target.cvId, target.cvId)
+                            )
+                        }
+                        is com.bililitetv.util.BiliPushLinkParser.PushTarget.SearchQuery -> {
+                            binding.etSearch.setText(target.query)
+                            doSearch(target.query, reset = true)
+                        }
+                    }
                 }
             }
         }
@@ -214,8 +290,8 @@ class SearchActivity : AppCompatActivity() {
             if (isFinishing || isDestroyed) return@launch
             phoneQrDialog = TvDarkModal.showQrPrompt(
                 context = this@SearchActivity,
-                title = "手机扫码快捷搜片",
-                subtitle = "用手机微信/浏览器扫描左侧二维码（需与电视在同一 Wi-Fi）：\n\n$url\n\n手机上打字点击发送，电视立即开始搜索！",
+                title = "手机扫码搜片 / 推片直播",
+                subtitle = "用手机微信/浏览器扫描左侧二维码（需与电视在同一 Wi-Fi）：\n\n$url\n\n支持直接粘贴 B站分享链接、BV 号或直播间链接秒推电视播放，也可输入关键词搜片！",
                 qrBitmap = qr
             ) {
                 lanSearchServer?.stop()
@@ -312,6 +388,8 @@ class SearchActivity : AppCompatActivity() {
                     putExtra(PlayerActivity.EXTRA_AID, item.aid)
                     putExtra(PlayerActivity.EXTRA_TITLE, item.title)
                     putExtra(PlayerActivity.EXTRA_AUTHOR, item.author)
+                    putExtra(PlayerActivity.EXTRA_COVER, item.coverUrl)
+                    putExtra(PlayerActivity.EXTRA_PUB_DATE_SEC, item.pubDateSec)
                 }
             )
         } else {
@@ -449,5 +527,16 @@ class SearchActivity : AppCompatActivity() {
                     }
                 }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val targetSpan = if (authStorage.largeFontModeEnabled) 3 else 4
+        val lm = binding.rvSearchResults.layoutManager as? androidx.recyclerview.widget.GridLayoutManager
+        if (lm != null && lm.spanCount != targetSpan) {
+            lm.spanCount = targetSpan
+            resultAdapter.notifyDataSetChanged()
+        }
+        resultAdapter.syncWatchProgress()
     }
 }

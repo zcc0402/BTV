@@ -38,11 +38,14 @@ class DetailActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityDetailBinding
     private lateinit var biliApi: BiliApi
+    private lateinit var tagAdapter: ChipAdapter
     private lateinit var pageAdapter: ChipAdapter
+    private var videoTags: List<String> = emptyList()
     private lateinit var relatedAdapter: VideoCardAdapter
     private lateinit var commentAdapter: CommentAdapter
 
     private var detail: VideoDetail? = null
+    private var hasLaunchedPlayer = false
     private var selectedPartIndex = 0
     private var initialProgressSec = 0
     private var commentCursor = 0
@@ -51,6 +54,11 @@ class DetailActivity : AppCompatActivity() {
     private var commentsEnd = false
     private var isLoadingComments = false
     private var commentLoadJob: kotlinx.coroutines.Job? = null
+    private val relatedSeenBvids = LinkedHashSet<String>()
+    private var lastRelatedSeedBvid = ""
+    private var isLoadingRelated = false
+    private var relatedHasMore = true
+    private var heroCollapsed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,16 +74,10 @@ class DetailActivity : AppCompatActivity() {
             return
         }
 
-        val radiusPx = 16f * resources.displayMetrics.density
-        binding.ivDetailCover.outlineProvider = object : ViewOutlineProvider() {
-            override fun getOutline(view: View, outline: Outline) {
-                outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
-            }
-        }
-        binding.ivDetailCover.clipToOutline = true
+
 
         binding.tvDetailTitle.text = intent.getStringExtra(EXTRA_TITLE).orEmpty()
-        binding.btnUpSpace.text = "UP: ${intent.getStringExtra(EXTRA_AUTHOR).orEmpty()}"
+        binding.btnUpSpace.text = intent.getStringExtra(EXTRA_AUTHOR).orEmpty()
         binding.ivDetailCover.load(com.bililitetv.util.ImageUrlOptimizer.forCardCover(intent.getStringExtra(EXTRA_COVER).orEmpty())) {
             size(640, 360)
         }
@@ -87,6 +89,20 @@ class DetailActivity : AppCompatActivity() {
     }
 
     private fun setupLists() {
+        tagAdapter = ChipAdapter { idx, _ ->
+            val tag = videoTags.getOrNull(idx).orEmpty().trim()
+            if (tag.isNotBlank()) {
+                startActivity(
+                    Intent(this, SearchActivity::class.java).apply {
+                        putExtra(SearchActivity.EXTRA_QUERY, tag)
+                    }
+                )
+            }
+        }
+        binding.rvDetailTags.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        binding.rvDetailTags.adapter = tagAdapter
+        (binding.rvDetailTags.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
+
         pageAdapter = ChipAdapter { idx, _ ->
             selectedPartIndex = idx
             pageAdapter.setSelected(idx)
@@ -97,8 +113,19 @@ class DetailActivity : AppCompatActivity() {
         binding.rvPages.adapter = pageAdapter
         (binding.rvPages.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
 
-        relatedAdapter = VideoCardAdapter(onClick = { item -> openRelated(item) })
-        binding.rvRelated.layoutManager = TvGridLayoutManager(this, 4)
+        relatedAdapter = VideoCardAdapter(
+            onClick = { item -> openRelated(item) },
+            onNearEnd = { loadMoreRelatedVideos() },
+            onItemFocused = { item ->
+                val idx = relatedAdapter.currentItems().indexOfFirst { it.bvid == item.bvid }
+                if (idx >= 4 && !heroCollapsed) {
+                    setHeroCollapsed(true)
+                } else if (idx in 0..3 && heroCollapsed) {
+                    setHeroCollapsed(false)
+                }
+            }
+        )
+        binding.rvRelated.layoutManager = TvGridLayoutManager(this, 4, trapHorizontalEdges = true)
         binding.rvRelated.setHasFixedSize(true)
         binding.rvRelated.setItemViewCacheSize(8)
         binding.rvRelated.adapter = relatedAdapter
@@ -113,6 +140,12 @@ class DetailActivity : AppCompatActivity() {
                     comment = comment,
                     onOpenReplies = { showCommentModal(comment) }
                 )
+            },
+            onImageClick = { comment ->
+                if (comment.images.isNotEmpty()) ImagePreviewDialog.show(this, comment.images)
+            },
+            onNearEnd = {
+                detail?.aid?.let { aid -> loadCommentsPage(aid, reset = false) }
             }
         )
         binding.rvComments.layoutManager = LinearLayoutManager(this)
@@ -125,7 +158,36 @@ class DetailActivity : AppCompatActivity() {
             launchPlayer(selectedPartIndex, startSec = initialProgressSec)
         }
         binding.btnPlayNow.requestFocus()
+        val actionHintPairs: List<Pair<View, () -> String>> = listOf(
+            binding.btnPlayNow to { "立即播放" },
+            binding.btnLike to { if (interactState.liked) "已点赞（点击取消）" else "点赞" },
+            binding.btnCoin to { if (interactState.coins > 0) "已投币 (${interactState.coins})" else "投币" },
+            binding.btnFav to { if (interactState.favoured) "已收藏" else "收藏" },
+            binding.btnTriple to { "一键三连" },
+            binding.btnToView to { "加入稍后再看" },
+            binding.btnOpenComments to { "查看评论区" },
+            binding.btnDetailHome to { "返回首页" }
+        )
+        actionHintPairs.forEach { (view, labelProvider) ->
+            view.setOnFocusChangeListener { v, hasFocus ->
+                val s = if (hasFocus) 1.08f else 1.0f
+                v.animate().cancel()
+                v.animate().scaleX(s).scaleY(s).setDuration(130L).start()
+                if (hasFocus) {
+                    binding.tvDetailActionHint.text = labelProvider()
+                    binding.tvDetailActionHint.visibility = View.VISIBLE
+                } else {
+                    binding.tvDetailActionHint.post {
+                        val anyFocused = actionHintPairs.any { it.first.hasFocus() }
+                        if (!anyFocused) binding.tvDetailActionHint.visibility = View.INVISIBLE
+                    }
+                }
+            }
+        }
 
+        binding.tvDetailDesc.setOnClickListener {
+            showFullDescriptionModal()
+        }
         binding.btnUpSpace.setOnClickListener {
             val d = detail ?: return@setOnClickListener
             if (d.upMid <= 0L) return@setOnClickListener
@@ -218,10 +280,7 @@ class DetailActivity : AppCompatActivity() {
                     ?: binding.rvComments.requestFocus()
             }
         }
-        binding.btnLoadMoreComments.setOnClickListener {
-            val aid = detail?.aid ?: return@setOnClickListener
-            loadCommentsPage(aid, reset = false)
-        }
+        binding.btnLoadMoreComments.visibility = View.GONE
     }
 
     private fun loadDetailData(bvid: String) {
@@ -230,10 +289,13 @@ class DetailActivity : AppCompatActivity() {
                 .onSuccess { d ->
                     detail = d
                     binding.tvDetailTitle.text = d.title
-                    binding.btnUpSpace.text = "UP: ${d.author} ›"
+                    binding.btnUpSpace.text = d.author
+                    val dateStr = if (d.pubDateSec > 0L) {
+                        java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date(d.pubDateSec * 1000L)) + "  ·  "
+                    } else ""
                     binding.tvDetailMeta.text =
-                        "播放 ${d.viewCount}  ·  弹幕 ${d.danmakuCount}  ·  赞 ${d.likeCount}"
-                    binding.tvDetailDesc.text = d.desc.ifBlank { "暂无简介" }
+                        "${dateStr}播放 ${d.viewCount}  ·  弹幕 ${d.danmakuCount}  ·  赞 ${d.likeCount}"
+                    binding.tvDetailDesc.text = if (d.desc.isBlank()) "暂无简介（按确定查看详情）" else "${d.desc.replace("\n", " ")}  ·  展开全文"
                     binding.ivDetailCover.load(com.bililitetv.util.ImageUrlOptimizer.forCardCover(d.coverUrl)) {
                         size(640, 360)
                     }
@@ -251,7 +313,24 @@ class DetailActivity : AppCompatActivity() {
                         pageAdapter.submit(d.seasonEpisodes.map { it.title }, selectedPartIndex)
                     }
 
-                    launch { relatedAdapter.submitNewList(biliApi.fetchRelatedVideos(d.bvid)) }
+                    launch {
+                        relatedSeenBvids.clear()
+                        relatedSeenBvids.add(d.bvid)
+                        relatedHasMore = true
+                        val firstBatch = biliApi.fetchRelatedVideos(d.bvid).filter { relatedSeenBvids.add(it.bvid) }
+                        lastRelatedSeedBvid = firstBatch.lastOrNull()?.bvid.orEmpty()
+                        relatedAdapter.submitNewList(firstBatch)
+                    }
+                    launch {
+                        val tags = runCatching { biliApi.fetchVideoTags(d.bvid) }.getOrDefault(emptyList())
+                        videoTags = tags
+                        if (tags.isNotEmpty()) {
+                            tagAdapter.submit(tags.map { "#$it" }, -1)
+                            binding.rvDetailTags.visibility = View.VISIBLE
+                        } else {
+                            binding.rvDetailTags.visibility = View.GONE
+                        }
+                    }
                     launch {
                         interactState = runCatching { biliApi.fetchVideoInteractState(d.aid, d.upMid) }
                             .getOrDefault(com.bililitetv.model.VideoInteractState())
@@ -289,9 +368,10 @@ class DetailActivity : AppCompatActivity() {
     }
 
     private fun updateInteractButtonsUi() {
-        binding.btnLike.text = if (interactState.liked) "✓ 已赞" else "点赞"
-        binding.btnCoin.text = if (interactState.coins > 0) "✓ 已投币" else "投币"
-        binding.btnFav.text = if (interactState.favoured) "✓ 已收藏" else "收藏"
+        binding.btnLike.isSelected = interactState.liked
+        binding.btnCoin.isSelected = interactState.coins > 0
+        binding.btnFav.isSelected = interactState.favoured
+        binding.btnTriple.isSelected = interactState.liked && interactState.coins > 0 && interactState.favoured
     }
 
     private fun loadCommentsPage(aid: Long, reset: Boolean) {
@@ -310,9 +390,28 @@ class DetailActivity : AppCompatActivity() {
                     commentCursor = res.nextCursor
                     commentsEnd = res.isEnd
                     if (reset) commentAdapter.submit(res.items) else commentAdapter.append(res.items)
-                    binding.btnLoadMoreComments.visibility = if (!commentsEnd && res.items.isNotEmpty()) View.VISIBLE else View.GONE
+                    binding.btnLoadMoreComments.visibility = View.GONE
                 }
             isLoadingComments = false
+        }
+    }
+
+    private fun loadMoreRelatedVideos() {
+        if (isLoadingRelated || !relatedHasMore || lastRelatedSeedBvid.isBlank()) return
+        isLoadingRelated = true
+        val seed = lastRelatedSeedBvid
+        lifecycleScope.launch {
+            runCatching { biliApi.fetchRelatedVideos(seed) }
+                .onSuccess { fetched ->
+                    val more = fetched.filter { relatedSeenBvids.add(it.bvid) }
+                    if (more.isEmpty()) {
+                        relatedHasMore = false
+                    } else {
+                        lastRelatedSeedBvid = more.last().bvid
+                        relatedAdapter.appendItems(more)
+                    }
+                }
+            isLoadingRelated = false
         }
     }
 
@@ -334,7 +433,7 @@ class DetailActivity : AppCompatActivity() {
                         TvToast.show(this@DetailActivity, "未找到收藏夹")
                         return@onSuccess
                     }
-                    TvDarkModal.showChoiceList(
+                    TvDarkModal.showRightSheet(
                         context = this@DetailActivity,
                         title = "选择收藏夹",
                         items = folders.map { "${it.title}  (${it.mediaCount})" }
@@ -378,6 +477,7 @@ class DetailActivity : AppCompatActivity() {
             partIndex
         }
 
+        hasLaunchedPlayer = true
         startActivity(
             Intent(this, PlayerActivity::class.java).apply {
                 putExtra(PlayerActivity.EXTRA_BVID, d?.bvid ?: intent.getStringExtra(EXTRA_BVID))
@@ -390,8 +490,178 @@ class DetailActivity : AppCompatActivity() {
                 putExtra(PlayerActivity.EXTRA_PART_TITLES, partTitles)
                 putExtra(PlayerActivity.EXTRA_PART_INDEX, resolvedIndex)
                 putExtra(PlayerActivity.EXTRA_START_SEC, startSec)
+                putExtra(PlayerActivity.EXTRA_COVER, d?.coverUrl ?: intent.getStringExtra(EXTRA_COVER))
+                putExtra(PlayerActivity.EXTRA_PUB_DATE_SEC, d?.pubDateSec ?: 0L)
             }
         )
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            val focused = currentFocus
+            val actionBtns = listOf(
+                binding.btnPlayNow, binding.btnLike, binding.btnCoin, binding.btnFav,
+                binding.btnTriple, binding.btnToView, binding.btnOpenComments, binding.btnDetailHome
+            )
+            val inActionBar = focused != null && actionBtns.any { it === focused }
+
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                if (focused === binding.btnUpSpace) {
+                    binding.tvDetailDesc.requestFocus()
+                    return true
+                }
+                if (focused === binding.tvDetailDesc) {
+                    binding.btnPlayNow.requestFocus()
+                    return true
+                }
+                if (inActionBar) {
+                    if (binding.rvDetailTags.visibility == View.VISIBLE && tagAdapter.itemCount > 0) {
+                        binding.rvDetailTags.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                            ?: binding.rvDetailTags.requestFocus()
+                        return true
+                    }
+                    if (binding.rvPages.visibility == View.VISIBLE && pageAdapter.itemCount > 0) {
+                        binding.rvPages.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                            ?: binding.rvPages.requestFocus()
+                        return true
+                    }
+                    if (relatedAdapter.itemCount > 0) {
+                        binding.rvRelated.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                            ?: binding.rvRelated.requestFocus()
+                        return true
+                    }
+                }
+                if (findRvItem(binding.rvDetailTags, focused) != null) {
+                    if (binding.rvPages.visibility == View.VISIBLE && pageAdapter.itemCount > 0) {
+                        binding.rvPages.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                            ?: binding.rvPages.requestFocus()
+                        return true
+                    }
+                    if (relatedAdapter.itemCount > 0) {
+                        binding.rvRelated.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                            ?: binding.rvRelated.requestFocus()
+                        return true
+                    }
+                }
+            }
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                if (focused === binding.tvDetailDesc) {
+                    binding.btnUpSpace.requestFocus()
+                    return true
+                }
+                if (inActionBar) {
+                    binding.tvDetailDesc.requestFocus()
+                    return true
+                }
+                if (findRvItem(binding.rvDetailTags, focused) != null) {
+                    binding.btnPlayNow.requestFocus()
+                    return true
+                }
+                val relChild = findRvItem(binding.rvRelated, focused)
+                if (relChild != null) {
+                    val pos = binding.rvRelated.getChildAdapterPosition(relChild)
+                    if (pos in 0 until 4) {
+                        if (binding.rvPages.visibility == View.VISIBLE && pageAdapter.itemCount > 0) {
+                            binding.rvPages.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                                ?: binding.btnPlayNow.requestFocus()
+                        } else if (binding.rvDetailTags.visibility == View.VISIBLE && tagAdapter.itemCount > 0) {
+                            binding.rvDetailTags.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                                ?: binding.btnPlayNow.requestFocus()
+                        } else {
+                            binding.btnPlayNow.requestFocus()
+                        }
+                        return true
+                    }
+                }
+                if (findRvItem(binding.rvPages, focused) != null) {
+                    if (binding.rvDetailTags.visibility == View.VISIBLE && tagAdapter.itemCount > 0) {
+                        binding.rvDetailTags.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                            ?: binding.btnPlayNow.requestFocus()
+                    } else {
+                        binding.btnPlayNow.requestFocus()
+                    }
+                    return true
+                }
+            }
+            if (binding.layoutDetailCommentsDrawer.visibility == View.VISIBLE &&
+                (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
+            ) {
+                val inCommentDrawer = focused != null && isDescendantOf(focused, binding.layoutDetailCommentsDrawer)
+                if (inCommentDrawer) {
+                    val next = focused?.focusSearch(
+                        if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) View.FOCUS_LEFT else View.FOCUS_RIGHT
+                    )
+                    if (next == null || !isDescendantOf(next, binding.layoutDetailCommentsDrawer)) {
+                        if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                            binding.layoutDetailCommentsDrawer.visibility = View.GONE
+                            binding.layoutDetailMain.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+                            binding.btnOpenComments.requestFocus()
+                        }
+                        return true
+                    }
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun findRvItem(rv: androidx.recyclerview.widget.RecyclerView, v: View?): View? {
+        var cur = v
+        while (cur != null && cur.parent is View) {
+            if (cur.parent === rv) return cur
+            cur = cur.parent as View
+        }
+        return null
+    }
+
+    private fun isDescendantOf(child: View, ancestor: View): Boolean {
+        var cur: View? = child
+        while (cur != null) {
+            if (cur === ancestor) return true
+            cur = cur.parent as? View
+        }
+        return false
+    }
+
+    private fun showFullDescriptionModal() {
+        val d = detail
+        val title = d?.title ?: binding.tvDetailTitle.text?.toString().orEmpty()
+        val dateStr = if ((d?.pubDateSec ?: 0L) > 0L) {
+            java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(d!!.pubDateSec * 1000L))
+        } else "未知"
+        val tagsLine = if (videoTags.isNotEmpty()) "\n\n标签：${videoTags.joinToString("  ") { "#$it" }}" else ""
+        val body = buildString {
+            append(title)
+            append("\n\n")
+            if (d != null) {
+                append("UP 主：${d.author}   ·   BV号：${d.bvid}\n")
+                append("发布时间：$dateStr\n")
+                append("播放 ${d.viewCount}   ·   弹幕 ${d.danmakuCount}   ·   点赞 ${d.likeCount}\n\n")
+            }
+            append(d?.desc?.ifBlank { "UP 主很懒，还没有填写简介。" } ?: "暂无简介")
+            append(tagsLine)
+        }
+        TvDarkModal.showMessage(
+            context = this,
+            title = "视频完整简介",
+            message = body
+        )
+    }
+
+    override fun onResume() {
+        super.onResume()
+        relatedAdapter.syncWatchProgress()
+        val cur = detail
+        if (hasLaunchedPlayer && cur != null && cur.aid > 0L) {
+            hasLaunchedPlayer = false
+            lifecycleScope.launch {
+                val st = runCatching { biliApi.fetchVideoInteractState(cur.aid, cur.upMid) }.getOrNull()
+                if (st != null) {
+                    interactState = st
+                    updateInteractButtonsUi()
+                }
+            }
+        }
     }
 
     private fun openRelated(item: VideoItem) {
@@ -413,10 +683,20 @@ class DetailActivity : AppCompatActivity() {
                     binding.layoutDetailCommentsDrawer.visibility = View.GONE
                     binding.layoutDetailMain.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
                     binding.btnOpenComments.requestFocus()
+                } else if (heroCollapsed) {
+                    setHeroCollapsed(false)
+                    binding.rvRelated.scrollToPosition(0)
+                    binding.btnPlayNow.requestFocus()
                 } else {
                     finish()
                 }
             }
         })
+    }
+
+    private fun setHeroCollapsed(collapsed: Boolean) {
+        heroCollapsed = collapsed
+        binding.layoutDetailHero.visibility = if (collapsed) View.GONE else View.VISIBLE
+        binding.layoutHeroBackdrop.visibility = if (collapsed) View.GONE else View.VISIBLE
     }
 }

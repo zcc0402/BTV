@@ -96,12 +96,21 @@ class BiliAuthApi(private val core: BiliApiCore) {
         }
     }
 
+    suspend fun refreshUserProfile() = withContext(Dispatchers.IO) {
+        if (!core.authStorage.isLoggedIn()) return@withContext
+        fetchAndSaveUserProfile()
+    }
+
     private fun fetchAndSaveUserProfile() {
         runCatching {
             core.httpClient.get("https://api.bilibili.com/x/web-interface/nav").use { resp ->
                 val data = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data") ?: return@use
                 val uname = data.optString("uname").ifBlank { "UID_${core.authStorage.dedeUserId.takeLast(4)}" }
+                val face = core.normalizeUrl(data.optString("face"))
+                val vipStatus = data.optInt("vipStatus", 0)
                 core.authStorage.userName = uname
+                if (face.isNotBlank()) core.authStorage.userFace = face
+                core.authStorage.userIsVip = (vipStatus == 1)
                 if (core.authStorage.isLoggedIn()) {
                     core.authStorage.saveAccountToList(
                         SavedAccount(

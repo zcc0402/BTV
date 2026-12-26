@@ -144,9 +144,10 @@ class DanmakuOverlayView @JvmOverloads constructor(
         val maxRows = ((height * areaRatio) / lineHeight).toInt().coerceAtLeast(3)
         rebuildRowBusyMaps(maxRows)
         val tw = textPaint.measureText(item.text)
-        val row = pickAvailableRowFast(item.mode, maxRows)
+        val durationSec = 7.5f / speedFactor
+        val candSpeed = (width + tw) / durationSec
+        val row = pickAvailableRowFast(item.mode, maxRows, candSpeed)
         if (row >= 0) {
-            val durationSec = 7.5f / speedFactor
             active.add(
                 ActiveDanmaku(
                     item = item,
@@ -202,9 +203,11 @@ class DanmakuOverlayView @JvmOverloads constructor(
                 rebuildRowBusyMaps(maxRows)
                 rowMapsBuilt = true
             }
-            val row = pickAvailableRowFast(item.mode, maxRows)
+            val tw = textPaint.measureText(item.text)
+            val candDurationSec = 7.5f / speedFactor
+            val candSpeed = if (item.mode == 4 || item.mode == 5) 0f else (width + tw) / candDurationSec
+            val row = pickAvailableRowFast(item.mode, maxRows, candSpeed)
             if (row >= 0) {
-                val tw = textPaint.measureText(item.text)
                 if (item.mode == 4 || item.mode == 5) {
                     active.add(
                         ActiveDanmaku(
@@ -275,7 +278,32 @@ class DanmakuOverlayView @JvmOverloads constructor(
         }
     }
 
-    private fun pickAvailableRowFast(mode: Int, maxRows: Int): Int {
+    private fun canFitScrollInRow(row: Int, newSpeedPxPerSec: Float): Boolean {
+        if (scrollRowBusy[row]) return false
+        val w = width.toFloat()
+        val gapPx = 28f
+        for (i in 0 until active.size) {
+            val d = active[i]
+            if (d.row != row || d.item.mode == 4 || d.item.mode == 5) continue
+            val tailX = d.x + d.textWidth + gapPx
+            if (tailX >= w) return false
+            if (newSpeedPxPerSec > d.speedPxPerSec) {
+                val distPx = (w - tailX).coerceAtLeast(0f)
+                val catchUpSec = distPx / (newSpeedPxPerSec - d.speedPxPerSec)
+                val prevExitSec = (d.x + d.textWidth) / d.speedPxPerSec.coerceAtLeast(1f)
+                if (catchUpSec < prevExitSec) return false
+            }
+        }
+        return true
+    }
+
+    private fun pickAvailableRowFast(mode: Int, maxRows: Int, newSpeedPxPerSec: Float = 0f): Int {
+        if (mode != 4 && mode != 5 && newSpeedPxPerSec > 0f) {
+            for (row in 0 until maxRows) {
+                if (canFitScrollInRow(row, newSpeedPxPerSec)) return row
+            }
+            return -1
+        }
         val arr = when (mode) {
             5 -> topRowBusy
             4 -> bottomRowBusy

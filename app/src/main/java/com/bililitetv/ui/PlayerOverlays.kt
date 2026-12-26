@@ -1,59 +1,24 @@
 package com.bililitetv.ui
 
-import android.content.Intent
-import android.content.pm.ActivityInfo
-import android.os.Build
-import android.os.Bundle
-import com.bililitetv.model.VideoItem
-import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Toast
-import coil.load
 import androidx.annotation.OptIn
-import androidx.activity.OnBackPressedCallback
-import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
-import android.media.audiofx.LoudnessEnhancer
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.PlaybackParameters
-import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.MergingMediaSource
-import androidx.media3.exoplayer.source.ProgressiveMediaSource
-import androidx.recyclerview.widget.LinearLayoutManager
-import com.bililitetv.BiliApp
-import com.bililitetv.data.AuthStorage
-import com.bililitetv.databinding.ActivityPlayerBinding
+import coil.load
+import com.bililitetv.R
 import com.bililitetv.model.CommentItem
-import com.bililitetv.model.DanmakuItem
-import com.bililitetv.model.PlayStreamInfo
-import com.bililitetv.model.SkipSegment
-import com.bililitetv.network.BiliApi
-import com.bililitetv.network.BiliHttpClient
-import com.bililitetv.network.SponsorBlockApi
-import com.bililitetv.network.WbiSigner
-import com.bililitetv.util.CrashLogger
-import androidx.media3.common.C
-import androidx.media3.ui.AspectRatioFrameLayout
-import com.bililitetv.model.VideoChapter
-import com.bililitetv.util.DanmakuFilter
-import com.bililitetv.util.PlayerStatsFormatter
-import com.bililitetv.util.SubtitleManager
-import com.bililitetv.util.VideoshotPreviewer
-import kotlinx.coroutines.Job
+import com.bililitetv.model.VideoItem
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
- * Player HUD, custom controller, seek preview, comment sidebar, related shelf, and up-next overlays.
+ * Player HUD, custom controller, progress-tracking seek preview, center feedback,
+ * comment sidebar, related shelf, and up-next overlays.
  */
 
 internal fun PlayerActivity.closeOtherOverlays(target: PlayerActivity.PlayerOverlay) {
@@ -77,14 +42,20 @@ internal fun PlayerActivity.setQuickMenuVisible(visible: Boolean) {
     binding.layoutQuickMenu.animate().cancel()
     if (visible) {
         closeOtherOverlays(PlayerActivity.PlayerOverlay.QUICK_MENU)
+        updateMenuLabels()
+        updatePlayerEndTime()
         binding.layoutQuickMenu.visibility = View.VISIBLE
         binding.layoutQuickMenu.alpha = 0f
         binding.layoutQuickMenu.translationX = 48f
         binding.layoutQuickMenu.animate().alpha(1f).translationX(0f).setDuration(180L).start()
         binding.layoutTopHud.visibility = View.VISIBLE
+        binding.layoutTopHud.removeCallbacks(hideHudRunnable)
         updatePlayerBackgroundFocus()
-        binding.btnPlayerQuality.requestFocus()
+        binding.btnQuickResize.requestFocus()
     } else {
+        if (activeOverlay == PlayerActivity.PlayerOverlay.QUICK_MENU) {
+            activeOverlay = PlayerActivity.PlayerOverlay.NONE
+        }
         binding.layoutTopHud.visibility = View.GONE
         if (binding.layoutQuickMenu.visibility == View.VISIBLE) {
             binding.layoutQuickMenu.animate()
@@ -146,8 +117,58 @@ internal fun PlayerActivity.showNotice(text: String) {
     binding.tvSponsorNotice.postDelayed(hideNoticeRunnable, 2500L)
 }
 
+internal fun PlayerActivity.showCenterFeedback(isPlaying: Boolean) {
+    val iv = binding.ivCenterStateFeedback
+    iv.animate().cancel()
+    iv.setImageResource(if (isPlaying) R.drawable.ic_tv_play else R.drawable.ic_tv_pause)
+    iv.visibility = View.VISIBLE
+    iv.alpha = 0.95f
+    iv.scaleX = 0.85f
+    iv.scaleY = 0.85f
+    iv.animate()
+        .scaleX(1.0f)
+        .scaleY(1.0f)
+        .setDuration(120L)
+        .withEndAction {
+            iv.animate()
+                .alpha(0f)
+                .setStartDelay(380L)
+                .setDuration(220L)
+                .withEndAction { iv.visibility = View.GONE }
+                .start()
+        }
+        .start()
+}
+
+internal fun PlayerActivity.updatePlayerEndTime() {
+    val exo = player
+    val dur = exo?.duration ?: 0L
+    if (dur <= 0L) {
+        binding.tvPlayerEndTime.visibility = View.GONE
+        return
+    }
+    val pos = if (isScrubbing) scrubTargetMs else (exo?.currentPosition ?: 0L).coerceAtLeast(0L)
+    val speed = speedSteps.getOrElse(speedIndex) { 1.0f }.coerceAtLeast(0.25f)
+    val remRealMs = ((dur - pos).coerceAtLeast(0L) / speed).toLong()
+    val endStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(System.currentTimeMillis() + remRealMs))
+    binding.tvPlayerEndTime.text = "预计 $endStr 播完"
+    binding.tvPlayerEndTime.visibility = View.VISIBLE
+}
+
 internal fun PlayerActivity.isCustomControllerVisible(): Boolean =
     binding.layoutCustomController.visibility == View.VISIBLE
+
+internal fun PlayerActivity.setCtrlQuickBarFocusable(focusable: Boolean) {
+    if (focusable) {
+        binding.layoutCtrlQuickBar.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+    } else {
+        if (isFocusInCtrlQuickBar()) {
+            currentFocus?.clearFocus()
+        }
+        binding.tvCtrlFocusHint.visibility = View.GONE
+        binding.layoutCtrlQuickBar.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+    }
+}
 
 internal fun PlayerActivity.showCustomController() {
     binding.pbMiniProgress.visibility = View.GONE
@@ -155,19 +176,25 @@ internal fun PlayerActivity.showCustomController() {
     binding.layoutCustomController.animate().cancel()
     binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
     if (binding.layoutCustomController.visibility != View.VISIBLE) {
+        // Keep quick bar non-focusable on passive show (OK pause/play, Left/Right seek, first Down)
+        // so Android ViewRootImpl does not auto-focus btnCtrlQuality on layout.
+        setCtrlQuickBarFocusable(false)
         binding.layoutCustomController.visibility = View.VISIBLE
         binding.layoutCustomController.alpha = 0f
         binding.layoutCustomController.animate().alpha(1f).setDuration(150L).start()
     } else {
         binding.layoutCustomController.alpha = 1f
     }
-    if (player?.isPlaying != false) {
+    binding.tvSubtitle.animate().translationY(-76f * resources.displayMetrics.density).setDuration(150L).start()
+    if (player?.isPlaying != false && !isScrubbing) {
         binding.layoutCustomController.postDelayed(hideControllerRunnable, 3600L)
     }
 }
 
 internal fun PlayerActivity.hideCustomController() {
     binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
+    setCtrlQuickBarFocusable(false)
+    binding.tvSubtitle.animate().translationY(0f).setDuration(180L).start()
     if (binding.layoutCustomController.visibility != View.VISIBLE) return
     binding.layoutCustomController.animate()
         .alpha(0f)
@@ -178,12 +205,13 @@ internal fun PlayerActivity.hideCustomController() {
 
 internal fun PlayerActivity.updateCustomControllerProgress() {
     val exo = player ?: return
-    val pos = exo.currentPosition.coerceAtLeast(0L)
+    val pos = if (isScrubbing) scrubTargetMs else exo.currentPosition.coerceAtLeast(0L)
     val dur = exo.duration.coerceAtLeast(0L)
     val buf = exo.bufferedPosition.coerceAtLeast(0L)
     binding.tvCtrlPlayState.text = if (exo.isPlaying) "❚❚" else "▶"
     binding.tvCtrlCurrentTime.text = formatMs(pos)
     binding.tvCtrlDuration.text = formatMs(dur)
+    updatePlayerEndTime()
     if (dur > 0L) {
         val prog1000 = ((pos * 1000L) / dur).toInt().coerceIn(0, 1000)
         val buf1000 = ((buf * 1000L) / dur).toInt().coerceIn(0, 1000)
@@ -192,6 +220,7 @@ internal fun PlayerActivity.updateCustomControllerProgress() {
         binding.pbMiniProgress.progress = prog1000
         binding.pbMiniProgress.secondaryProgress = buf1000
         binding.pbCtrlProgress.setSkipSegments(sponsorSegments, dur / 1000.0)
+        maybeRefreshHeatmapCurve()
         if (abLoopStartMs >= 0L && dur > 0L) {
             val sf = abLoopStartMs.toFloat() / dur.toFloat()
             val ef = if (abLoopEndMs > abLoopStartMs) abLoopEndMs.toFloat() / dur.toFloat() else null
@@ -199,13 +228,14 @@ internal fun PlayerActivity.updateCustomControllerProgress() {
         } else {
             binding.pbCtrlProgress.setAbLoopRange(null, null)
         }
-        if (authStorage.showOnlineWatchingEnabled && onlineWatchingText.isNotBlank()) {
+        val showHint = binding.tvCtrlFocusHint.visibility == View.VISIBLE
+        if (!showHint && authStorage.showOnlineWatchingEnabled && onlineWatchingText.isNotBlank()) {
             binding.tvCtrlOnline.text = "$onlineWatchingText 人正在看"
             binding.tvCtrlOnline.visibility = View.VISIBLE
         } else {
             binding.tvCtrlOnline.visibility = View.GONE
         }
-        if (authStorage.showChapterMarkersEnabled && chapters.isNotEmpty()) {
+        if (!showHint && authStorage.showChapterMarkersEnabled && chapters.isNotEmpty()) {
             val durSec = (dur / 1000f).coerceAtLeast(1f)
             binding.pbCtrlProgress.setChapterFractions(chapters.map { it.fromSec / durSec })
             val posSec = (pos / 1000L).toInt()
@@ -217,7 +247,9 @@ internal fun PlayerActivity.updateCustomControllerProgress() {
                 binding.tvCtrlChapter.visibility = View.GONE
             }
         } else {
-            binding.pbCtrlProgress.setChapterFractions(emptyList())
+            if (!authStorage.showChapterMarkersEnabled || chapters.isEmpty()) {
+                binding.pbCtrlProgress.setChapterFractions(emptyList())
+            }
             binding.tvCtrlChapter.visibility = View.GONE
         }
     } else {
@@ -229,20 +261,42 @@ internal fun PlayerActivity.updateCustomControllerProgress() {
 
 internal fun PlayerActivity.hideTopHudDelayed() {
     binding.layoutTopHud.removeCallbacks(hideHudRunnable)
-    binding.layoutTopHud.postDelayed(hideHudRunnable, 3500L)
+    binding.layoutTopHud.postDelayed(hideHudRunnable, 3800L)
 }
 
-internal fun PlayerActivity.showSeekPreview(targetMs: Long, actionLabel: String) {
-    val label = "$actionLabel → ${formatMs(targetMs)}"
+internal fun PlayerActivity.showSeekPreview(targetMs: Long, deltaLabel: String) {
+    val label = "${formatMs(targetMs)}  ($deltaLabel)"
     binding.tvSeekTime.text = label
+    val targetSec = (targetMs / 1000L).toInt()
+    val ch = chapters.lastOrNull { targetSec >= it.fromSec }
+    if (ch != null) {
+        binding.tvSeekChapter.text = ch.title
+        binding.tvSeekChapter.visibility = View.VISIBLE
+    } else {
+        binding.tvSeekChapter.visibility = View.GONE
+    }
     binding.layoutSeekPreview.visibility = View.VISIBLE
     binding.layoutSeekPreview.removeCallbacks(hideSeekPreviewRunnable)
-    binding.layoutSeekPreview.postDelayed(hideSeekPreviewRunnable, 2200L)
+    binding.layoutSeekPreview.postDelayed(hideSeekPreviewRunnable, 1600L)
+
+    // Smoothly track the progress bar thumb horizontally
+    val dur = (player?.duration ?: 0L).coerceAtLeast(1L)
+    val frac = (targetMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+    val rootW = binding.root.width
+    if (rootW > 0) {
+        val bar = binding.pbCtrlProgress
+        val barLeft = if (bar.width > 0) bar.left.toFloat() + 36f * resources.displayMetrics.density else 110f * resources.displayMetrics.density
+        val barW = if (bar.width > 0) bar.width.toFloat() else (rootW - 220f * resources.displayMetrics.density)
+        val previewW = if (binding.layoutSeekPreview.width > 0) binding.layoutSeekPreview.width.toFloat() else 224f * resources.displayMetrics.density
+        val marginPx = 28f * resources.displayMetrics.density
+        val desiredX = barLeft + barW * frac - previewW / 2f
+        binding.layoutSeekPreview.translationX = desiredX.coerceIn(marginPx, (rootW - previewW - marginPx).coerceAtLeast(marginPx))
+    }
 
     seekPreviewJob?.cancel()
     seekPreviewJob = lifecycleScope.launch {
-        delay(80L)
-        val bmp = videoshotPreviewer.getFrameAt((targetMs / 1000L).toInt())
+        delay(60L)
+        val bmp = videoshotPreviewer.getFrameAt(targetSec)
         if (bmp != null) {
             binding.ivSeekThumb.visibility = View.VISIBLE
             binding.ivSeekThumb.setImageBitmap(bmp)
@@ -312,7 +366,12 @@ internal fun PlayerActivity.hideChannelBackdrop() {
 }
 
 internal fun PlayerActivity.setRelatedShelfVisible(visible: Boolean) {
-    if (visible) binding.pbMiniProgress.visibility = View.GONE
+    if (visible) {
+        closeOtherOverlays(PlayerActivity.PlayerOverlay.RELATED)
+        binding.pbMiniProgress.visibility = View.GONE
+    } else if (activeOverlay == PlayerActivity.PlayerOverlay.RELATED) {
+        activeOverlay = PlayerActivity.PlayerOverlay.NONE
+    }
     binding.layoutRelatedShelf.visibility = if (visible) View.VISIBLE else View.GONE
     binding.btnShelfTabEpisodes.visibility = if (cids.size > 1) View.VISIBLE else View.GONE
     binding.btnShelfTabUpVideos.visibility = if (upMid > 0L) View.VISIBLE else View.GONE
@@ -359,13 +418,14 @@ internal fun PlayerActivity.refreshRelatedShelfContent() {
     }
 }
 
+@OptIn(UnstableApi::class)
 internal fun PlayerActivity.updateUpNextCountdown(exo: ExoPlayer) {
     if (!authStorage.upNextCountdownEnabled || upNextDismissedForCurrent || isAudioOnlyMode) return
     if (authStorage.playEndMode != 0 && currentPartIndex + 1 >= cids.size) return
     val dur = exo.duration
     if (dur <= 15_000L || !exo.isPlaying) return
     val remSec = ((dur - exo.currentPosition) / 1000L).toInt()
-    if (remSec in 1..5) {
+    if (remSec in 1..10) {
         if (remSec == lastUpNextSecShown) return
         lastUpNextSecShown = remSec
         val nextTitle: String
@@ -378,14 +438,15 @@ internal fun PlayerActivity.updateUpNextCountdown(exo: ExoPlayer) {
             nextTitle = rel.title
             nextCover = rel.coverUrl
         }
-        binding.tvUpNextCountdown.text = "${remSec} 秒后自动连播"
+        binding.tvUpNextCountdown.text = "${remSec} 秒后自动连播 · 按返回取消"
+        binding.pbUpNextCountdown.progress = remSec.coerceIn(0, 10)
         binding.tvUpNextTitle.text = nextTitle
         if (binding.layoutUpNextOverlay.visibility != View.VISIBLE) {
             if (nextCover.isNotBlank()) binding.ivUpNextCover.load(nextCover)
             binding.layoutUpNextOverlay.visibility = View.VISIBLE
             binding.btnUpNextNow.requestFocus()
         }
-    } else if (binding.layoutUpNextOverlay.visibility == View.VISIBLE && remSec > 6) {
+    } else if (binding.layoutUpNextOverlay.visibility == View.VISIBLE && remSec > 11) {
         hideUpNextOverlay()
     }
 }

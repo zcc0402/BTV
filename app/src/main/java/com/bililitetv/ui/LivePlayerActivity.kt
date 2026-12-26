@@ -43,6 +43,10 @@ class LivePlayerActivity : AppCompatActivity() {
         const val EXTRA_ROOM_ID = "extra_room_id"
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_UNAME = "extra_uname"
+        const val EXTRA_ROOM_IDS = "extra_room_ids"
+        const val EXTRA_ROOM_TITLES = "extra_room_titles"
+        const val EXTRA_ROOM_UNAMES = "extra_room_unames"
+        const val EXTRA_ROOM_INDEX = "extra_room_index"
     }
 
     private lateinit var binding: ActivityLivePlayerBinding
@@ -50,6 +54,10 @@ class LivePlayerActivity : AppCompatActivity() {
     private lateinit var biliApi: BiliApi
     private var player: ExoPlayer? = null
     private var roomId = 0L
+    private var roomQueueIds: LongArray = longArrayOf()
+    private var roomQueueTitles: Array<String> = emptyArray()
+    private var roomQueueUnames: Array<String> = emptyArray()
+    private var roomQueueIndex: Int = 0
     private var anchorUid = 0L
     private var anchorName = ""
     private var currentLiveQn = 10000
@@ -80,6 +88,10 @@ class LivePlayerActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         roomId = intent.getLongExtra(EXTRA_ROOM_ID, 0L)
+        roomQueueIds = intent.getLongArrayExtra(EXTRA_ROOM_IDS) ?: longArrayOf()
+        roomQueueTitles = intent.getStringArrayExtra(EXTRA_ROOM_TITLES) ?: emptyArray()
+        roomQueueUnames = intent.getStringArrayExtra(EXTRA_ROOM_UNAMES) ?: emptyArray()
+        roomQueueIndex = intent.getIntExtra(EXTRA_ROOM_INDEX, 0).coerceAtLeast(0)
         if (roomId <= 0L) {
             finish()
             return
@@ -111,9 +123,13 @@ class LivePlayerActivity : AppCompatActivity() {
             }
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY) {
+                if (playbackState == Player.STATE_BUFFERING) {
+                    binding.pbLiveLoading.visibility = View.VISIBLE
+                } else {
                     binding.pbLiveLoading.visibility = View.GONE
-                    scheduleHideHud()
+                    if (playbackState == Player.STATE_READY) {
+                        scheduleHideHud()
+                    }
                 }
             }
 
@@ -192,8 +208,11 @@ class LivePlayerActivity : AppCompatActivity() {
         liveDanmakuClient = null
         dmTickJob = lifecycleScope.launch {
             while (isActive) {
-                delay(16L)
-                binding.liveDanmakuView.updatePlayback(0.0, player?.isPlaying == true)
+                val activeRender = binding.liveDanmakuView.isDanmakuVisible && player?.isPlaying == true
+                delay(if (activeRender) 16L else 180L)
+                if (activeRender) {
+                    binding.liveDanmakuView.updatePlayback(0.0, true)
+                }
             }
         }
         liveDanmuConnectJob = lifecycleScope.launch {
@@ -348,20 +367,29 @@ class LivePlayerActivity : AppCompatActivity() {
             else -> "自适应"
         }
         val sleepLabel = if (liveSleepMinutes > 0) "${liveSleepMinutes} 分钟后关闭" else "关闭"
-        val options = listOf(
-            "切换直播画质 (当前: ${liveQnLabel(currentLiveQn)})",
-            dmLabel,
-            "切换直播线路 (线路 ${activeLineIndex + 1}/${liveStreamUrls.size.coerceAtLeast(1)})",
-            "画面比例  ·  $resizeLabel",
-            "定时关闭  ·  $sleepLabel",
-            followLabel,
-            "进入主播空间"
-        )
+        val hasChannelList = roomQueueIds.size > 1
+        val options = buildList<String> {
+            if (hasChannelList) {
+                add("切换直播间列表 (${roomQueueIndex + 1}/${roomQueueIds.size})")
+            }
+            add("切换直播画质 (当前: ${liveQnLabel(currentLiveQn)})")
+            add(dmLabel)
+            add("切换直播线路 (线路 ${activeLineIndex + 1}/${liveStreamUrls.size.coerceAtLeast(1)})")
+            add("画面比例  ·  $resizeLabel")
+            add("定时关闭  ·  $sleepLabel")
+            add(followLabel)
+            add("进入主播空间")
+        }
         TvDarkModal.showChoiceList(
             context = this,
             title = "直播间菜单",
             items = options
-        ) { which ->
+        ) { rawWhich ->
+            val which = if (hasChannelList) rawWhich - 1 else rawWhich
+            if (hasChannelList && rawWhich == 0) {
+                showLiveChannelDrawer()
+                return@showChoiceList
+            }
             when (which) {
                 0 -> showLiveQualityPicker()
                 1 -> {
@@ -451,14 +479,81 @@ class LivePlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun showLiveChannelDrawer() {
+        if (roomQueueIds.size <= 1) {
+            TvToast.show(this, "当前列表暂无其他直播间可切换")
+            return
+        }
+        val labels = roomQueueIds.indices.map { idx ->
+            val mark = if (idx == roomQueueIndex) "▶ " else "   "
+            val title = roomQueueTitles.getOrNull(idx).orEmpty().ifBlank { "直播间 ${roomQueueIds[idx]}" }
+            val uname = roomQueueUnames.getOrNull(idx).orEmpty()
+            if (uname.isNotBlank()) "$mark$title  ·  $uname" else "$mark$title"
+        }
+        TvDarkModal.showRightSheet(
+            context = this,
+            title = "直播间换台 (${roomQueueIndex + 1}/${roomQueueIds.size})",
+            items = labels,
+            initialSelectedIndex = roomQueueIndex,
+            subtitle = "按确定切台 · 按左键收起"
+        ) { which ->
+            if (which != roomQueueIndex) {
+                switchToLiveRoomIndex(which)
+            }
+        }
+    }
+
+    private fun switchToLiveRoomIndex(targetIndex: Int) {
+        if (roomQueueIds.isEmpty()) return
+        roomQueueIndex = targetIndex.coerceIn(0, roomQueueIds.lastIndex)
+        roomId = roomQueueIds[roomQueueIndex]
+        val nextTitle = roomQueueTitles.getOrNull(roomQueueIndex).orEmpty()
+        anchorName = roomQueueUnames.getOrNull(roomQueueIndex).orEmpty()
+        anchorUid = 0L
+        isRoomOffline = false
+        liveRetryCount = 0
+        binding.tvLiveTitle.text = if (anchorName.isNotBlank()) "$nextTitle  ·  $anchorName" else nextTitle
+        binding.tvLiveMeta.text = "切换直播间 (${roomQueueIndex + 1}/${roomQueueIds.size})…"
+        binding.layoutLiveHud.visibility = View.VISIBLE
+        scheduleHideHud()
+        startLiveDanmaku(authStorage.dedeUserId.toLongOrNull() ?: 0L)
+        loadLiveStream(currentLiveQn)
+    }
+
+    private fun zapLiveRoom(delta: Int) {
+        if (roomQueueIds.size <= 1) {
+            TvToast.show(this, "当前列表暂无其他直播间可切换")
+            return
+        }
+        switchToLiveRoomIndex((roomQueueIndex + delta + roomQueueIds.size) % roomQueueIds.size)
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+        if (keyCode == KeyEvent.KEYCODE_CHANNEL_UP || keyCode == KeyEvent.KEYCODE_MEDIA_NEXT) {
+            zapLiveRoom(+1)
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN || keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS) {
+            zapLiveRoom(-1)
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            if (roomQueueIds.size > 1) {
+                showLiveChannelDrawer()
+            } else {
+                binding.layoutLiveHud.visibility = View.VISIBLE
+                scheduleHideHud()
+                showLiveMenu()
+            }
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_MENU) {
             binding.layoutLiveHud.visibility = View.VISIBLE
             scheduleHideHud()
             showLiveMenu()
             return true
         }
-        if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+        if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
             if (binding.layoutLiveHud.visibility == View.VISIBLE) {
                 binding.layoutLiveHud.visibility = View.GONE
             } else {
@@ -498,14 +593,16 @@ class LivePlayerActivity : AppCompatActivity() {
                     binding.layoutLiveHud.visibility = View.GONE
                     return
                 }
-                val now = System.currentTimeMillis()
-                if (now - lastBackPressMs > 2000L) {
-                    lastBackPressMs = now
-                    TvToast.show(this@LivePlayerActivity, "再按一次返回键退出直播间")
-                } else {
-                    releaseLivePlayerSilently()
-                    finish()
+                if (authStorage.confirmBackToExit) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastBackPressMs > 2000L) {
+                        lastBackPressMs = now
+                        TvToast.show(this@LivePlayerActivity, "再按一次返回键退出直播间")
+                        return
+                    }
                 }
+                releaseLivePlayerSilently()
+                finish()
             }
         })
     }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.ViewGroup
 import android.os.Build
 import android.view.Window
@@ -446,5 +447,204 @@ object TvDarkModal {
         }
         safeShow(context, dialog)
         targetBtn?.requestFocus()
+    }
+
+    /**
+     * Non-blocking Apple tvOS frosted right-edge sheet for playback pickers
+     * (quality, episodes, subtitle, audio track, sleep timer, more settings).
+     * Leaves the left 75% of the playing video 100% bright and unobstructed.
+     */
+    fun showRightSheet(
+        context: Context,
+        title: String,
+        items: List<String>,
+        initialSelectedIndex: Int = 0,
+        subtitle: String = "",
+        onItemRemove: ((Int) -> Unit)? = null,
+        onSelect: (Int) -> Unit
+    ) {
+        if (items.isEmpty()) return
+        val dialog = Dialog(context).apply {
+            requestWindowFeature(Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        }
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.player_drawer_bg)
+            setPadding(dp(context, 18), dp(context, 20), dp(context, 18), dp(context, 20))
+        }
+        val titleTv = TextView(context).apply {
+            text = title
+            textSize = 17f
+            setTextColor(Color.WHITE)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(dp(context, 6), 0, dp(context, 6), dp(context, 14))
+        }
+        root.addView(titleTv)
+        if (subtitle.isNotBlank()) {
+            val subTv = TextView(context).apply {
+                text = subtitle
+                textSize = 11.5f
+                setTextColor(Color.parseColor("#8E8E93"))
+                setPadding(dp(context, 4), 0, dp(context, 4), dp(context, 10))
+            }
+            root.addView(subTv)
+        }
+
+        val scroll = ScrollView(context).apply {
+            isVerticalScrollBarEnabled = false
+        }
+        val listLayout = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val targetIdx = initialSelectedIndex.coerceIn(0, items.lastIndex)
+        var targetBtn: Button? = null
+        items.forEachIndexed { idx, label ->
+            val btn = Button(context).apply {
+                text = label
+                isAllCaps = false
+                textSize = 13.5f
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setTextColor(ContextCompat.getColorStateList(context, R.color.setting_row_text_color))
+                setBackgroundResource(R.drawable.setting_row_bg)
+                setPadding(dp(context, 16), dp(context, 10), dp(context, 16), dp(context, 10))
+                isFocusable = true
+                setOnClickListener {
+                    dialog.dismiss()
+                    onSelect(idx)
+                }
+                if (onItemRemove != null) {
+                    setOnLongClickListener {
+                        dialog.dismiss()
+                        onItemRemove(idx)
+                        true
+                    }
+                    setOnKeyListener { _, keyCode, event ->
+                        if (event.action == KeyEvent.ACTION_DOWN &&
+                            (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_DEL)
+                        ) {
+                            dialog.dismiss()
+                            onItemRemove(idx)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                }
+            }
+            if (idx == targetIdx) targetBtn = btn
+            listLayout.addView(
+                btn,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(context, 6)
+                }
+            )
+        }
+        scroll.addView(listLayout)
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        dialog.setContentView(root)
+        dialog.window?.let { win ->
+            win.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            val params = win.attributes
+            params.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            params.width = dp(context, 332)
+            params.height = (context.resources.displayMetrics.heightPixels - dp(context, 40)).coerceAtLeast(dp(context, 360))
+            params.x = dp(context, 16)
+            win.attributes = params
+        }
+        dialog.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                dialog.dismiss()
+                return@setOnKeyListener true
+            }
+            false
+        }
+        safeShow(context, dialog)
+        targetBtn?.let { btn ->
+            btn.post {
+                btn.requestFocus()
+                btn.parent?.requestChildFocus(btn, btn)
+            }
+        }
+    }
+
+    /**
+     * Inline floating horizontal speed capsule docked above the player progress bar.
+     * Supports Left/Right D-pad glide with zero center video obstruction.
+     */
+    fun showSpeedCapsule(
+        context: Context,
+        speeds: List<Float>,
+        initialSelectedIndex: Int = 2,
+        onSelect: (Int) -> Unit
+    ) {
+        if (speeds.isEmpty()) return
+        val dialog = Dialog(context).apply {
+            requestWindowFeature(Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        }
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.player_drawer_bg)
+            setPadding(dp(context, 14), dp(context, 10), dp(context, 14), dp(context, 10))
+        }
+        val labelTv = TextView(context).apply {
+            text = "倍速"
+            textSize = 12.5f
+            setTextColor(Color.parseColor("#8E8E93"))
+            setPadding(dp(context, 4), 0, dp(context, 10), 0)
+        }
+        root.addView(labelTv)
+
+        val targetIdx = initialSelectedIndex.coerceIn(0, speeds.lastIndex)
+        val buttons = mutableListOf<Button>()
+        speeds.forEachIndexed { idx, sp ->
+            val btn = Button(context).apply {
+                id = android.view.View.generateViewId()
+                text = "${sp}×"
+                isAllCaps = false
+                textSize = 13.5f
+                minWidth = 0
+                minimumWidth = 0
+                setTextColor(ContextCompat.getColorStateList(context, R.color.pill_text_color))
+                setBackgroundResource(R.drawable.btn_focus_bg)
+                setPadding(dp(context, 16), 0, dp(context, 16), 0)
+                isFocusable = true
+                setOnFocusChangeListener { v, hasFocus ->
+                    val sc = if (hasFocus) 1.08f else 1.0f
+                    v.animate().scaleX(sc).scaleY(sc).setDuration(130L).start()
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    onSelect(idx)
+                }
+            }
+            root.addView(
+                btn,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(context, 38)).apply {
+                    if (idx < speeds.lastIndex) marginEnd = dp(context, 8)
+                }
+            )
+            buttons.add(btn)
+        }
+        buttons.forEachIndexed { idx, btn ->
+            btn.nextFocusLeftId = buttons[(idx - 1 + buttons.size) % buttons.size].id
+            btn.nextFocusRightId = buttons[(idx + 1) % buttons.size].id
+            btn.nextFocusUpId = btn.id
+            btn.nextFocusDownId = btn.id
+        }
+
+        dialog.setContentView(root)
+        dialog.window?.let { win ->
+            win.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            val params = win.attributes
+            params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            params.y = dp(context, 96)
+            win.attributes = params
+        }
+        safeShow(context, dialog)
+        buttons.getOrNull(targetIdx)?.requestFocus()
     }
 }

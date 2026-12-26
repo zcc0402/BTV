@@ -7,14 +7,51 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 
 /**
- * TV-optimized GridLayoutManager that keeps the focused row comfortably centered
- * inside the viewport when navigating with D-pad, while skipping redundant scrolls
- * at the top/bottom edges.
+ * TV-optimized GridLayoutManager:
+ * 1. Keeps the focused row comfortably centered inside the viewport while skipping redundant edge scrolls.
+ * 2. Prevents D-pad focus escape on incomplete last rows, rapid scrolling, and (optionally) horizontal edges.
  */
 class TvGridLayoutManager(
     context: Context,
-    spanCount: Int
+    spanCount: Int,
+    private val trapHorizontalEdges: Boolean = false
 ) : GridLayoutManager(context, spanCount) {
+
+    override fun onInterceptFocusSearch(focused: View, direction: Int): View? {
+        val count = itemCount
+        if (count <= 0) return super.onInterceptFocusSearch(focused, direction)
+        val itemRoot = findContainingItemView(focused) ?: return super.onInterceptFocusSearch(focused, direction)
+        val pos = getPosition(itemRoot)
+        if (pos == RecyclerView.NO_POSITION) return super.onInterceptFocusSearch(focused, direction)
+
+        val span = spanCount.coerceAtLeast(1)
+        val col = pos % span
+
+        when (direction) {
+            View.FOCUS_LEFT -> {
+                if (trapHorizontalEdges && col == 0) return focused
+            }
+            View.FOCUS_RIGHT -> {
+                if (trapHorizontalEdges && (col == span - 1 || pos == count - 1)) return focused
+            }
+            View.FOCUS_DOWN -> {
+                val lastRowStart = ((count - 1) / span) * span
+                if (pos >= lastRowStart) {
+                    // Already on the last row: never let focus escape downward out of the grid.
+                    return focused
+                }
+                val targetPos = (pos + span).coerceAtMost(count - 1)
+                val targetView = findViewByPosition(targetPos)
+                if (targetView != null) {
+                    return targetView
+                }
+                // Next row not laid out yet during rapid D-pad hold: scroll smoothly and hold focus inside grid.
+                scrollToPosition(targetPos)
+                return focused
+            }
+        }
+        return super.onInterceptFocusSearch(focused, direction)
+    }
 
     override fun requestChildRectangleOnScreen(
         parent: RecyclerView,

@@ -2,243 +2,292 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/apple_ambient_bg">
+    android:background="#000000">
 
-    <!-- Single-layer non-nested Detail View (Comments open cleanly in right frosted drawer) -->
+    <!-- Full-Bleed Top-Right Hero Backdrop with Smooth Dark Vignette -->
+    <FrameLayout
+        android:id="@+id/layoutHeroBackdrop"
+        android:layout_width="match_parent"
+        android:layout_height="310dp"
+        android:layout_gravity="top">
+
+        <ImageView
+            android:id="@+id/ivDetailCover"
+            android:layout_width="620dp"
+            android:layout_height="match_parent"
+            android:layout_gravity="end"
+            android:contentDescription="Cover"
+            android:scaleType="centerCrop" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/hero_scrim_left" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="140dp"
+            android:layout_gravity="bottom"
+            android:background="@drawable/hero_scrim_bottom" />
+    </FrameLayout>
+
+    <!-- Main Unified Vertical Detail Content -->
     <LinearLayout
         android:id="@+id/layoutDetailMain"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
-        android:padding="28dp">
+        android:paddingStart="32dp"
+        android:paddingTop="20dp"
+        android:paddingEnd="32dp"
+        android:paddingBottom="10dp">
 
+        <!-- Unified Hero Info + Icon Action Block (auto-collapses cleanly when scrolling deep into Related) -->
         <LinearLayout
+            android:id="@+id/layoutDetailHero"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal">
+            android:orientation="vertical">
 
-            <ImageView
-                android:id="@+id/ivDetailCover"
-                android:layout_width="320dp"
-                android:layout_height="180dp"
-                android:background="@color/tv_surface"
-                android:contentDescription="Cover"
-                android:scaleType="centerCrop" />
+            <TextView
+                android:id="@+id/tvDetailTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="180dp"
+                android:ellipsize="end"
+                android:lineSpacingExtra="2dp"
+                android:maxLines="2"
+                android:textColor="@color/tv_text_primary"
+                android:textSize="22sp"
+                android:textStyle="bold" />
 
             <LinearLayout
-                android:layout_width="0dp"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="24dp"
-                android:layout_weight="1"
-                android:orientation="vertical">
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnUpSpace"
+                    android:layout_width="wrap_content"
+                    android:layout_height="30dp"
+                    android:background="@drawable/btn_focus_bg"
+                    android:drawableStart="@drawable/ic_tv_user"
+                    android:drawablePadding="6dp"
+                    android:focusable="true"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="12dp"
+                    android:text=""
+                    android:textAllCaps="false"
+                    android:textColor="@color/pill_text_color"
+                    android:textSize="12sp" />
 
                 <TextView
-                    android:id="@+id/tvDetailTitle"
-                    android:layout_width="match_parent"
+                    android:id="@+id/tvDetailMeta"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:layout_weight="1"
                     android:ellipsize="end"
-                    android:maxLines="2"
-                    android:textColor="@color/tv_text_primary"
-                    android:textSize="21sp"
-                    android:textStyle="bold" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <Button
-                        android:id="@+id/btnUpSpace"
-                        android:layout_width="wrap_content"
-                        android:layout_height="32dp"
-                        android:background="@drawable/btn_focus_bg"
-                        android:focusable="true"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
-                        android:text="UP 主页"
-                        android:textAllCaps="false"
-                        android:textColor="@color/pill_text_color"
-                        android:textSize="12sp" />
-
-                    <TextView
-                        android:id="@+id/tvDetailMeta"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="12dp"
-                        android:layout_weight="1"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:textColor="@color/tv_text_secondary"
-                        android:textSize="13sp" />
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/tvDetailDesc"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:ellipsize="end"
-                    android:maxLines="2"
+                    android:maxLines="1"
                     android:textColor="@color/tv_text_secondary"
-                    android:textSize="13sp" />
+                    android:textSize="12sp" />
+            </LinearLayout>
 
-                <HorizontalScrollView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
-                    android:clipToPadding="false"
-                    android:scrollbars="none">
+            <TextView
+                android:id="@+id/tvDetailDesc"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:layout_marginEnd="220dp"
+                android:background="@drawable/setting_row_bg"
+                android:clickable="true"
+                android:ellipsize="end"
+                android:focusable="true"
+                android:maxLines="1"
+                android:paddingStart="8dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="8dp"
+                android:paddingBottom="4dp"
+                android:textColor="@color/setting_row_text_color"
+                android:textSize="12sp" />
 
-                <LinearLayout
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageButton
+                    android:id="@+id/btnPlayNow"
+                    android:layout_width="56dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="10dp"
+                    android:background="@drawable/btn_focus_bg"
+                    android:contentDescription="立即播放"
+                    android:focusable="true"
+                    android:padding="8dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_tv_play"
+                    android:tint="@color/pill_text_color" />
+
+                <ImageButton
+                    android:id="@+id/btnLike"
+                    android:layout_width="40dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="8dp"
+                    android:background="@drawable/btn_focus_bg"
+                    android:contentDescription="点赞"
+                    android:focusable="true"
+                    android:padding="8dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_tv_thumb_up"
+                    android:tint="@color/interact_icon_tint" />
+
+                <ImageButton
+                    android:id="@+id/btnCoin"
+                    android:layout_width="40dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="8dp"
+                    android:background="@drawable/btn_focus_bg"
+                    android:contentDescription="投币"
+                    android:focusable="true"
+                    android:padding="8dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_tv_coin"
+                    android:tint="@color/interact_icon_tint" />
+
+                <ImageButton
+                    android:id="@+id/btnFav"
+                    android:layout_width="40dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="8dp"
+                    android:background="@drawable/btn_focus_bg"
+                    android:contentDescription="收藏"
+                    android:focusable="true"
+                    android:padding="8dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_tv_star"
+                    android:tint="@color/interact_icon_tint" />
+
+                <ImageButton
+                    android:id="@+id/btnTriple"
+                    android:layout_width="40dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="8dp"
+                    android:background="@drawable/btn_focus_bg"
+                    android:contentDescription="一键三连"
+                    android:focusable="true"
+                    android:padding="8dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_tv_triple"
+                    android:tint="@color/interact_icon_tint" />
+
+                <ImageButton
+                    android:id="@+id/btnToView"
+                    android:layout_width="40dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="8dp"
+                    android:background="@drawable/btn_focus_bg"
+                    android:contentDescription="稍后再看"
+                    android:focusable="true"
+                    android:padding="8dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_tv_watch_later"
+                    android:tint="@color/pill_text_color" />
+
+                <ImageButton
+                    android:id="@+id/btnOpenComments"
+                    android:layout_width="40dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="8dp"
+                    android:background="@drawable/btn_focus_bg"
+                    android:contentDescription="热门评论"
+                    android:focusable="true"
+                    android:padding="8dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_tv_comments"
+                    android:tint="@color/pill_text_color" />
+
+                <ImageButton
+                    android:id="@+id/btnDetailHome"
+                    android:layout_width="40dp"
+                    android:layout_height="36dp"
+                    android:background="@drawable/btn_focus_bg"
+                    android:contentDescription="首页"
+                    android:focusable="true"
+                    android:padding="8dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_tv_home"
+                    android:tint="@color/pill_text_color" />
+
+                <TextView
+                    android:id="@+id/tvDetailActionHint"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal">
-
-                    <Button
-                        android:id="@+id/btnPlayNow"
-                        android:layout_width="wrap_content"
-                        android:layout_height="38dp"
-                        android:layout_marginEnd="8dp"
-                        android:background="@drawable/btn_focus_bg"
-                        android:focusable="true"
-                        android:paddingStart="20dp"
-                        android:paddingEnd="20dp"
-                        android:text="▶ 立即播放"
-                        android:textAllCaps="false"
-                        android:textColor="@color/pill_text_color"
-                        android:textStyle="bold" />
-
-                    <Button
-                        android:id="@+id/btnLike"
-                        android:layout_width="wrap_content"
-                        android:layout_height="38dp"
-                        android:layout_marginEnd="8dp"
-                        android:background="@drawable/btn_focus_bg"
-                        android:focusable="true"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
-                        android:text="点赞"
-                        android:textAllCaps="false"
-                        android:textColor="@color/pill_text_color" />
-
-                    <Button
-                        android:id="@+id/btnCoin"
-                        android:layout_width="wrap_content"
-                        android:layout_height="38dp"
-                        android:layout_marginEnd="8dp"
-                        android:background="@drawable/btn_focus_bg"
-                        android:focusable="true"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
-                        android:text="投币"
-                        android:textAllCaps="false"
-                        android:textColor="@color/pill_text_color" />
-
-                    <Button
-                        android:id="@+id/btnFav"
-                        android:layout_width="wrap_content"
-                        android:layout_height="38dp"
-                        android:layout_marginEnd="8dp"
-                        android:background="@drawable/btn_focus_bg"
-                        android:focusable="true"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
-                        android:text="收藏"
-                        android:textAllCaps="false"
-                        android:textColor="@color/pill_text_color" />
-
-                    <Button
-                        android:id="@+id/btnTriple"
-                        android:layout_width="wrap_content"
-                        android:layout_height="38dp"
-                        android:layout_marginEnd="8dp"
-                        android:background="@drawable/btn_focus_bg"
-                        android:focusable="true"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
-                        android:text="一键三连"
-                        android:textAllCaps="false"
-                        android:textColor="@color/pill_text_color" />
-
-                    <Button
-                        android:id="@+id/btnToView"
-                        android:layout_width="wrap_content"
-                        android:layout_height="38dp"
-                        android:layout_marginEnd="8dp"
-                        android:background="@drawable/btn_focus_bg"
-                        android:focusable="true"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
-                        android:text="稍后再看"
-                        android:textAllCaps="false"
-                        android:textColor="@color/pill_text_color" />
-
-                    <Button
-                        android:id="@+id/btnOpenComments"
-                        android:layout_width="wrap_content"
-                        android:layout_height="38dp"
-                        android:background="@drawable/btn_focus_bg"
-                        android:focusable="true"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
-                        android:text="热门评论"
-                        android:textAllCaps="false"
-                        android:textColor="@color/pill_text_color" />
-
-                    <Button
-                        android:id="@+id/btnDetailHome"
-                        android:layout_width="wrap_content"
-                        android:layout_height="38dp"
-                        android:layout_marginStart="8dp"
-                        android:background="@drawable/btn_focus_bg"
-                        android:focusable="true"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
-                        android:text="⌂ 首页"
-                        android:textAllCaps="false"
-                        android:textColor="@color/pill_text_color" />
-                </LinearLayout>
-                </HorizontalScrollView>
+                    android:layout_marginStart="14dp"
+                    android:background="@drawable/toast_pill_bg"
+                    android:paddingStart="12dp"
+                    android:paddingTop="4dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="4dp"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:visibility="invisible" />
             </LinearLayout>
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvDetailTags"
+                android:layout_width="match_parent"
+                android:layout_height="34dp"
+                android:layout_marginTop="8dp"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/tvPagesHeader"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="分 P 选集"
+                android:textColor="@color/tv_text_primary"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvPages"
+                android:layout_width="match_parent"
+                android:layout_height="38dp"
+                android:layout_marginTop="6dp"
+                android:visibility="gone" 
+        android:clipChildren="false" 
+        android:clipToPadding="false" />
         </LinearLayout>
 
         <TextView
-            android:id="@+id/tvPagesHeader"
+            android:id="@+id/tvRelatedHeader"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="分 P 选集"
-            android:textColor="@color/tv_text_primary"
-            android:textSize="15sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
-
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/rvPages"
-            android:layout_width="match_parent"
-            android:layout_height="42dp"
-            android:layout_marginTop="8dp"
-            android:visibility="gone" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="12dp"
             android:text="相关推荐"
             android:textColor="@color/tv_text_primary"
-            android:textSize="15sp"
+            android:textSize="14sp"
             android:textStyle="bold" />
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/rvRelated"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="6dp"
             android:layout_weight="1"
             android:clipChildren="false"
-            android:clipToPadding="false" />
+            android:clipToPadding="false"
+            android:paddingBottom="24dp" />
     </LinearLayout>
 
     <!-- Apple TV Frosted Right Comment Drawer -->
@@ -288,7 +337,9 @@
             android:id="@+id/rvComments"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1" />
+            android:layout_weight="1" 
+        android:clipChildren="false" 
+        android:clipToPadding="false" />
 
         <Button
             android:id="@+id/btnLoadMoreComments"

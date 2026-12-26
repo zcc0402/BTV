@@ -114,6 +114,24 @@ class BiliApiCore(
         val mem = obj.optJSONObject("member")
         val rawFace = mem?.optString("avatar").orEmpty()
         val faceUrl = if (rawFace.startsWith("http://")) "https://" + rawFace.removePrefix("http://") else rawFace
+        val vipObj = mem?.optJSONObject("vip")
+        val isVip = (vipObj?.optInt("vipStatus", 0) ?: 0) == 1
+        val vipLabel = if (isVip) {
+            vipObj?.optJSONObject("label")?.optString("text").orEmpty().ifBlank { "大会员" }
+        } else ""
+        val ipLoc = obj.optJSONObject("reply_control")?.optString("location").orEmpty().trim()
+        val emoteMap = mutableMapOf<String, String>()
+        val emoteObj = contentObj?.optJSONObject("emote")
+        if (emoteObj != null) {
+            val keys = emoteObj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val eUrl = normalizeUrl(emoteObj.optJSONObject(key)?.optString("url").orEmpty())
+                if (key.isNotBlank() && eUrl.isNotBlank()) {
+                    emoteMap[key] = eUrl
+                }
+            }
+        }
         val msg = contentObj?.optString("message").orEmpty()
         return CommentItem(
             rpid = obj.optLong("rpid", 0L),
@@ -129,7 +147,11 @@ class BiliApiCore(
             mid = mem?.optString("mid")?.toLongOrNull() ?: obj.optLong("mid", 0L),
             avatar = faceUrl,
             level = mem?.optJSONObject("level_info")?.optInt("current_level", 0) ?: 0,
-            links = com.bililitetv.util.CommentLinkParser.parse(msg, contentObj?.optJSONObject("jump_url"))
+            links = com.bililitetv.util.CommentLinkParser.parse(msg, contentObj?.optJSONObject("jump_url")),
+            isVip = isVip,
+            vipLabel = vipLabel,
+            ipLocation = ipLoc,
+            emotes = emoteMap
         )
     }
 

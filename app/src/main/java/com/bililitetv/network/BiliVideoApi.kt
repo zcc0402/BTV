@@ -92,9 +92,28 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                 likeCount = stat?.optLong("like", 0L) ?: 0L,
                 pages = pages,
                 seasonTitle = data.optJSONObject("ugc_season")?.optString("title").orEmpty(),
-                seasonEpisodes = core.parseUgcSeasonEpisodes(data.optJSONObject("ugc_season"))
+                seasonEpisodes = core.parseUgcSeasonEpisodes(data.optJSONObject("ugc_season")),
+                pubDateSec = data.optLong("pubdate", 0L),
+                upAvatarUrl = core.normalizeUrl(data.optJSONObject("owner")?.optString("face").orEmpty())
             )
         }
+    }
+
+    suspend fun fetchVideoTags(bvid: String): List<String> = withContext(Dispatchers.IO) {
+        if (bvid.isBlank()) return@withContext emptyList()
+        runCatching {
+            val url = "https://api.bilibili.com/x/web-interface/view/detail/tag?bvid=$bvid"
+            core.httpClient.get(url).use { resp ->
+                val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("data") ?: return@use emptyList()
+                val out = LinkedHashSet<String>()
+                for (i in 0 until arr.length()) {
+                    val name = arr.optJSONObject(i)?.optString("tag_name").orEmpty().trim()
+                    if (name.isNotBlank()) out.add(name)
+                    if (out.size >= 12) break
+                }
+                out.toList()
+            }
+        }.getOrDefault(emptyList())
     }
 
     suspend fun fetchRelatedVideos(bvid: String): List<VideoItem> = withContext(Dispatchers.IO) {
@@ -103,7 +122,7 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
             core.httpClient.get(url).use { resp ->
                 val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("data") ?: return@use emptyList()
                 val out = mutableListOf<VideoItem>()
-                for (i in 0 until arr.length().coerceAtMost(12)) {
+                for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val rbvid = obj.optString("bvid")
                     if (rbvid.isBlank()) continue

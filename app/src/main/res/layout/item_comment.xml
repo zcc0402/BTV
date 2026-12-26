@@ -15,7 +15,7 @@
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
-        <!-- Focusable Circular User Avatar (iOS Profile Trigger) -->
+        <!-- Focusable Circular User Avatar -->
         <FrameLayout
             android:id="@+id/layoutCommentAvatar"
             android:layout_width="34dp"
@@ -49,21 +49,44 @@
             android:layout_weight="1"
             android:orientation="vertical">
 
-            <TextView
-                android:id="@+id/tvCommentAuthor"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textColor="@color/tv_text_primary"
-                android:textSize="13sp"
-                android:textStyle="bold" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tvCommentAuthor"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvCommentVipBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/vip_badge_bg"
+                    android:paddingStart="5dp"
+                    android:paddingTop="1dp"
+                    android:paddingEnd="5dp"
+                    android:paddingBottom="1dp"
+                    android:text="大会员"
+                    android:textColor="#FFFB7299"
+                    android:textSize="10sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/tvCommentLikes"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="1dp"
+                android:layout_marginTop="2dp"
                 android:textColor="@color/tv_text_secondary"
                 android:textSize="11.5sp" />
         </LinearLayout>
@@ -91,20 +114,25 @@
         android:textSize="12sp"
         android:visibility="gone" />
 
+    <!-- Directly Focusable & Clickable Image Thumbnail -> Press OK to view fullscreen -->
     <LinearLayout
         android:id="@+id/layoutCommentImages"
-        android:layout_width="match_parent"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginStart="44dp"
         android:layout_marginTop="8dp"
+        android:background="@drawable/comment_thumb_focus_bg"
+        android:clickable="true"
+        android:focusable="true"
         android:gravity="center_vertical"
         android:orientation="horizontal"
+        android:padding="5dp"
         android:visibility="gone">
 
         <ImageView
             android:id="@+id/ivCommentThumb"
-            android:layout_width="96dp"
-            android:layout_height="58dp"
+            android:layout_width="104dp"
+            android:layout_height="62dp"
             android:background="#FF1C1C1E"
             android:contentDescription="Comment Image"
             android:scaleType="centerCrop" />
@@ -114,6 +142,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="10dp"
+            android:layout_marginEnd="6dp"
             android:textColor="@color/tv_text_secondary"
             android:textSize="12sp" />
     </LinearLayout>
@@ -162,7 +191,6 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="5dp"
             android:textColor="@color/tv_text_secondary"
-            android:textSize="11.5sp"
-            android:textStyle="bold" />
+            android:textSize="11.5sp" />
     </LinearLayout>
 </LinearLayout>

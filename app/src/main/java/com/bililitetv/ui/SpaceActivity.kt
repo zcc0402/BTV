@@ -2,6 +2,8 @@ package com.bililitetv.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
+import androidx.activity.OnBackPressedCallback
 import android.view.View
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
@@ -83,7 +85,7 @@ class SpaceActivity : AppCompatActivity() {
             onLongClick = { item -> handleItemClick(item, directPlay = false) },
             onNearEnd = { loadPage(reset = false) }
         )
-        val gridLm = TvGridLayoutManager(this, 4).apply { initialPrefetchItemCount = 8 }
+        val gridLm = TvGridLayoutManager(this, if (authStorage.largeFontModeEnabled) 3 else 4, trapHorizontalEdges = true).apply { initialPrefetchItemCount = 8 }
         binding.rvUpVideos.layoutManager = gridLm
         binding.rvUpVideos.setHasFixedSize(true)
         binding.rvUpVideos.setItemViewCacheSize(12)
@@ -153,6 +155,48 @@ class SpaceActivity : AppCompatActivity() {
             }
         }
         loadPage(reset = true)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                var cur = currentFocus
+                var itemRoot: View? = null
+                while (cur != null && cur.parent is View) {
+                    if (cur.parent === binding.rvUpVideos) { itemRoot = cur; break }
+                    cur = cur.parent as View
+                }
+                val pos = if (itemRoot != null) binding.rvUpVideos.getChildAdapterPosition(itemRoot) else -1
+                if (pos >= 4) {
+                    binding.rvUpVideos.scrollToPosition(0)
+                    binding.rvUpVideos.post {
+                        binding.rvUpVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                            ?: binding.btnFollowUp.requestFocus()
+                    }
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+            var cur = currentFocus
+            var itemRoot: View? = null
+            while (cur != null && cur.parent is View) {
+                if (cur.parent === binding.rvUpVideos) { itemRoot = cur; break }
+                cur = cur.parent as View
+            }
+            if (itemRoot != null) {
+                val pos = binding.rvUpVideos.getChildAdapterPosition(itemRoot)
+                if (pos in 0 until 4 && tabAdapter.itemCount > 0) {
+                    val sel = tabAdapter.getSelectedPos().coerceIn(0, tabAdapter.itemCount - 1)
+                    binding.rvSpaceTabs.findViewHolderForAdapterPosition(sel)?.itemView?.requestFocus()
+                        ?: binding.btnFollowUp.requestFocus()
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun handleItemClick(item: VideoItem, directPlay: Boolean) {
@@ -184,6 +228,8 @@ class SpaceActivity : AppCompatActivity() {
                     putExtra(PlayerActivity.EXTRA_AID, item.aid)
                     putExtra(PlayerActivity.EXTRA_TITLE, item.title)
                     putExtra(PlayerActivity.EXTRA_AUTHOR, item.author)
+                    putExtra(PlayerActivity.EXTRA_COVER, item.coverUrl)
+                    putExtra(PlayerActivity.EXTRA_PUB_DATE_SEC, item.pubDateSec)
                 }
             )
         } else {
@@ -259,5 +305,16 @@ class SpaceActivity : AppCompatActivity() {
             }
             isLoading = false
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val targetSpan = if (BiliApp.authStorage.largeFontModeEnabled) 3 else 4
+        val lm = binding.rvUpVideos.layoutManager as? androidx.recyclerview.widget.GridLayoutManager
+        if (lm != null && lm.spanCount != targetSpan) {
+            lm.spanCount = targetSpan
+            adapter.notifyDataSetChanged()
+        }
+        adapter.syncWatchProgress()
     }
 }

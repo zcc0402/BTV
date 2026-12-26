@@ -187,11 +187,16 @@ class BiliFeedApi(private val core: BiliApiCore) {
         }.getOrDefault(emptyList())
     }
 
-    suspend fun fetchDynamicVideos(offset: String = "", hostMid: Long = 0L): DynamicFeedResult =
+    suspend fun fetchDynamicVideos(
+        offset: String = "",
+        hostMid: Long = 0L,
+        filterType: String = "video"
+    ): DynamicFeedResult =
         withContext(Dispatchers.IO) {
             val offsetParam = if (offset.isNotBlank()) "&offset=$offset" else ""
             val hostParam = if (hostMid > 0L) "&host_mid=$hostMid" else ""
-            val url = "https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all?type=all&features=itemOpusStyle$hostParam$offsetParam"
+            val apiType = if (filterType == "video") "video" else "all"
+            val url = "https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all?type=$apiType&features=itemOpusStyle$hostParam$offsetParam"
             core.httpClient.get(url).use { resp ->
                 val root = JSONObject(resp.body?.string().orEmpty())
                 core.inspectRiskCode(root)
@@ -268,7 +273,12 @@ class BiliFeedApi(private val core: BiliApiCore) {
                         )
                     }
                 }
-                DynamicFeedResult(out, nextOffset)
+                val filtered = when (filterType) {
+                "video" -> out.filter { !it.bvid.startsWith("opus_") }
+                "opus" -> out.filter { it.bvid.startsWith("opus_") }
+                else -> out
+            }
+            DynamicFeedResult(filtered, nextOffset)
             }
         }
 

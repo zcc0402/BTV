@@ -14,7 +14,8 @@ data class VideoItem(
     val seasonId: Long = 0L,
     val upMid: Long = 0L,
     val avatarUrl: String = "",
-    val recommendReason: String = ""
+    val recommendReason: String = "",
+    val pubDateSec: Long = 0L
 )
 
 data class VideoPage(
@@ -38,7 +39,9 @@ data class VideoDetail(
     val likeCount: Long,
     val pages: List<VideoPage>,
     val seasonTitle: String = "",
-    val seasonEpisodes: List<BangumiEpisode> = emptyList()
+    val seasonEpisodes: List<BangumiEpisode> = emptyList(),
+    val pubDateSec: Long = 0L,
+    val upAvatarUrl: String = ""
 )
 
 data class CommentImage(
@@ -96,7 +99,11 @@ data class CommentItem(
     val mid: Long = 0L,
     val avatar: String = "",
     val level: Int = 0,
-    val links: List<CommentLink> = emptyList()
+    val links: List<CommentLink> = emptyList(),
+    val isVip: Boolean = false,
+    val vipLabel: String = "",
+    val ipLocation: String = "",
+    val emotes: Map<String, String> = emptyMap()
 )
 
 data class CommentPageResult(

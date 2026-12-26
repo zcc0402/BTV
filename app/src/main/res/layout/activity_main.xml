@@ -99,16 +99,30 @@
                 android:textSize="14sp" />
 
             <TextView
-                android:id="@+id/navMedia"
+                android:id="@+id/navBangumi"
                 android:layout_width="wrap_content"
                 android:layout_height="34dp"
                 android:background="@drawable/apple_pill_item_bg"
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
-                android:text="番剧直播"
+                android:paddingStart="15dp"
+                android:paddingEnd="15dp"
+                android:text="番剧"
+                android:textColor="@color/pill_text_color"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/navLive"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:background="@drawable/apple_pill_item_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingStart="15dp"
+                android:paddingEnd="15dp"
+                android:text="直播"
                 android:textColor="@color/pill_text_color"
                 android:textSize="14sp" />
 
@@ -132,52 +146,61 @@
             android:layout_height="1dp"
             android:layout_weight="1" />
 
-        <TextView
+        <ImageButton
             android:id="@+id/navSearch"
-            android:layout_width="wrap_content"
+            android:layout_width="38dp"
             android:layout_height="36dp"
             android:layout_marginEnd="8dp"
             android:background="@drawable/btn_focus_bg"
             android:clickable="true"
+            android:contentDescription="搜索"
             android:focusable="true"
-            android:gravity="center"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
-            android:text="搜索"
-            android:textColor="@color/pill_text_color"
-            android:textSize="13sp" />
+            android:padding="8dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_tv_search"
+            android:tint="@color/pill_text_color" />
 
-        <TextView
+        <ImageButton
             android:id="@+id/navSettings"
-            android:layout_width="wrap_content"
+            android:layout_width="38dp"
             android:layout_height="36dp"
             android:layout_marginEnd="8dp"
             android:background="@drawable/btn_focus_bg"
             android:clickable="true"
+            android:contentDescription="设置"
             android:focusable="true"
-            android:gravity="center"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
-            android:text="设置"
-            android:textColor="@color/pill_text_color"
-            android:textSize="13sp" />
+            android:padding="8dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_tv_settings"
+            android:tint="@color/pill_text_color" />
 
-        <TextView
+        <FrameLayout
             android:id="@+id/navAccount"
-            android:layout_width="wrap_content"
+            android:layout_width="36dp"
             android:layout_height="36dp"
             android:background="@drawable/btn_focus_bg"
             android:clickable="true"
-            android:ellipsize="end"
+            android:contentDescription="账号"
             android:focusable="true"
-            android:gravity="center"
-            android:maxWidth="104dp"
-            android:maxLines="1"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
-            android:text="账号"
-            android:textColor="@color/pill_text_color"
-            android:textSize="13sp" />
+            android:padding="2dp">
+
+            <ImageView
+                android:id="@+id/ivMainUserAvatar"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="User Avatar"
+                android:scaleType="centerCrop"
+                android:visibility="gone" />
+
+            <ImageView
+                android:id="@+id/ivMainAccountIcon"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:layout_gravity="center"
+                android:contentDescription="账号图标"
+                android:src="@drawable/ic_tv_user"
+                android:tint="@color/pill_text_color" />
+        </FrameLayout>
 
         <TextClock
             android:id="@+id/tvMainClock"
@@ -198,7 +221,9 @@
         android:layout_width="match_parent"
         android:layout_height="40dp"
         android:layout_marginTop="10dp"
-        android:visibility="gone" />
+        android:visibility="gone" 
+        android:clipChildren="false" 
+        android:clipToPadding="false" />
 
     <!-- Main 4-Column Apple TV Borderless Grid -->
     <FrameLayout
@@ -293,21 +318,20 @@
                 android:textSize="13sp"
                 android:visibility="gone" />
         </LinearLayout>
-        <Button
+        <ImageButton
             android:id="@+id/btnUndoRefresh"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
+            android:layout_width="38dp"
+            android:layout_height="36dp"
             android:layout_gravity="bottom|end"
             android:layout_marginEnd="14dp"
             android:layout_marginBottom="10dp"
             android:background="@drawable/btn_focus_bg"
+            android:contentDescription="回溯上次刷新"
             android:focusable="true"
-            android:paddingStart="16dp"
-            android:paddingEnd="16dp"
-            android:text="回溯上次刷新"
-            android:textAllCaps="false"
-            android:textColor="@color/pill_text_color"
-            android:textSize="12sp"
+            android:padding="8dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_tv_undo"
+            android:tint="@color/pill_text_color"
             android:visibility="gone" />
     </FrameLayout>
 

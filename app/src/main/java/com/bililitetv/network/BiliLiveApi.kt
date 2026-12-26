@@ -52,41 +52,71 @@ class BiliLiveApi(private val core: BiliApiCore) {
 
     suspend fun fetchLiveRooms(followedOnly: Boolean, page: Int = 1): List<VideoItem> =
         withContext(Dispatchers.IO) {
-            val url = if (followedOnly) {
-                "https://api.live.bilibili.com/xlive/web-ucenter/user/following?page=$page&page_size=20"
-            } else {
-                "https://api.live.bilibili.com/xlive/web-interface/v1/second/getUserRecommend?platform=web&page_size=20&page=$page"
+            if (followedOnly) {
+                val url = "https://api.live.bilibili.com/xlive/web-ucenter/user/following?page=$page&page_size=20"
+                return@withContext parseLiveListUrl(url, followedOnly = true)
             }
-            core.httpClient.get(url).use { resp ->
-                val root = JSONObject(resp.body?.string().orEmpty())
-                val arr = root.optJSONObject("data")?.optJSONArray("list") ?: return@withContext emptyList()
-                val out = mutableListOf<VideoItem>()
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    if (followedOnly && obj.optInt("live_status", 1) != 1) continue
-                    val roomId = obj.optLong("roomid", 0L).takeIf { it > 0L }
-                        ?: obj.optLong("room_id", 0L)
-                    if (roomId <= 0L) continue
-                    val cover = obj.optString("cover").ifBlank { obj.optString("user_cover") }.ifBlank { obj.optString("system_cover") }.ifBlank { obj.optString("face") }
-                    out.add(
-                        VideoItem(
-                            bvid = "LIVE_$roomId",
-                            aid = 0L,
-                            cid = 0L,
-                            title = "[直播] ${obj.optString("title")}",
-                            coverUrl = core.normalizeUrl(cover),
-                            author = obj.optString("uname"),
-                            durationSec = 0,
-                            viewCount = obj.optLong("online", 0L),
-                            roomId = roomId,
-                            upMid = obj.optLong("uid", 0L),
-                            avatarUrl = core.normalizeUrl(obj.optString("face"))
-                        )
+            val signedQuery = runCatching {
+                core.wbiSigner.signParams(
+                    mapOf(
+                        "platform" to "web",
+                        "parent_area_id" to "0",
+                        "area_id" to "0",
+                        "sort_type" to "online",
+                        "page" to page.toString()
                     )
+                )
+            }.getOrNull()
+            val candidates = buildList<String> {
+                if (!signedQuery.isNullOrBlank()) {
+                    add("https://api.live.bilibili.com/xlive/web-interface/v1/second/getList?$signedQuery")
                 }
-                out
+                add("https://api.live.bilibili.com/xlive/web-interface/v1/second/getList?platform=web&parent_area_id=2&area_id=0&sort_type=online&page=$page")
+                add("https://api.live.bilibili.com/xlive/web-interface/v1/second/getList?platform=web&parent_area_id=1&area_id=0&sort_type=online&page=$page")
+                add("https://api.live.bilibili.com/xlive/web-interface/v1/second/getUserRecommend?platform=web&page_size=20&page=$page")
             }
+            for (u in candidates) {
+                val list = runCatching { parseLiveListUrl(u, followedOnly = false) }.getOrDefault(emptyList())
+                if (list.isNotEmpty()) return@withContext list
+            }
+            emptyList()
         }
+
+    private fun parseLiveListUrl(url: String, followedOnly: Boolean): List<VideoItem> {
+        core.httpClient.get(url).use { resp ->
+            val root = JSONObject(resp.body?.string().orEmpty())
+            val data = root.optJSONObject("data") ?: return emptyList()
+            val arr = data.optJSONArray("list") ?: return emptyList()
+            val out = mutableListOf<VideoItem>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                if (followedOnly && obj.optInt("live_status", 1) != 1) continue
+                val roomId = obj.optLong("roomid", 0L).takeIf { it > 0L }
+                    ?: obj.optLong("room_id", 0L)
+                if (roomId <= 0L) continue
+                val cover = obj.optString("cover")
+                    .ifBlank { obj.optString("user_cover") }
+                    .ifBlank { obj.optString("system_cover") }
+                    .ifBlank { obj.optString("face") }
+                out.add(
+                    VideoItem(
+                        bvid = "LIVE_$roomId",
+                        aid = 0L,
+                        cid = 0L,
+                        title = "[直播] ${obj.optString("title")}",
+                        coverUrl = core.normalizeUrl(cover),
+                        author = obj.optString("uname"),
+                        durationSec = 0,
+                        viewCount = obj.optLong("online", 0L),
+                        roomId = roomId,
+                        upMid = obj.optLong("uid", 0L),
+                        avatarUrl = core.normalizeUrl(obj.optString("face"))
+                    )
+                )
+            }
+            return out
+        }
+    }
 
     suspend fun fetchLiveHlsUrl(roomId: Long): String = withContext(Dispatchers.IO) {
         val url = "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo" +

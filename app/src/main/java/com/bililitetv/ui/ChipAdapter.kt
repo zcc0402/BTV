@@ -30,6 +30,8 @@ class ChipAdapter(
         notifyDataSetChanged()
     }
 
+    fun getSelectedPos(): Int = selectedPos
+
     fun setSelected(pos: Int) {
         if (pos == selectedPos) return
         val prev = selectedPos

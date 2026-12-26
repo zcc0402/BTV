@@ -2,34 +2,44 @@ package com.bililitetv.ui
 
 import android.app.Dialog
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
+import android.view.KeyEvent
+import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import android.view.Window
-import android.widget.Button
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import coil.load
+import coil.transform.CircleCropTransformation
 import com.bililitetv.R
-import android.graphics.Bitmap
+import com.bililitetv.databinding.ItemCommentBinding
 import com.bililitetv.model.CommentItem
 import com.bililitetv.model.CommentLink
 import com.bililitetv.model.CommentLinkType
+import com.bililitetv.network.BiliApi
+import com.bililitetv.util.CommentEmoteRenderer
+import com.bililitetv.util.ImageUrlOptimizer
+import com.bililitetv.util.TimeFormat
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
-import com.bililitetv.network.BiliApi
-import com.bililitetv.util.TimeFormat
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
- * Dedicated TV-friendly nested sub-replies ("楼中楼") reader dialog.
- * Replaces deep plain-text alert popups with a smooth focusable RecyclerView + pagination.
+ * Apple tvOS Right-Edge Sub-Reply ("楼中楼") Sheet.
+ * - Root comment + compact icon actions (赞 / 主页 / 扫码) is Item 0 inside the RecyclerView,
+ *   so scrolling down to read sub-replies naturally scrolls the root comment off screen!
+ * - Comment images are directly focusable & clickable (zero separate "查看图片" button).
  */
 object CommentThreadDialog {
 
@@ -43,6 +53,8 @@ object CommentThreadDialog {
         rootComment: CommentItem,
         onSeekSec: ((Int) -> Unit)? = null
     ) {
+        if (activity.isFinishing || activity.isDestroyed) return
+
         val dialog = Dialog(activity).apply {
             requestWindowFeature(Window.FEATURE_NO_TITLE)
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -51,140 +63,26 @@ object CommentThreadDialog {
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundResource(R.drawable.player_drawer_bg)
-            setPadding(dp(activity, 22), dp(activity, 18), dp(activity, 22), dp(activity, 18))
-            minimumWidth = dp(activity, 560)
+            setPadding(dp(activity, 18), dp(activity, 18), dp(activity, 18), dp(activity, 14))
         }
 
-        val headerRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
+        // Slim header title only (no pinned root card, no pinned 4-button bar!)
         val titleTv = TextView(activity).apply {
-            text = "全部回复 (${rootComment.replyCount})"
-            textSize = 17f
-            setTextColor(Color.parseColor("#FFFFFF"))
+            text = if (rootComment.replyCount > 0) "全部回复 (${rootComment.replyCount})" else "评论详情"
+            textSize = 16.5f
+            setTextColor(Color.WHITE)
             setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(dp(activity, 4), 0, dp(activity, 4), dp(activity, 12))
         }
-        val hintTv = TextView(activity).apply {
-            text = ""
-            textSize = 12f
-            setTextColor(Color.parseColor("#8E8E93"))
-        }
-        headerRow.addView(titleTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        headerRow.addView(hintTv)
-        root.addView(headerRow)
-
-        // Root comment highlight card
-        val rootCard = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundResource(R.drawable.comment_sub_box_bg)
-            setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10))
-        }
-        val rootMeta = TextView(activity).apply {
-            val timeStr = TimeFormat.relativeTime(rootComment.ctimeSec).let { if (it.isNotBlank()) " · $it" else "" }
-            text = "${rootComment.author}  ·  赞 ${rootComment.likes}$timeStr"
-            textSize = 13f
-            setTextColor(Color.parseColor("#FF375F"))
-            setTypeface(null, android.graphics.Typeface.BOLD)
-        }
-        val rootBody = TextView(activity).apply {
-            text = rootComment.content
-            textSize = 13.5f
-            setLineSpacing(4f, 1f)
-            setTextColor(Color.parseColor("#F2F2F7"))
-            setPadding(0, dp(activity, 4), 0, 0)
-        }
-        rootCard.addView(rootMeta)
-        rootCard.addView(rootBody)
-        root.addView(
-            rootCard,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(activity, 10)
-            }
-        )
-
-        // Action pills row
-        val actionRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            setPadding(0, dp(activity, 10), 0, dp(activity, 10))
-        }
-        val btnLike = makeActionBtn(activity, "点赞主评") {
-            activity.lifecycleScope.launch {
-                val ok = biliApi.likeComment(aid, rootComment.rpid)
-                TvToast.show(activity, if (ok) "评论点赞成功" else "请先登录")
-            }
-        }
-        actionRow.addView(btnLike, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 36)).apply {
-            marginEnd = dp(activity, 10)
-        })
-        if (rootComment.images.isNotEmpty()) {
-            val btnImages = makeActionBtn(activity, "查看图片 (${rootComment.images.size}张)") {
-                ImagePreviewDialog.show(activity, rootComment.images)
-            }
-            actionRow.addView(btnImages, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 36)).apply {
-                marginEnd = dp(activity, 10)
-            })
-        }
-        if (rootComment.links.isNotEmpty()) {
-            val linkLabel = if (rootComment.links.size == 1) rootComment.links.first().label else "相关链接 (${rootComment.links.size})"
-            val btnLinks = makeActionBtn(activity, linkLabel) {
-                if (rootComment.links.size == 1) {
-                    dialog.dismiss()
-                    openCommentLink(activity, biliApi, rootComment.links.first(), onSeekSec)
-                } else {
-                    showCommentLinksDock(activity, biliApi, rootComment.links, onSeekSec) { dialog.dismiss() }
-                }
-            }
-            actionRow.addView(btnLinks, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 36)).apply {
-                marginEnd = dp(activity, 10)
-            })
-        }
-        if (rootComment.mid > 0L) {
-            val btnProfile = makeActionBtn(activity, "TA 的主页") {
-                dialog.dismiss()
-                activity.startActivity(
-                    Intent(activity, SpaceActivity::class.java).apply {
-                        putExtra(SpaceActivity.EXTRA_MID, rootComment.mid)
-                        putExtra(SpaceActivity.EXTRA_NAME, rootComment.author)
-                    }
-                )
-            }
-            actionRow.addView(btnProfile, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 36)).apply {
-                marginEnd = dp(activity, 10)
-            })
-        }
-        val btnQrReply = makeActionBtn(activity, "扫码回复") {
-            val replyUrl = "https://www.bilibili.com/video/av$aid#reply${rootComment.rpid}"
-            TvDarkModal.showQrPrompt(
-                context = activity,
-                title = "手机扫码回复 @${rootComment.author}",
-                subtitle = "手机扫码直达该条评论并回复：\n\n$replyUrl",
-                qrBitmap = renderLinkQr(replyUrl, 300)
-            )
-        }
-        actionRow.addView(btnQrReply, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 36)).apply {
-            marginEnd = dp(activity, 10)
-        })
-        val btnClose = makeActionBtn(activity, "关闭") { dialog.dismiss() }
-        actionRow.addView(btnClose, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 36)))
-        root.addView(actionRow)
-
-        val statusTv = TextView(activity).apply {
-            text = if (rootComment.replyCount > 0) "加载中…" else "暂无回复"
-            textSize = 12.5f
-            setTextColor(Color.parseColor("#8E8E93"))
-            setPadding(0, dp(activity, 4), 0, dp(activity, 6))
-        }
-        root.addView(statusTv)
+        root.addView(titleTv)
 
         var currentPage = 1
         var isLoading = false
         var noMore = rootComment.replyCount <= 0
-        var loadJob: kotlinx.coroutines.Job? = null
+        var loadJob: Job? = null
         dialog.setOnDismissListener { loadJob?.cancel() }
 
-        lateinit var subAdapter: CommentAdapter
+        lateinit var threadAdapter: ThreadRecyclerAdapter
         fun loadPage(reset: Boolean) {
             if (isLoading || noMore) return
             isLoading = true
@@ -194,62 +92,352 @@ object CommentThreadDialog {
                 isLoading = false
                 if (list.isEmpty()) {
                     noMore = true
-                    if (reset) statusTv.text = "暂无更多回复"
                 } else {
-                    statusTv.text = "共 ${rootComment.replyCount} 条回复"
-                    if (reset) subAdapter.submit(list) else subAdapter.append(list)
+                    if (reset) threadAdapter.submitReplies(list) else threadAdapter.appendReplies(list)
                     currentPage += 1
                     if (list.size < 15) noMore = true
                 }
             }
         }
 
-        subAdapter = CommentAdapter(
-            onCommentClick = { sub ->
+        threadAdapter = ThreadRecyclerAdapter(
+            activity = activity,
+            rootComment = rootComment,
+            onLikeRoot = {
+                activity.lifecycleScope.launch {
+                    val ok = biliApi.likeComment(aid, rootComment.rpid)
+                    TvToast.show(activity, if (ok) "评论点赞成功" else "请先登录")
+                }
+            },
+            onProfileRoot = {
+                if (rootComment.mid > 0L) {
+                    dialog.dismiss()
+                    activity.startActivity(
+                        Intent(activity, SpaceActivity::class.java).apply {
+                            putExtra(SpaceActivity.EXTRA_MID, rootComment.mid)
+                            putExtra(SpaceActivity.EXTRA_NAME, rootComment.author)
+                        }
+                    )
+                }
+            },
+            onQrReplyRoot = {
+                val replyUrl = "https://www.bilibili.com/video/av$aid#reply${rootComment.rpid}"
+                TvDarkModal.showQrPrompt(
+                    context = activity,
+                    title = "手机扫码回复 @${rootComment.author}",
+                    subtitle = "手机扫码直达该条评论并回复：\n\n$replyUrl",
+                    qrBitmap = renderLinkQr(replyUrl, 300)
+                )
+            },
+            onLinkClick = { link ->
+                dialog.dismiss()
+                openCommentLink(activity, biliApi, link, onSeekSec)
+            },
+            onSubClick = { sub ->
                 activity.lifecycleScope.launch {
                     val ok = biliApi.likeComment(aid, sub.rpid)
                     TvToast.show(activity, if (ok) "已赞 ${sub.author} 的回复" else "请先登录")
                 }
             },
-            onAvatarClick = { sub ->
-                showCommenterActionDock(activity, biliApi, aid, sub)
+            onAvatarClick = { item ->
+                showCommenterActionDock(activity, biliApi, aid, item)
+            },
+            onImageClick = { item ->
+                if (item.images.isNotEmpty()) ImagePreviewDialog.show(activity, item.images)
             },
             onNearEnd = { loadPage(reset = false) }
         )
 
         val rv = RecyclerView(activity).apply {
             layoutManager = LinearLayoutManager(activity)
-            adapter = subAdapter
+            adapter = threadAdapter
+            (itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
         }
-        root.addView(rv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 270)))
+        root.addView(rv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         dialog.setContentView(root)
-        val act = activity as? android.app.Activity
-        if (act != null && (act.isFinishing || act.isDestroyed)) return
-        runCatching { dialog.show() }
+        dialog.window?.let { win ->
+            val params = win.attributes
+            params.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            params.width = dp(activity, 460)
+            params.height = (activity.resources.displayMetrics.heightPixels - dp(activity, 32)).coerceAtLeast(dp(activity, 420))
+            params.x = dp(activity, 16)
+            params.dimAmount = 0.25f
+            win.attributes = params
+        }
 
+        runCatching { dialog.show() }
         if (rootComment.previewReplies.isNotEmpty()) {
-            subAdapter.submit(rootComment.previewReplies)
+            threadAdapter.submitReplies(rootComment.previewReplies)
         }
         if (rootComment.replyCount > 0) {
             loadPage(reset = true)
-            rv.post { rv.requestFocus() }
-        } else {
-            btnLike.requestFocus()
+        }
+        dialog.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                val f = dialog.currentFocus
+                val next = f?.focusSearch(View.FOCUS_LEFT)
+                if (next == null) {
+                    dialog.dismiss()
+                    return@setOnKeyListener true
+                }
+            }
+            false
+        }
+        rv.post {
+            val startPos = if (threadAdapter.itemCount > 1) 1 else 0
+            rv.findViewHolderForAdapterPosition(startPos)?.itemView?.requestFocus() ?: rv.requestFocus()
         }
     }
 
-    private fun makeActionBtn(activity: AppCompatActivity, label: String, onClick: () -> Unit): Button =
-        Button(activity).apply {
-            text = label
-            isAllCaps = false
-            textSize = 12.5f
-            setTextColor(ContextCompat.getColorStateList(activity, R.color.pill_text_color))
-            setBackgroundResource(R.drawable.btn_focus_bg)
-            setPadding(dp(activity, 14), 0, dp(activity, 14), 0)
-            isFocusable = true
-            setOnClickListener { onClick() }
+    private class ThreadRecyclerAdapter(
+        private val activity: AppCompatActivity,
+        private val rootComment: CommentItem,
+        private val onLikeRoot: () -> Unit,
+        private val onProfileRoot: () -> Unit,
+        private val onQrReplyRoot: () -> Unit,
+        private val onLinkClick: (CommentLink) -> Unit,
+        private val onSubClick: (CommentItem) -> Unit,
+        private val onAvatarClick: (CommentItem) -> Unit,
+        private val onImageClick: (CommentItem) -> Unit,
+        private val onNearEnd: () -> Unit
+    ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+
+        companion object {
+            private const val TYPE_ROOT = 0
+            private const val TYPE_REPLY = 1
+            private val VIP_PINK = Color.parseColor("#FFFB7299")
+            private val NORMAL_AUTHOR = Color.parseColor("#FFF5F5F7")
         }
+
+        private val replies = mutableListOf<CommentItem>()
+
+        init {
+            setHasStableIds(true)
+        }
+
+        override fun getItemId(position: Int): Long =
+            if (position == 0) 0L else replies.getOrNull(position - 1)?.rpid ?: position.toLong()
+
+        fun submitReplies(list: List<CommentItem>) {
+            replies.clear()
+            replies.addAll(list)
+            notifyDataSetChanged()
+        }
+
+        fun appendReplies(more: List<CommentItem>) {
+            val existing = replies.mapTo(HashSet()) { it.rpid }
+            val unique = more.filter { it.rpid == 0L || existing.add(it.rpid) }
+            if (unique.isEmpty()) return
+            val start = replies.size + 1
+            replies.addAll(unique)
+            notifyItemRangeInserted(start, unique.size)
+        }
+
+        override fun getItemViewType(position: Int): Int = if (position == 0) TYPE_ROOT else TYPE_REPLY
+
+        override fun getItemCount(): Int = 1 + replies.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+            return if (viewType == TYPE_ROOT) {
+                RootHolder(buildRootHeaderView(parent))
+            } else {
+                val b = ItemCommentBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+                ReplyHolder(b)
+            }
+        }
+
+        private fun dp(v: Int): Int = (v * activity.resources.displayMetrics.density).toInt()
+
+        private fun makeIconBtn(iconRes: Int, desc: String, onClick: () -> Unit): ImageButton =
+            ImageButton(activity).apply {
+                setImageResource(iconRes)
+                contentDescription = desc
+                setBackgroundResource(R.drawable.ctrl_quick_pill_bg)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                setPadding(dp(7), dp(7), dp(7), dp(7))
+                isFocusable = true
+                setOnClickListener { onClick() }
+            }
+
+        private fun buildRootHeaderView(parent: ViewGroup): View {
+            val wrap = LinearLayout(parent.context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(12) }
+            }
+
+            val card = LinearLayout(parent.context).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.comment_sub_box_bg)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            }
+
+            // Top row: author + VIP + compact icon-only actions (赞 / 主页 / 扫码)
+            val topRow = LinearLayout(parent.context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val authorTv = TextView(parent.context).apply {
+                val vipStr = if (rootComment.isVip) " · ${rootComment.vipLabel.ifBlank { "大会员" }}" else ""
+                text = "${rootComment.author}$vipStr"
+                textSize = 13.5f
+                setTextColor(if (rootComment.isVip) VIP_PINK else Color.WHITE)
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            }
+            topRow.addView(authorTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+            val iconSize = dp(32)
+            topRow.addView(makeIconBtn(R.drawable.ic_tv_thumb_up, "点赞主评", onLikeRoot),
+                LinearLayout.LayoutParams(iconSize, iconSize).apply { marginEnd = dp(6) })
+            if (rootComment.mid > 0L) {
+                topRow.addView(makeIconBtn(R.drawable.ic_tv_user, "TA的主页", onProfileRoot),
+                    LinearLayout.LayoutParams(iconSize, iconSize).apply { marginEnd = dp(6) })
+            }
+            topRow.addView(makeIconBtn(R.drawable.ic_tv_qr, "扫码回复", onQrReplyRoot),
+                LinearLayout.LayoutParams(iconSize, iconSize))
+            card.addView(topRow)
+
+            // Body with inline Bilibili emotes
+            val bodyTv = TextView(parent.context).apply {
+                textSize = 13.5f
+                setLineSpacing(4f, 1f)
+                setTextColor(Color.parseColor("#F2F2F7"))
+                setPadding(0, dp(8), 0, 0)
+            }
+            CommentEmoteRenderer.bind(bodyTv, rootComment.content, rootComment.emotes, rootComment.rpid)
+            card.addView(bodyTv)
+
+            // Direct-focusable image thumbnail if root comment has images
+            if (rootComment.images.isNotEmpty()) {
+                val imgWrap = LinearLayout(parent.context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setBackgroundResource(R.drawable.comment_thumb_focus_bg)
+                    setPadding(dp(5), dp(5), dp(10), dp(5))
+                    isFocusable = true
+                    isClickable = true
+                    setOnClickListener { onImageClick(rootComment) }
+                }
+                val thumb = ImageView(parent.context).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    load(ImageUrlOptimizer.forCommentThumb(rootComment.images.first().url)) {
+                        size(360, 360)
+                        crossfade(true)
+                    }
+                }
+                val badge = TextView(parent.context).apply {
+                    text = if (rootComment.images.size > 1) "${rootComment.images.size} 张图 · 看大图" else "查看大图"
+                    textSize = 12f
+                    setTextColor(Color.parseColor("#D1D1D6"))
+                    setPadding(dp(10), 0, 0, 0)
+                }
+                imgWrap.addView(thumb, LinearLayout.LayoutParams(dp(100), dp(60)))
+                imgWrap.addView(badge)
+                card.addView(
+                    imgWrap,
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(8)
+                    }
+                )
+            }
+
+            // Optional clickable link pill
+            rootComment.links.firstOrNull()?.let { firstLink ->
+                val linkTv = TextView(parent.context).apply {
+                    text = firstLink.label
+                    textSize = 12f
+                    setTextColor(Color.parseColor("#64D2FF"))
+                    setPadding(dp(8), dp(4), dp(8), dp(4))
+                    setBackgroundResource(R.drawable.comment_thumb_focus_bg)
+                    isFocusable = true
+                    isClickable = true
+                    setOnClickListener { onLinkClick(firstLink) }
+                }
+                card.addView(
+                    linkTv,
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(6)
+                    }
+                )
+            }
+
+            // Meta line with time + IP location
+            val metaTv = TextView(parent.context).apply {
+                val timeStr = TimeFormat.relativeTime(rootComment.ctimeSec).let { if (it.isNotBlank()) " · $it" else "" }
+                val ipStr = if (rootComment.ipLocation.isNotBlank()) " · ${rootComment.ipLocation}" else ""
+                text = "赞 ${rootComment.likes}$timeStr$ipStr"
+                textSize = 11.5f
+                setTextColor(Color.parseColor("#8E8E93"))
+                setPadding(0, dp(8), 0, 0)
+            }
+            card.addView(metaTv)
+            wrap.addView(card)
+
+            val subLabel = TextView(parent.context).apply {
+                text = if (rootComment.replyCount > 0) "相关回复" else "暂无回复"
+                textSize = 12f
+                setTextColor(Color.parseColor("#8E8E93"))
+                setPadding(dp(4), dp(10), dp(4), 0)
+            }
+            wrap.addView(subLabel)
+            return wrap
+        }
+
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+            if (holder is ReplyHolder) {
+                val item = replies[position - 1]
+                val b = holder.binding
+                b.tvCommentAvatarInitial.text = item.author.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "U"
+                if (item.avatar.isNotBlank()) {
+                    b.ivCommentAvatar.visibility = View.VISIBLE
+                    b.ivCommentAvatar.load(ImageUrlOptimizer.forAvatar(item.avatar)) {
+                        size(120, 120)
+                        crossfade(true)
+                        transformations(CircleCropTransformation())
+                    }
+                } else {
+                    b.ivCommentAvatar.setImageDrawable(null)
+                    b.ivCommentAvatar.visibility = View.GONE
+                }
+                b.layoutCommentAvatar.setOnClickListener { onAvatarClick(item) }
+                val lvTag = if (item.level > 0) "  LV${item.level}" else ""
+                b.tvCommentAuthor.text = "${item.author}$lvTag"
+                b.tvCommentAuthor.setTextColor(if (item.isVip) VIP_PINK else NORMAL_AUTHOR)
+                if (item.isVip) {
+                    b.tvCommentVipBadge.visibility = View.VISIBLE
+                    b.tvCommentVipBadge.text = item.vipLabel.ifBlank { "大会员" }
+                } else {
+                    b.tvCommentVipBadge.visibility = View.GONE
+                }
+                CommentEmoteRenderer.bind(b.tvCommentBody, item.content, item.emotes, item.rpid)
+                b.tvCommentLinks.visibility = View.GONE
+                val timeText = TimeFormat.relativeTime(item.ctimeSec).let { if (it.isNotBlank()) " · $it" else "" }
+                val ipText = if (item.ipLocation.isNotBlank()) " · ${item.ipLocation}" else ""
+                b.tvCommentLikes.text = "赞 ${item.likes}$timeText$ipText"
+                if (item.images.isNotEmpty()) {
+                    b.layoutCommentImages.visibility = View.VISIBLE
+                    b.ivCommentThumb.load(ImageUrlOptimizer.forCommentThumb(item.images.first().url)) {
+                        size(360, 360)
+                        crossfade(true)
+                    }
+                    b.tvCommentImageBadge.text = if (item.images.size > 1) "${item.images.size}张图" else "看大图"
+                    b.layoutCommentImages.setOnClickListener { onImageClick(item) }
+                } else {
+                    b.layoutCommentImages.visibility = View.GONE
+                    b.layoutCommentImages.setOnClickListener(null)
+                }
+                b.layoutPreviewReplies.visibility = View.GONE
+                b.root.setOnClickListener { onSubClick(item) }
+                if (position >= itemCount - 4) onNearEnd()
+            }
+        }
+
+        class RootHolder(view: View) : RecyclerView.ViewHolder(view)
+        class ReplyHolder(val binding: ItemCommentBinding) : RecyclerView.ViewHolder(binding.root)
+    }
 
     /**
      * iOS-style bottom floating action dock triggered when clicking a commenter's avatar.
@@ -261,104 +449,66 @@ object CommentThreadDialog {
         comment: CommentItem,
         onOpenReplies: (() -> Unit)? = null
     ) {
-        val actions = mutableListOf<String>()
-        val handlers = mutableListOf<() -> Unit>()
-
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
         if (comment.mid > 0L) {
-            actions.add("进入 TA 的主页")
-            handlers.add {
+            actions.add("进入主页" to {
                 activity.startActivity(
                     Intent(activity, SpaceActivity::class.java).apply {
                         putExtra(SpaceActivity.EXTRA_MID, comment.mid)
                         putExtra(SpaceActivity.EXTRA_NAME, comment.author)
                     }
                 )
-            }
-            actions.add("关注 TA")
-            handlers.add {
+            })
+            actions.add("关注 TA" to {
                 activity.lifecycleScope.launch {
-                    val ok = biliApi.modifyFollow(comment.mid, follow = true)
+                    val ok = biliApi.modifyFollow(comment.mid, true)
                     TvToast.show(activity, if (ok) "已关注 ${comment.author}" else "关注失败或未登录")
                 }
-            }
+            })
         }
-        actions.add("点赞该评论")
-        handlers.add {
+        actions.add("点赞评论" to {
             activity.lifecycleScope.launch {
                 val ok = biliApi.likeComment(aid, comment.rpid)
-                TvToast.show(activity, if (ok) "已赞 ${comment.author} 的评论" else "请先登录")
+                TvToast.show(activity, if (ok) "评论点赞成功" else "请先登录")
             }
-        }
-        if (comment.links.isNotEmpty()) {
-            val lTitle = if (comment.links.size == 1) comment.links.first().label else "打开链接 (${comment.links.size})"
-            actions.add(lTitle)
-            handlers.add {
-                if (comment.links.size == 1) {
-                    openCommentLink(activity, biliApi, comment.links.first(), onSeekSec = null)
-                } else {
-                    showCommentLinksDock(activity, biliApi, comment.links, onSeekSec = null)
-                }
-            }
-        }
+        })
         if (onOpenReplies != null && comment.replyCount > 0) {
-            actions.add("展开回复 (${comment.replyCount})")
-            handlers.add { onOpenReplies() }
+            actions.add("展开回复 (${comment.replyCount})" to { onOpenReplies() })
         }
+        if (actions.isEmpty()) return
 
-        val sub = if (comment.level > 0) "LV${comment.level}" else ""
         TvDarkModal.showBottomActionDock(
             context = activity,
-            title = comment.author.ifBlank { "评论用户" },
-            subtitle = sub,
-            items = actions
+            title = comment.author.ifBlank { "B 站用户" },
+            subtitle = if (comment.level > 0) "LV${comment.level}" else "",
+            items = actions.map { it.first },
+            initialSelectedIndex = 0
         ) { which ->
-            handlers.getOrNull(which)?.invoke()
+            actions.getOrNull(which)?.second?.invoke()
         }
     }
 
-    fun showCommentLinksDock(
-        activity: AppCompatActivity,
-        biliApi: BiliApi,
-        links: List<CommentLink>,
-        onSeekSec: ((Int) -> Unit)? = null,
-        onBeforeNavigate: (() -> Unit)? = null
-    ) {
-        if (links.isEmpty()) return
-        TvDarkModal.showBottomActionDock(
-            context = activity,
-            title = "评论链接",
-            subtitle = "稿件·专栏·动态原生阅读 · 外链扫码",
-            items = links.map { it.label }
-        ) { idx ->
-            val link = links.getOrNull(idx) ?: return@showBottomActionDock
-            onBeforeNavigate?.invoke()
-            openCommentLink(activity, biliApi, link, onSeekSec)
-        }
-    }
-
-    fun openCommentLink(
+    private fun openCommentLink(
         activity: AppCompatActivity,
         biliApi: BiliApi,
         link: CommentLink,
-        onSeekSec: ((Int) -> Unit)? = null
+        onSeekSec: ((Int) -> Unit)?
     ) {
         when (link.type) {
-            CommentLinkType.VIDEO -> {
-                activity.startActivity(
-                    Intent(activity, DetailActivity::class.java).apply {
-                        putExtra(DetailActivity.EXTRA_BVID, link.target)
-                        putExtra(DetailActivity.EXTRA_TITLE, link.label)
-                    }
-                )
-            }
             CommentLinkType.TIMESTAMP -> {
                 val sec = link.target.toIntOrNull() ?: 0
                 if (onSeekSec != null) {
                     onSeekSec(sec)
-                    TvToast.show(activity, "已${link.label}")
                 } else {
-                    TvToast.show(activity, "请在播放页评论栏中使用空降")
+                    TvToast.show(activity, "进入播放后可空降至 ${link.label}")
                 }
+            }
+            CommentLinkType.VIDEO -> {
+                activity.startActivity(
+                    Intent(activity, DetailActivity::class.java).apply {
+                        putExtra(DetailActivity.EXTRA_BVID, link.target)
+                    }
+                )
             }
             CommentLinkType.SPACE -> {
                 val mid = link.target.toLongOrNull() ?: 0L
@@ -372,11 +522,11 @@ object CommentThreadDialog {
                 }
             }
             CommentLinkType.LIVE -> {
-                val rid = link.target.toLongOrNull() ?: 0L
-                if (rid > 0L) {
+                val roomId = link.target.toLongOrNull() ?: 0L
+                if (roomId > 0L) {
                     activity.startActivity(
                         Intent(activity, LivePlayerActivity::class.java).apply {
-                            putExtra(LivePlayerActivity.EXTRA_ROOM_ID, rid)
+                            putExtra(LivePlayerActivity.EXTRA_ROOM_ID, roomId)
                             putExtra(LivePlayerActivity.EXTRA_TITLE, link.label)
                         }
                     )
@@ -386,35 +536,24 @@ object CommentThreadDialog {
                 ArticleReaderDialog.show(activity, biliApi, link)
             }
             CommentLinkType.WEB -> {
-                val qrUrl = link.url.ifBlank { link.target }
-                activity.lifecycleScope.launch {
-                    val qr = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                        renderLinkQr(qrUrl, 300)
-                    }
-                    if (!activity.isFinishing && !activity.isDestroyed) {
-                        TvDarkModal.showQrPrompt(
-                            context = activity,
-                            title = link.label,
-                            subtitle = "手机扫码接力查看原网页：\n\n$qrUrl",
-                            qrBitmap = qr
-                        )
-                    }
-                }
+                TvDarkModal.showQrPrompt(
+                    context = activity,
+                    title = link.label,
+                    subtitle = "电视端不便打开外部网页，请手机扫码查看：\n\n${link.url}",
+                    qrBitmap = renderLinkQr(link.url, 300)
+                )
             }
         }
     }
 
     private fun renderLinkQr(content: String, sizePx: Int): Bitmap? = runCatching {
         val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx)
-        val pixels = IntArray(sizePx * sizePx)
-        for (y in 0 until sizePx) {
-            val rowOffset = y * sizePx
-            for (x in 0 until sizePx) {
-                pixels[rowOffset + x] = if (matrix.get(x, y)) Color.BLACK else Color.WHITE
+        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.RGB_565)
+        for (x in 0 until sizePx) {
+            for (y in 0 until sizePx) {
+                bmp.setPixel(x, y, if (matrix.get(x, y)) Color.BLACK else Color.WHITE)
             }
         }
-        Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.RGB_565).apply {
-            setPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
-        }
+        bmp
     }.getOrNull()
 }

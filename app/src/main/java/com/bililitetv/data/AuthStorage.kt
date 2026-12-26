@@ -42,6 +42,14 @@ class AuthStorage(context: Context) {
         get() = prefs.getString("user_name", "").orEmpty()
         set(value) = prefs.edit().putString("user_name", value).apply()
 
+    var userFace: String
+        get() = prefs.getString("user_face", "").orEmpty()
+        set(value) = prefs.edit().putString("user_face", value).apply()
+
+    var userIsVip: Boolean
+        get() = prefs.getBoolean("user_is_vip", false)
+        set(value) = prefs.edit().putBoolean("user_is_vip", value).apply()
+
     var buvid3: String
         get() {
             val existing = prefs.getString("buvid3", "").orEmpty()
@@ -220,7 +228,7 @@ class AuthStorage(context: Context) {
         set(value) = prefs.edit().putBoolean("danmaku_block_scroll", value).apply()
 
     var hoverPreviewEnabled: Boolean
-        get() = prefs.getBoolean("hover_preview_enabled", true)
+        get() = prefs.getBoolean("hover_preview_enabled", false)
         set(value) = prefs.edit().putBoolean("hover_preview_enabled", value).apply()
 
     var upNextCountdownEnabled: Boolean
@@ -248,8 +256,12 @@ class AuthStorage(context: Context) {
         set(value) = prefs.edit().putBoolean("show_clock_enabled", value).apply()
 
     var miniProgressBarEnabled: Boolean
-        get() = prefs.getBoolean("mini_progress_bar_enabled", true)
+        get() = prefs.getBoolean("mini_progress_bar_enabled", false)
         set(value) = prefs.edit().putBoolean("mini_progress_bar_enabled", value).apply()
+
+    var confirmBackToExit: Boolean
+        get() = prefs.getBoolean("confirm_back_to_exit", false)
+        set(value) = prefs.edit().putBoolean("confirm_back_to_exit", value).apply()
 
     // 0 = 深黑, 1 = 高级灰, 2 = 蓝灰
     var homeThemeMode: Int
@@ -380,6 +392,10 @@ class AuthStorage(context: Context) {
     var overscanSafeMarginEnabled: Boolean
         get() = prefs.getBoolean("overscan_safe_margin_enabled", false)
         set(value) = prefs.edit().putBoolean("overscan_safe_margin_enabled", value).apply()
+
+    var largeFontModeEnabled: Boolean
+        get() = prefs.getBoolean("large_font_mode_enabled", false)
+        set(value) = prefs.edit().putBoolean("large_font_mode_enabled", value).apply()
 
     // 0 = 自动, 1 = IPv4 优先, 2 = 仅 IPv4
     var ipPreference: Int
@@ -542,6 +558,8 @@ class AuthStorage(context: Context) {
         biliJct = account.biliJct
         dedeUserId = account.uid
         userName = account.uname
+        userFace = ""
+        userIsVip = false
     }
 
     fun buildCookieHeader(): String {

@@ -54,6 +54,7 @@ class BiliApi(
     suspend fun generateQrCode(): QrCodeData = auth.generateQrCode()
     suspend fun pollQrCode(qrcodeKey: String): QrPollResult = auth.pollQrCode(qrcodeKey)
     suspend fun checkCookieStatus(): CookieHealthStatus = auth.checkCookieStatus()
+    suspend fun refreshUserProfile() = auth.refreshUserProfile()
     suspend fun fetchWebRecommendations(
         freshIdx: Int = 1,
         freshIdx1h: Int = freshIdx,
@@ -62,7 +63,7 @@ class BiliApi(
     suspend fun fetchPopular(page: Int, pageSize: Int = 20): List<VideoItem> = feed.fetchPopular(page, pageSize)
     suspend fun fetchPartitionVideos(rid: Int, page: Int = 1): List<VideoItem> = feed.fetchPartitionVideos(rid, page)
     suspend fun fetchDynamicPortalUps(): List<Pair<Long, String>> = feed.fetchDynamicPortalUps()
-    suspend fun fetchDynamicVideos(offset: String = "", hostMid: Long = 0L): DynamicFeedResult = feed.fetchDynamicVideos(offset, hostMid)
+    suspend fun fetchDynamicVideos(offset: String = "", hostMid: Long = 0L, filterType: String = "video"): DynamicFeedResult = feed.fetchDynamicVideos(offset, hostMid, filterType)
     suspend fun fetchHistory(maxId: Long = 0L, viewAt: Long = 0L): HistoryFeedResult = feed.fetchHistory(maxId, viewAt)
     suspend fun deleteHistoryItem(aid: Long): Boolean = feed.deleteHistoryItem(aid)
     suspend fun fetchToView(): List<VideoItem> = feed.fetchToView()
@@ -88,6 +89,7 @@ class BiliApi(
         order: String = "totalrank"
     ): List<VideoItem> = feed.searchByType(keyword, searchType, page, order)
     suspend fun fetchVideoDetail(bvid: String): VideoDetail = video.fetchVideoDetail(bvid)
+    suspend fun fetchVideoTags(bvid: String): List<String> = video.fetchVideoTags(bvid)
     suspend fun fetchRelatedVideos(bvid: String): List<VideoItem> = video.fetchRelatedVideos(bvid)
     suspend fun likeVideo(aid: Long, like: Boolean = true): Boolean = video.likeVideo(aid, like)
     suspend fun fetchVideoInteractState(aid: Long, upMid: Long): VideoInteractState = video.fetchVideoInteractState(aid, upMid)

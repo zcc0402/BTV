@@ -250,4 +250,84 @@ class BtvCoreUnitTest {
         assertTrue(com.bililitetv.ui.player.PlayerKeyRouter.shouldSeekToStartOnPlay(isPlaying = false, isEnded = true))
         assertFalse(com.bililitetv.ui.player.PlayerKeyRouter.shouldSeekToStartOnPlay(isPlaying = false, isEnded = false))
     }
+
+    @Test
+    fun updateManager_buildsDirectAndMirrorCandidatesForGithubHttps() {
+        val githubUrl = "https://github.com/zcc0402/BTV/releases/download/v5.21.0/app-release.apk"
+        val candidates = com.bililitetv.util.UpdateManager.buildDownloadCandidates(githubUrl)
+        assertEquals(3, candidates.size)
+        assertEquals(githubUrl, candidates[0].second)
+        assertTrue(candidates[1].second.startsWith("https://"))
+        assertTrue(candidates[2].second.startsWith("https://"))
+
+        // Non-HTTPS URLs must be rejected
+        assertTrue(com.bililitetv.util.UpdateManager.buildDownloadCandidates("http://example.com/a.apk").isEmpty())
+    }
+
+    @Test
+    fun tabBoundaryHelper_detectsGridAndLinearHorizontalBoundaries() {
+        // 4-col grid with 10 items (rows: 0..3, 4..7, 8..9)
+        assertEquals(-1, com.bililitetv.util.TabBoundaryHelper.gridBoundaryDelta(true, false, 0, 10, 4))
+        assertEquals(-1, com.bililitetv.util.TabBoundaryHelper.gridBoundaryDelta(true, false, 4, 10, 4))
+        assertEquals(0, com.bililitetv.util.TabBoundaryHelper.gridBoundaryDelta(true, false, 5, 10, 4))
+        assertEquals(1, com.bililitetv.util.TabBoundaryHelper.gridBoundaryDelta(false, true, 3, 10, 4))
+        assertEquals(1, com.bililitetv.util.TabBoundaryHelper.gridBoundaryDelta(false, true, 9, 10, 4))
+        assertEquals(0, com.bililitetv.util.TabBoundaryHelper.gridBoundaryDelta(false, true, 8, 10, 4))
+
+        // Linear chip bar with 5 items
+        assertEquals(-1, com.bililitetv.util.TabBoundaryHelper.linearBoundaryDelta(true, false, 0, 5))
+        assertEquals(0, com.bililitetv.util.TabBoundaryHelper.linearBoundaryDelta(true, false, 2, 5))
+        assertEquals(1, com.bililitetv.util.TabBoundaryHelper.linearBoundaryDelta(false, true, 4, 5))
+        assertEquals(0, com.bililitetv.util.TabBoundaryHelper.linearBoundaryDelta(false, true, 3, 5))
+    }
+
+    @Test
+    fun danmakuHeatmap_normalizesDensityAndHandlesSparseInput() {
+        val sparse = listOf(DanmakuItem(1.0, 1, 0xFFFFFF, "a"))
+        assertTrue(com.bililitetv.util.DanmakuHeatmap.computeNormalizedCurve(sparse, 120.0).isEmpty())
+
+        val burst = (0 until 40).map { i ->
+            val t = if (i < 30) 60.0 + (i % 5) * 0.5 else (i * 3.0)
+            DanmakuItem(t, 1, 0xFFFFFF, "dm$i")
+        }
+        val curve = com.bililitetv.util.DanmakuHeatmap.computeNormalizedCurve(burst, 120.0, bucketCount = 24)
+        assertEquals(24, curve.size)
+        assertTrue(curve.all { it in 0f..1f })
+        assertTrue(curve[12] > curve[2])
+    }
+
+    @Test
+    fun watchProgressStore_tracksInProgressAndCompletedState() {
+        com.bililitetv.util.WatchProgressStore.clear()
+        com.bililitetv.util.WatchProgressStore.record("BV1testProgress", 45_000L, 300_000L)
+        val p1 = com.bililitetv.util.WatchProgressStore.get("BV1testProgress")
+        assertNotNull(p1)
+        assertFalse(p1!!.isFinished)
+        assertEquals(45, p1.progressSec)
+
+        com.bililitetv.util.WatchProgressStore.record("BV1testProgress", 295_000L, 300_000L)
+        val p2 = com.bililitetv.util.WatchProgressStore.get("BV1testProgress")
+        assertNotNull(p2)
+        assertTrue(p2!!.isFinished)
+        assertEquals(-1, p2.progressSec)
+        com.bililitetv.util.WatchProgressStore.clear()
+    }
+
+    @Test
+    fun biliPushLinkParser_parsesShareLinksBvLiveCvAndKeywords() {
+        val v = com.bililitetv.util.BiliPushLinkParser.parse("【超清晰4K】 https://www.bilibili.com/video/BV1xx411c7mD/?spm_id_from=333")
+        assertEquals(com.bililitetv.util.BiliPushLinkParser.PushTarget.Video("BV1xx411c7mD"), v)
+
+        val live1 = com.bililitetv.util.BiliPushLinkParser.parse("https://live.bilibili.com/21452505?broadcast_type=0")
+        assertEquals(com.bililitetv.util.BiliPushLinkParser.PushTarget.LiveRoom(21452505L), live1)
+
+        val live2 = com.bililitetv.util.BiliPushLinkParser.parse("直播: 123456")
+        assertEquals(com.bililitetv.util.BiliPushLinkParser.PushTarget.LiveRoom(123456L), live2)
+
+        val art = com.bililitetv.util.BiliPushLinkParser.parse("看看这篇专栏 cv987654")
+        assertEquals(com.bililitetv.util.BiliPushLinkParser.PushTarget.Article("cv987654"), art)
+
+        val q = com.bililitetv.util.BiliPushLinkParser.parse("影视飓风 4K 测试")
+        assertEquals(com.bililitetv.util.BiliPushLinkParser.PushTarget.SearchQuery("影视飓风 4K 测试"), q)
+    }
 }

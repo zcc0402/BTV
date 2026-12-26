@@ -50,6 +50,22 @@ import java.util.zip.Inflater
  */
 class BiliSocialApi(private val core: BiliApiCore) {
 
+    private val upAvatarCache = java.util.concurrent.ConcurrentHashMap<Long, String>()
+
+    private fun resolveUpAvatar(mid: Long): String {
+        if (mid <= 0L) return ""
+        upAvatarCache[mid]?.let { return it }
+        val face = runCatching {
+            core.httpClient.get("https://api.bilibili.com/x/web-interface/card?mid=$mid").use { resp ->
+                val root = JSONObject(resp.body?.string().orEmpty())
+                val f = root.optJSONObject("data")?.optJSONObject("card")?.optString("face").orEmpty()
+                core.normalizeUrl(f)
+            }
+        }.getOrDefault("")
+        if (face.isNotBlank()) upAvatarCache[mid] = face
+        return face
+    }
+
     suspend fun fetchHotComments(aid: Long): List<CommentItem> = withContext(Dispatchers.IO) {
         runCatching {
             val params = mapOf(
@@ -69,23 +85,7 @@ class BiliSocialApi(private val core: BiliApiCore) {
                 val out = mutableListOf<CommentItem>()
                 for (i in 0 until arr.length().coerceAtMost(20)) {
                     val obj = arr.optJSONObject(i) ?: continue
-                    val mem = obj.optJSONObject("member")
-                    val contentObj = obj.optJSONObject("content")
-                    val msg = contentObj?.optString("message").orEmpty()
-                    val rawFace = mem?.optString("avatar").orEmpty()
-                    val faceUrl = if (rawFace.startsWith("http://")) "https://" + rawFace.removePrefix("http://") else rawFace
-                    out.add(
-                        CommentItem(
-                            rpid = obj.optLong("rpid", 0L),
-                            author = mem?.optString("uname").orEmpty(),
-                            content = msg,
-                            likes = obj.optInt("like", 0),
-                            mid = mem?.optString("mid")?.toLongOrNull() ?: obj.optLong("mid", 0L),
-                            avatar = faceUrl,
-                            level = mem?.optJSONObject("level_info")?.optInt("current_level", 0) ?: 0,
-                            links = com.bililitetv.util.CommentLinkParser.parse(msg, contentObj?.optJSONObject("jump_url"))
-                        )
-                    )
+                    out.add(core.parseCommentObj(obj, isTop = false))
                 }
                 out
             }
@@ -223,6 +223,7 @@ class BiliSocialApi(private val core: BiliApiCore) {
                     .optJSONObject("data")
                     ?.optJSONObject("list")
                     ?.optJSONArray("vlist") ?: return@withContext emptyList()
+                val upFace = resolveUpAvatar(mid)
                 val out = mutableListOf<VideoItem>()
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
@@ -237,8 +238,10 @@ class BiliSocialApi(private val core: BiliApiCore) {
                             coverUrl = core.normalizeUrl(obj.optString("pic")),
                             author = obj.optString("author"),
                             upMid = mid,
+                            avatarUrl = upFace,
                             durationSec = core.parseDurationText(obj.optString("length")),
-                            viewCount = obj.optLong("play", 0L)
+                            viewCount = obj.optLong("play", 0L),
+                            pubDateSec = obj.optLong("created", 0L)
                         )
                     )
                 }

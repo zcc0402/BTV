@@ -25,6 +25,7 @@ class VideoCardAdapter(
 ) : RecyclerView.Adapter<VideoCardAdapter.VideoViewHolder>() {
 
     companion object {
+        private const val PAYLOAD_WATCH_PROGRESS = "watch_progress"
         // Harmonious low-saturation Morandi palette for rare endpoints without avatar URLs
         private val FOCUS_INTERPOLATOR = android.view.animation.OvershootInterpolator(1.12f)
         private val BLUR_INTERPOLATOR = android.view.animation.DecelerateInterpolator(1.5f)
@@ -106,11 +107,31 @@ class VideoCardAdapter(
         return VideoViewHolder(binding)
     }
 
+    fun syncWatchProgress() {
+        items.forEachIndexed { idx, item ->
+            val snap = com.bililitetv.util.WatchProgressStore.get(item.bvid) ?: return@forEachIndexed
+            val nextProg = snap.progressSec
+            val nextDur = if (item.durationSec > 0) item.durationSec else snap.durationSec
+            if (item.progressSec != nextProg || item.durationSec != nextDur) {
+                items[idx] = item.copy(progressSec = nextProg, durationSec = nextDur)
+                notifyItemChanged(idx, PAYLOAD_WATCH_PROGRESS)
+            }
+        }
+    }
+
     override fun onBindViewHolder(holder: VideoViewHolder, position: Int) {
         holder.bind(items[position])
         if (position >= items.size - 6) {
             onNearEnd()
         }
+    }
+
+    override fun onBindViewHolder(holder: VideoViewHolder, position: Int, payloads: MutableList<Any>) {
+        if (payloads.contains(PAYLOAD_WATCH_PROGRESS)) {
+            holder.bindWatchProgress(items[position])
+            return
+        }
+        super.onBindViewHolder(holder, position, payloads)
     }
 
     override fun onViewRecycled(holder: VideoViewHolder) {
@@ -128,6 +149,7 @@ class VideoCardAdapter(
         private var previewFrameIdx = 0
         private var previewActive = false
         private var previewBoundBvid = ""
+        private var titleExpandRunnable: Runnable? = null
         private var hoverStartRunnable: Runnable? = null
         private var frameCycleRunnable: Runnable? = null
 
@@ -195,11 +217,22 @@ class VideoCardAdapter(
 
             binding.tvTitle.isSelected = false
             binding.tvTitle.isSingleLine = false
+            titleExpandRunnable?.let { binding.root.removeCallbacks(it) }
+            titleExpandRunnable = null
+            val largeFont = com.bililitetv.BiliApp.authStorage.largeFontModeEnabled
+            binding.tvTitle.textSize = if (largeFont) 15.5f else 13f
+            binding.tvAuthor.textSize = if (largeFont) 13f else 11f
             binding.tvTitle.maxLines = 2
+            binding.tvTitle.layoutParams = binding.tvTitle.layoutParams.apply {
+                height = ((if (largeFont) 46 else 38) * binding.root.resources.displayMetrics.density).toInt()
+            }
             binding.tvTitle.ellipsize = android.text.TextUtils.TruncateAt.END
             binding.tvTitle.text = item.title
             val authorName = item.author.ifBlank { "哔哩哔哩" }
-            binding.tvAuthor.text = authorName
+            val dateText = if (item.pubDateSec > 0L) {
+                " · " + java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date(item.pubDateSec * 1000L))
+            } else ""
+            binding.tvAuthor.text = "$authorName$dateText" 
             binding.tvAvatarLetter.text = authorName.trim().firstOrNull()?.toString() ?: "B"
             val colorIdx = (authorName.hashCode() and 0x7fffffff) % FALLBACK_AVATAR_COLORS.size
             fallbackCircleDrawable.setColor(FALLBACK_AVATAR_COLORS[colorIdx])
@@ -235,21 +268,7 @@ class VideoCardAdapter(
             binding.tvViews.text = formatViews(item.viewCount)
             binding.tvViews.visibility = if (item.viewCount > 0L) View.VISIBLE else View.GONE
 
-            val isFinished = item.progressSec == -1 ||
-                (item.progressSec > 0 && item.durationSec > 15 && item.progressSec >= item.durationSec - 10)
-            if (isFinished) {
-                binding.pbProgress.progress = 100
-                binding.pbProgress.visibility = View.VISIBLE
-                binding.tvWatchedBadge.visibility = View.VISIBLE
-            } else if (item.progressSec > 0 && item.durationSec > 0) {
-                val pct = ((item.progressSec * 100L) / item.durationSec).toInt().coerceIn(2, 100)
-                binding.pbProgress.progress = pct
-                binding.pbProgress.visibility = View.VISIBLE
-                binding.tvWatchedBadge.visibility = View.GONE
-            } else {
-                binding.pbProgress.visibility = View.GONE
-                binding.tvWatchedBadge.visibility = View.GONE
-            }
+            bindWatchProgress(item)
 
             binding.ivCover.load(ImageUrlOptimizer.forCardCover(item.coverUrl)) {
                 placeholder(com.bililitetv.R.drawable.skeleton_card_bg)
@@ -272,12 +291,60 @@ class VideoCardAdapter(
                     .setInterpolator(if (hasFocus) FOCUS_INTERPOLATOR else BLUR_INTERPOLATOR)
                     .start()
                 binding.thumbContainer.isActivated = hasFocus
+            titleExpandRunnable?.let { binding.root.removeCallbacks(it) }
+            titleExpandRunnable = null
+            if (hasFocus) {
+                val r = Runnable {
+                    val lay = binding.tvTitle.layout
+                    val truncated = lay != null && lay.lineCount >= 2 && lay.getEllipsisCount(lay.lineCount - 1) > 0
+                    if (binding.root.hasFocus() && truncated) {
+                        binding.tvTitle.maxLines = 4
+                        binding.tvTitle.layoutParams = binding.tvTitle.layoutParams.apply {
+                            height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                        }
+                    }
+                }
+                titleExpandRunnable = r
+                binding.root.postDelayed(r, 500L)
+            } else {
+                val density = binding.root.resources.displayMetrics.density
+                val useLargeFont = com.bililitetv.BiliApp.authStorage.largeFontModeEnabled
+                binding.tvTitle.maxLines = 2
+                binding.tvTitle.layoutParams = binding.tvTitle.layoutParams.apply {
+                    height = ((if (useLargeFont) 46 else 38) * density).toInt()
+                }
+            }
                 if (hasFocus) {
                     onItemFocused(item)
                     startHoverPreview(item)
                 } else {
                     stopHoverPreview(item.coverUrl)
                 }
+            }
+        }
+
+        fun bindWatchProgress(item: VideoItem) {
+            val snap = com.bililitetv.util.WatchProgressStore.get(item.bvid)
+            val progSec = snap?.progressSec ?: item.progressSec
+            val durSec = if (item.durationSec > 0) item.durationSec else (snap?.durationSec ?: 0)
+            val isFinished = snap?.isFinished == true ||
+                progSec == -1 ||
+                (progSec > 0 && durSec > 15 && progSec >= durSec - 10)
+            if (isFinished) {
+                binding.pbProgress.progress = 100
+                binding.pbProgress.visibility = View.VISIBLE
+                binding.tvWatchedBadge.visibility = View.VISIBLE
+                binding.ivCover.alpha = 0.70f
+            } else if (progSec > 0 && durSec > 0) {
+                val pct = ((progSec * 100L) / durSec).toInt().coerceIn(2, 100)
+                binding.pbProgress.progress = pct
+                binding.pbProgress.visibility = View.VISIBLE
+                binding.tvWatchedBadge.visibility = View.GONE
+                binding.ivCover.alpha = 1.0f
+            } else {
+                binding.pbProgress.visibility = View.GONE
+                binding.tvWatchedBadge.visibility = View.GONE
+                binding.ivCover.alpha = 1.0f
             }
         }
     }

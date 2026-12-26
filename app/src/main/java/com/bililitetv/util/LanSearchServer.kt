@@ -88,7 +88,7 @@ class LanSearchServer(
                         .firstOrNull { it.startsWith("q=") }
                         ?.removePrefix("q=")
                         .orEmpty()
-                    val decoded = runCatching { URLDecoder.decode(rawQuery.take(1024), "UTF-8") }.getOrDefault("").trim().take(200)
+                    val decoded = runCatching { URLDecoder.decode(rawQuery.take(2048), "UTF-8") }.getOrDefault("").trim().take(400)
                     if (decoded.isNotBlank()) {
                         mainHandler.post { onQueryReceived(decoded) }
                     }
@@ -126,7 +126,7 @@ class LanSearchServer(
 
     private fun buildMobileHtml(prefix: String): String = """<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BTV 手机搜片</title>
+<title>BTV 手机搜片 / 推片</title>
 <style>
 body{margin:0;background:#000000;color:#F5F5F7;font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px;box-sizing:border-box}
 .card{width:100%;max-width:420px;background:#1C1C1E;border-radius:20px;padding:24px;box-shadow:0 16px 40px rgba(0,0,0,.65)}
@@ -136,8 +136,8 @@ input:focus{border-color:#FB7299}
 button{width:100%;margin-top:14px;padding:14px;border:none;border-radius:12px;background:#FB7299;color:#fff;font-size:16px;font-weight:600;cursor:pointer}
 .tip{margin-top:12px;text-align:center;font-size:13px;color:#30D158;min-height:18px}
 </style></head><body><div class="card">
-<h2>BTV 手机搜片</h2><p>输入关键词、BV 号或 cv 专栏号，电视端立即搜索</p>
-<form onsubmit="go(event)"><input id="q" placeholder="输入片名、UP 主或 BV 号…" autofocus required>
+<h2>BTV 手机搜片 / 推片</h2><p>直接粘贴 B站 App 分享链接、BV 号或直播间链接即可秒推电视播放，也可输入关键词搜片</p>
+<form onsubmit="go(event)"><input id="q" placeholder="粘贴 B站分享链接 / BV 号 / 直播间号 / 搜索词…" autofocus required>
 <button type="submit">发送到电视</button></form><div class="tip" id="tip"></div></div>
 <script>
 function go(e){e.preventDefault();var v=document.getElementById('q').value.trim();if(!v)return;

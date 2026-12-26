@@ -1,5 +1,6 @@
 package com.bililitetv.ui
 
+import android.graphics.Color
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -11,18 +12,22 @@ import coil.load
 import coil.transform.CircleCropTransformation
 import com.bililitetv.databinding.ItemCommentBinding
 import com.bililitetv.model.CommentItem
+import com.bililitetv.util.CommentEmoteRenderer
 import com.bililitetv.util.ImageUrlOptimizer
 import com.bililitetv.util.TimeFormat
 
 class CommentAdapter(
     private val onCommentClick: (CommentItem) -> Unit = {},
     private val onAvatarClick: (CommentItem) -> Unit = {},
+    private val onImageClick: (CommentItem) -> Unit = {},
     private val onNearEnd: () -> Unit = {}
 ) : RecyclerView.Adapter<CommentAdapter.CommentHolder>() {
 
     companion object {
         private val AVATAR_FOCUS_INTERP = OvershootInterpolator(1.25f)
         private val AVATAR_BLUR_INTERP = DecelerateInterpolator()
+        private val VIP_PINK = Color.parseColor("#FFFB7299")
+        private val NORMAL_AUTHOR = Color.parseColor("#FFF5F5F7")
     }
 
     private val items = mutableListOf<CommentItem>()
@@ -51,9 +56,12 @@ class CommentAdapter(
 
     fun append(more: List<CommentItem>) {
         if (more.isEmpty()) return
+        val existing = items.mapTo(HashSet()) { it.rpid }
+        val unique = more.filter { it.rpid == 0L || existing.add(it.rpid) }
+        if (unique.isEmpty()) return
         val start = items.size
-        items.addAll(more)
-        notifyItemRangeInserted(start, more.size)
+        items.addAll(unique)
+        notifyItemRangeInserted(start, unique.size)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CommentHolder {
@@ -77,7 +85,6 @@ class CommentAdapter(
             holder.binding.ivCommentAvatar.visibility = View.GONE
         }
 
-        // iOS spring focus highlight on commenter avatar
         holder.binding.layoutCommentAvatar.setOnFocusChangeListener { v, hasFocus ->
             v.animate()
                 .scaleX(if (hasFocus) 1.18f else 1f)
@@ -90,18 +97,30 @@ class CommentAdapter(
 
         val topPrefix = if (item.isTop) "[置顶] " else ""
         val lvTag = if (item.level > 0) "  LV${item.level}" else ""
-        val upBadge = if (item.upLiked) "  · UP主赞过" else ""
+        val upBadge = if (item.upLiked) "  · UP赞过" else ""
         holder.binding.tvCommentAuthor.text = "$topPrefix${item.author}$lvTag$upBadge"
-        holder.binding.tvCommentBody.text = item.content
+        holder.binding.tvCommentAuthor.setTextColor(if (item.isVip) VIP_PINK else NORMAL_AUTHOR)
+
+        if (item.isVip) {
+            holder.binding.tvCommentVipBadge.visibility = View.VISIBLE
+            holder.binding.tvCommentVipBadge.text = item.vipLabel.ifBlank { "大会员" }
+        } else {
+            holder.binding.tvCommentVipBadge.visibility = View.GONE
+        }
+
+        CommentEmoteRenderer.bind(holder.binding.tvCommentBody, item.content, item.emotes, item.rpid)
+
         if (item.links.isNotEmpty()) {
             holder.binding.tvCommentLinks.visibility = View.VISIBLE
             holder.binding.tvCommentLinks.text = item.links.joinToString("  ·  ") { it.label }
         } else {
             holder.binding.tvCommentLinks.visibility = View.GONE
         }
+
         val timeText = TimeFormat.relativeTime(item.ctimeSec).let { if (it.isNotBlank()) " · $it" else "" }
+        val ipText = if (item.ipLocation.isNotBlank()) " · ${item.ipLocation}" else ""
         val replyTag = if (item.replyCount > 0) " · 回复 ${item.replyCount}" else ""
-        holder.binding.tvCommentLikes.text = "赞 ${item.likes}$replyTag$timeText"
+        holder.binding.tvCommentLikes.text = "赞 ${item.likes}$replyTag$timeText$ipText"
 
         if (item.images.isNotEmpty()) {
             val first = item.images.first()
@@ -111,10 +130,12 @@ class CommentAdapter(
                 size(360, 360)
                 crossfade(true)
             }
-            val typeTag = if (isLong) "长图" else "图片"
-            holder.binding.tvCommentImageBadge.text = "${item.images.size} 张$typeTag"
+            val typeTag = if (isLong) "长图" else "图"
+            holder.binding.tvCommentImageBadge.text = if (item.images.size > 1) "${item.images.size}张$typeTag" else "看大$typeTag"
+            holder.binding.layoutCommentImages.setOnClickListener { onImageClick(item) }
         } else {
             holder.binding.layoutCommentImages.visibility = View.GONE
+            holder.binding.layoutCommentImages.setOnClickListener(null)
         }
 
         val previews = item.previewReplies
@@ -123,19 +144,29 @@ class CommentAdapter(
             val p1 = previews.getOrNull(0)
             if (p1 != null) {
                 holder.binding.tvPreviewReply1.visibility = View.VISIBLE
-                holder.binding.tvPreviewReply1.text = "${p1.author}：${p1.content}"
+                CommentEmoteRenderer.bind(
+                    holder.binding.tvPreviewReply1,
+                    "${p1.author}：${p1.content}",
+                    p1.emotes,
+                    p1.rpid
+                )
             } else {
                 holder.binding.tvPreviewReply1.visibility = View.GONE
             }
             val p2 = previews.getOrNull(1)
             if (p2 != null) {
                 holder.binding.tvPreviewReply2.visibility = View.VISIBLE
-                holder.binding.tvPreviewReply2.text = "${p2.author}：${p2.content}"
+                CommentEmoteRenderer.bind(
+                    holder.binding.tvPreviewReply2,
+                    "${p2.author}：${p2.content}",
+                    p2.emotes,
+                    p2.rpid
+                )
             } else {
                 holder.binding.tvPreviewReply2.visibility = View.GONE
             }
             val count = item.replyCount.coerceAtLeast(previews.size)
-            holder.binding.tvPreviewMore.text = "共 $count 条回复 · 展开 ›"
+            holder.binding.tvPreviewMore.text = "共 $count 条回复 ›"
         } else {
             holder.binding.layoutPreviewReplies.visibility = View.GONE
         }

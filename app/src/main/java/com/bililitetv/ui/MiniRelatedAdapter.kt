@@ -10,11 +10,9 @@ import com.bililitetv.databinding.ItemPlayerRelatedBinding
 import com.bililitetv.model.VideoItem
 import com.bililitetv.util.ImageUrlOptimizer
 
-/**
- * Compact horizontal card adapter for PlayerActivity bottom Related / Episodes shelf.
- */
 class MiniRelatedAdapter(
-    private val onClick: (VideoItem) -> Unit
+    private val onClick: (VideoItem) -> Unit,
+    private val onNearEnd: (() -> Unit)? = null
 ) : RecyclerView.Adapter<MiniRelatedAdapter.MiniHolder>() {
 
     private val items = mutableListOf<VideoItem>()
@@ -23,7 +21,8 @@ class MiniRelatedAdapter(
         setHasStableIds(true)
     }
 
-    override fun getItemId(position: Int): Long = items.getOrNull(position)?.bvid?.hashCode()?.toLong() ?: position.toLong()
+    override fun getItemId(position: Int): Long =
+        items.getOrNull(position)?.bvid?.hashCode()?.toLong() ?: position.toLong()
 
     fun submit(list: List<VideoItem>) {
         val oldList = items.toList()
@@ -40,6 +39,13 @@ class MiniRelatedAdapter(
         diff.dispatchUpdatesTo(this)
     }
 
+    fun append(more: List<VideoItem>) {
+        if (more.isEmpty()) return
+        val start = items.size
+        items.addAll(more)
+        notifyItemRangeInserted(start, more.size)
+    }
+
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): MiniHolder {
         val binding = ItemPlayerRelatedBinding.inflate(
             LayoutInflater.from(parent.context),
@@ -51,6 +57,9 @@ class MiniRelatedAdapter(
 
     override fun onBindViewHolder(holder: MiniHolder, position: Int) {
         holder.bind(items[position])
+        if (items.size >= 4 && position >= items.size - 4) {
+            onNearEnd?.invoke()
+        }
     }
 
     override fun getItemCount(): Int = items.size
@@ -75,7 +84,7 @@ class MiniRelatedAdapter(
             }
             binding.root.setOnClickListener { onClick(item) }
             binding.root.setOnFocusChangeListener { v, hasFocus ->
-                val s = if (hasFocus) 1.05f else 1.0f
+                val s = if (hasFocus) 1.04f else 1.0f
                 v.animate().scaleX(s).scaleY(s).setDuration(110).start()
             }
         }

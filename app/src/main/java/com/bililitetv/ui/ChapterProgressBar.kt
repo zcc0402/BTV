@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.View
@@ -48,6 +49,20 @@ class ChapterProgressBar @JvmOverloads constructor(
 
     private var chapterFractions: List<Float> = emptyList()
     private var skipSpans: List<SegmentSpan> = emptyList()
+    private var heatmapCurve: FloatArray = FloatArray(0)
+    private val heatmapFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#28FFFFFF")
+        style = Paint.Style.FILL
+    }
+    private val heatmapStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#78FFFFFF")
+        style = Paint.Style.STROKE
+        strokeWidth = 1.25f * density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val heatmapFillPath = Path()
+    private val heatmapStrokePath = Path()
     private var abLoopStartFrac: Float = -1f
     private var abLoopEndFrac: Float = -1f
     private val abLoopPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -90,6 +105,12 @@ class ChapterProgressBar @JvmOverloads constructor(
         }
     }
 
+    fun setHeatmapCurve(curve: FloatArray) {
+        if (heatmapCurve.contentEquals(curve)) return
+        heatmapCurve = curve
+        invalidate()
+    }
+
     fun setChapterFractions(fractions: List<Float>) {
         chapterFractions = fractions.filter { it > 0.01f && it < 0.99f }
         invalidate()
@@ -126,9 +147,43 @@ class ChapterProgressBar @JvmOverloads constructor(
 
         val focused = isFocused
         val barH = ((if (focused) 6.5f else 4.5f) * density).coerceAtMost(h)
-        val top = (h - barH) / 2f
-        val bottom = top + barH
+        val hasHeatmapRoom = h >= 24f * density
+        val trackCenterY = if (hasHeatmapRoom) h - (8.5f * density) else h / 2f
+        val top = (trackCenterY - barH / 2f).coerceAtLeast(0f)
+        val bottom = (top + barH).coerceAtMost(h)
         val radius = barH / 2f
+
+        // Smooth Bilibili-style danmaku density heatmap curve above the seek track
+        if (hasHeatmapRoom && heatmapCurve.size >= 4) {
+            val curveBaseY = top - 2.5f * density
+            val curveMaxH = (curveBaseY - 2f * density).coerceAtLeast(4f * density)
+            val n = heatmapCurve.size
+            val stepX = w / (n - 1).toFloat()
+            heatmapStrokePath.reset()
+            heatmapFillPath.reset()
+            val y0 = curveBaseY - heatmapCurve[0] * curveMaxH
+            heatmapStrokePath.moveTo(0f, y0)
+            heatmapFillPath.moveTo(0f, curveBaseY)
+            heatmapFillPath.lineTo(0f, y0)
+            var prevX = 0f
+            var prevY = y0
+            for (i in 1 until n) {
+                val cx = i * stepX
+                val cy = curveBaseY - heatmapCurve[i] * curveMaxH
+                val midX = (prevX + cx) * 0.5f
+                val midY = (prevY + cy) * 0.5f
+                heatmapStrokePath.quadTo(prevX, prevY, midX, midY)
+                heatmapFillPath.quadTo(prevX, prevY, midX, midY)
+                prevX = cx
+                prevY = cy
+            }
+            heatmapStrokePath.lineTo(w, prevY)
+            heatmapFillPath.lineTo(w, prevY)
+            heatmapFillPath.lineTo(w, curveBaseY)
+            heatmapFillPath.close()
+            canvas.drawPath(heatmapFillPath, heatmapFillPaint)
+            canvas.drawPath(heatmapStrokePath, heatmapStrokePaint)
+        }
 
         // Background track
         rect.set(0f, top, w, bottom)
@@ -194,9 +249,10 @@ class ChapterProgressBar @JvmOverloads constructor(
         // Minimalist thumb dot (expands with subtle halo when focused on TV)
         val thumbR = ((if (focused) 6.0f else 4.2f) * density).coerceAtMost(h / 2f)
         val tx = pw.coerceIn(thumbR, (w - thumbR).coerceAtLeast(thumbR))
+        val thumbCenterY = (top + bottom) * 0.5f
         if (focused) {
-            canvas.drawCircle(tx, h / 2f, (thumbR + 3f * density).coerceAtMost(h / 2f), thumbGlowPaint)
+            canvas.drawCircle(tx, thumbCenterY, (thumbR + 3f * density).coerceAtMost(h / 2f), thumbGlowPaint)
         }
-        canvas.drawCircle(tx, h / 2f, thumbR, thumbPaint)
+        canvas.drawCircle(tx, thumbCenterY, thumbR, thumbPaint)
     }
 }

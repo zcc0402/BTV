@@ -49,19 +49,18 @@
             android:layout_height="1dp"
             android:layout_weight="1" />
 
-        <Button
+        <ImageButton
             android:id="@+id/btnSpaceHome"
-            android:layout_width="wrap_content"
+            android:layout_width="42dp"
             android:layout_height="38dp"
             android:layout_marginEnd="10dp"
             android:background="@drawable/btn_focus_bg"
+            android:contentDescription="首页"
             android:focusable="true"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
-            android:text="⌂ 首页"
-            android:textAllCaps="false"
-            android:textColor="@color/pill_text_color"
-            android:textSize="13sp" />
+            android:padding="9dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_tv_home"
+            android:tint="@color/pill_text_color" />
 
         <Button
             android:id="@+id/btnSortSpace"
@@ -100,7 +99,9 @@
             android:id="@+id/rvSpaceTabs"
             android:layout_width="0dp"
             android:layout_height="38dp"
-            android:layout_weight="1" />
+            android:layout_weight="1" 
+        android:clipChildren="false" 
+        android:clipToPadding="false" />
 
         <TextView
             android:id="@+id/tvSpaceStatus"
