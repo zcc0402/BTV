@@ -32,14 +32,15 @@ import com.bililitetv.util.UpdateManager
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
  * Apple tvOS-style Grouped Settings Page:
- * - Left icon rail (播放 / 弹幕 / 界面 / 账号与更新)
- * - Right grouped #1C1C1E rounded cards with concise titles, real iOS toggle switches,
- *   and compact value pills (zero "user manual" text walls).
+ * - Left icon rail (播放 / 弹幕 / 界面 / 账号与更新) with 90ms debounce + Commit-on-Right
+ * - Right grouped #1C1C1E rounded cards with in-place toggle & value-pill updates (zero flicker / scroll jump).
  */
 class SettingsActivity : AppCompatActivity() {
 
@@ -47,6 +48,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var authStorage: AuthStorage
     private var activeCategory = 0
     private var isRebuildingCategory = false
+    private var categoryFocusJob: Job? = null
     private var activeLogServer: LanLogServer? = null
     private var cookieHealthText = "检测中…"
     private var cacheSizeText = "计算中…"
@@ -88,9 +90,20 @@ class SettingsActivity : AppCompatActivity() {
         val cats = listOf(binding.catPlayback, binding.catDanmaku, binding.catAppearance, binding.catAccount)
         cats.forEachIndexed { idx, view ->
             view.setOnFocusChangeListener { _, hasFocus ->
-                if (!isRebuildingCategory && hasFocus && activeCategory != idx) selectCategory(idx, focusRight = false)
+                if (!isRebuildingCategory && hasFocus && activeCategory != idx) {
+                    categoryFocusJob?.cancel()
+                    categoryFocusJob = lifecycleScope.launch {
+                        delay(90L)
+                        if (view.hasFocus() && activeCategory != idx) {
+                            selectCategory(idx, focusRight = false)
+                        }
+                    }
+                }
             }
-            view.setOnClickListener { selectCategory(idx, focusRight = true) }
+            view.setOnClickListener {
+                categoryFocusJob?.cancel()
+                selectCategory(idx, focusRight = true)
+            }
         }
     }
 
@@ -115,12 +128,19 @@ class SettingsActivity : AppCompatActivity() {
         if (event.action == KeyEvent.ACTION_DOWN) {
             val cats = listOf(binding.catPlayback, binding.catDanmaku, binding.catAppearance, binding.catAccount)
             val focused = currentFocus
-            val inLeftRail = focused != null && cats.any { it === focused }
+            val railIdx = cats.indexOfFirst { it === focused }
+            val inLeftRail = railIdx >= 0
             if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && !inLeftRail) {
                 cats.getOrElse(activeCategory) { binding.catPlayback }.requestFocus()
                 return true
             }
             if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && inLeftRail) {
+                // Commit-on-Right: if user pressed Right during the 90ms debounce window, switch immediately
+                categoryFocusJob?.cancel()
+                if (activeCategory != railIdx) {
+                    selectCategory(railIdx, focusRight = true)
+                    return true
+                }
                 val firstRight = findFirstFocusableIn(binding.layoutSettingsContainer)
                 if (firstRight != null) {
                     firstRight.requestFocus()
@@ -145,8 +165,15 @@ class SettingsActivity : AppCompatActivity() {
         return null
     }
 
+    private fun updateValuePillInPlace(tagKey: String, valueText: String) {
+        val row = binding.layoutSettingsContainer.findViewWithTag<View>(tagKey) ?: return
+        val pill = row.findViewWithTag<TextView>("value_pill") ?: return
+        pill.text = "$valueText ›"
+    }
+
     private fun renderCategory(focusFirstRow: Boolean = false, keepFocusTag: String? = null) {
         isRebuildingCategory = true
+        val savedScrollY = if (keepFocusTag != null) binding.scrollSettings.scrollY else 0
         val container = binding.layoutSettingsContainer
         container.removeAllViews()
         var firstFocusable: View? = null
@@ -198,11 +225,14 @@ class SettingsActivity : AppCompatActivity() {
             onToggle: () -> Unit
         ) {
             addDivider()
+            var isChecked = checked
+            val switchView = buildIosSwitch(isChecked)
             val row = buildBaseRow(tagKey, title, subtitle) {
                 onToggle()
-                renderCategory(focusFirstRow = false, keepFocusTag = tagKey)
+                isChecked = !isChecked
+                applyIosSwitchState(switchView, isChecked)
             }
-            row.addView(buildIosSwitch(checked))
+            row.addView(switchView)
             addView(row)
             if (firstFocusable == null) firstFocusable = row
             if (keepFocusTag == tagKey) restoreFocusable = row
@@ -241,11 +271,11 @@ class SettingsActivity : AppCompatActivity() {
                 addSection("画质与音频") {
                     addValueRow("quality", "默认画质", valueText = authStorage.preferredQualityLabel()) {
                         authStorage.cyclePreferredQuality()
-                        renderCategory(keepFocusTag = "quality")
+                        updateValuePillInPlace("quality", authStorage.preferredQualityLabel())
                     }
                     addValueRow("codec", "硬解编码", valueText = authStorage.preferredCodecLabel()) {
                         authStorage.cyclePreferredCodec()
-                        renderCategory(keepFocusTag = "codec")
+                        updateValuePillInPlace("codec", authStorage.preferredCodecLabel())
                     }
                     addToggleRow(
                         "dolby",
@@ -267,7 +297,10 @@ class SettingsActivity : AppCompatActivity() {
                         TvDarkModal.showSpeedCapsule(this@SettingsActivity, speedPresets, initIdx) { idx ->
                             authStorage.lastPlaybackSpeed = speedPresets[idx]
                             authStorage.rememberPlaybackSpeed = true
-                            renderCategory(keepFocusTag = "speed")
+                            updateValuePillInPlace("speed", "${authStorage.lastPlaybackSpeed}×")
+                            val remRow = binding.layoutSettingsContainer.findViewWithTag<ViewGroup>("remember_speed")
+                            val sw = remRow?.findViewWithTag<FrameLayout>("ios_switch")
+                            if (sw != null) applyIosSwitchState(sw, true)
                         }
                     }
                     addToggleRow(
@@ -277,11 +310,11 @@ class SettingsActivity : AppCompatActivity() {
                     ) { authStorage.rememberPlaybackSpeed = !authStorage.rememberPlaybackSpeed }
                     addValueRow("seek_step", "快进步长", valueText = "${authStorage.seekStepSec} 秒") {
                         authStorage.cycleSeekStepSec()
-                        renderCategory(keepFocusTag = "seek_step")
+                        updateValuePillInPlace("seek_step", "${authStorage.seekStepSec} 秒")
                     }
                     addValueRow("play_end", "播完后", valueText = authStorage.playEndModeLabel()) {
                         authStorage.cyclePlayEndMode()
-                        renderCategory(keepFocusTag = "play_end")
+                        updateValuePillInPlace("play_end", authStorage.playEndModeLabel())
                     }
                 }
 
@@ -319,15 +352,15 @@ class SettingsActivity : AppCompatActivity() {
                     ) { authStorage.confirmBackToExit = !authStorage.confirmBackToExit }
                     addValueRow("sub_auto", "CC / AI 字幕", valueText = authStorage.subtitleAutoModeLabel()) {
                         authStorage.cycleSubtitleAutoMode()
-                        renderCategory(keepFocusTag = "sub_auto")
+                        updateValuePillInPlace("sub_auto", authStorage.subtitleAutoModeLabel())
                     }
                     addValueRow("sub_size", "字幕字号", valueText = "${authStorage.subtitleTextSizeSp.toInt()} sp") {
                         authStorage.cycleSubtitleTextSizeSp()
-                        renderCategory(keepFocusTag = "sub_size")
+                        updateValuePillInPlace("sub_size", "${authStorage.subtitleTextSizeSp.toInt()} sp")
                     }
                     addValueRow("ip_pref", "网络 IP 偏好", valueText = authStorage.ipPreferenceLabel()) {
                         authStorage.cycleIpPreference()
-                        renderCategory(keepFocusTag = "ip_pref")
+                        updateValuePillInPlace("ip_pref", authStorage.ipPreferenceLabel())
                     }
                 }
             }
@@ -352,7 +385,7 @@ class SettingsActivity : AppCompatActivity() {
                         authStorage.danmakuTextSizeSp = when (authStorage.danmakuTextSizeSp.toInt()) {
                             18 -> 20f; 20 -> 24f; 24 -> 28f; else -> 18f
                         }
-                        renderCategory(keepFocusTag = "dm_size")
+                        updateValuePillInPlace("dm_size", "${authStorage.danmakuTextSizeSp.toInt()} sp")
                     }
                     addValueRow("dm_alpha", "不透明度", valueText = "${(authStorage.danmakuAlpha * 100).toInt()}%") {
                         authStorage.danmakuAlpha = when {
@@ -360,7 +393,7 @@ class SettingsActivity : AppCompatActivity() {
                             authStorage.danmakuAlpha < 0.95f -> 1.0f
                             else -> 0.55f
                         }
-                        renderCategory(keepFocusTag = "dm_alpha")
+                        updateValuePillInPlace("dm_alpha", "${(authStorage.danmakuAlpha * 100).toInt()}%")
                     }
                     addValueRow("dm_area", "显示区域", valueText = "前 ${(authStorage.danmakuAreaRatio * 100).toInt()}% 屏") {
                         authStorage.danmakuAreaRatio = when {
@@ -369,56 +402,56 @@ class SettingsActivity : AppCompatActivity() {
                             authStorage.danmakuAreaRatio < 0.95f -> 1.0f
                             else -> 0.3f
                         }
-                        renderCategory(keepFocusTag = "dm_area")
+                        updateValuePillInPlace("dm_area", "前 ${(authStorage.danmakuAreaRatio * 100).toInt()}% 屏")
                     }
-                    val speedText = when {
+                    fun currentSpeedText(): String = when {
                         authStorage.danmakuSpeedFactor < 0.85f -> "慢速"
                         authStorage.danmakuSpeedFactor < 1.15f -> "标准"
                         authStorage.danmakuSpeedFactor < 1.45f -> "较快"
                         else -> "极速"
                     }
-                    addValueRow("dm_speed", "滚动速度", valueText = speedText) {
+                    addValueRow("dm_speed", "滚动速度", valueText = currentSpeedText()) {
                         authStorage.danmakuSpeedFactor = when {
                             authStorage.danmakuSpeedFactor < 0.85f -> 1.0f
                             authStorage.danmakuSpeedFactor < 1.15f -> 1.3f
                             authStorage.danmakuSpeedFactor < 1.45f -> 1.6f
                             else -> 0.7f
                         }
-                        renderCategory(keepFocusTag = "dm_speed")
+                        updateValuePillInPlace("dm_speed", currentSpeedText())
                     }
-                    val densityText = when (authStorage.danmakuMaxCount) {
+                    fun currentDensityText(): String = when (authStorage.danmakuMaxCount) {
                         15 -> "稀疏 (15)"; 30 -> "适中 (30)"; 45 -> "标准 (45)"; else -> "密集 (80)"
                     }
-                    addValueRow("dm_density", "同屏密度", valueText = densityText) {
+                    addValueRow("dm_density", "同屏密度", valueText = currentDensityText()) {
                         authStorage.danmakuMaxCount = when (authStorage.danmakuMaxCount) {
                             15 -> 30; 30 -> 45; 45 -> 80; else -> 15
                         }
-                        renderCategory(keepFocusTag = "dm_density")
+                        updateValuePillInPlace("dm_density", currentDensityText())
                     }
-                    val strokeText = when {
+                    fun currentStrokeText(): String = when {
                         authStorage.danmakuStrokeWidth < 2.2f -> "细"; authStorage.danmakuStrokeWidth < 3.8f -> "标准"; else -> "粗"
                     }
-                    addValueRow("dm_stroke", "描边粗细", valueText = strokeText) {
+                    addValueRow("dm_stroke", "描边粗细", valueText = currentStrokeText()) {
                         authStorage.danmakuStrokeWidth = when {
                             authStorage.danmakuStrokeWidth < 2.2f -> 3.0f
                             authStorage.danmakuStrokeWidth < 3.8f -> 4.5f
                             else -> 1.5f
                         }
-                        renderCategory(keepFocusTag = "dm_stroke")
+                        updateValuePillInPlace("dm_stroke", currentStrokeText())
                     }
                     addToggleRow("dm_bold", "字体加粗", checked = authStorage.danmakuBold) {
                         authStorage.danmakuBold = !authStorage.danmakuBold
                     }
-                    val spacingText = when {
+                    fun currentSpacingText(): String = when {
                         authStorage.danmakuLineSpacing < 1.24f -> "紧凑"; authStorage.danmakuLineSpacing < 1.44f -> "标准"; else -> "宽松"
                     }
-                    addValueRow("dm_spacing", "行间距", valueText = spacingText) {
+                    addValueRow("dm_spacing", "行间距", valueText = currentSpacingText()) {
                         authStorage.danmakuLineSpacing = when {
                             authStorage.danmakuLineSpacing < 1.24f -> 1.32f
                             authStorage.danmakuLineSpacing < 1.44f -> 1.55f
                             else -> 1.15f
                         }
-                        renderCategory(keepFocusTag = "dm_spacing")
+                        updateValuePillInPlace("dm_spacing", currentSpacingText())
                     }
                 }
 
@@ -455,7 +488,8 @@ class SettingsActivity : AppCompatActivity() {
                             confirmLabel = "保存"
                         ) { keywords ->
                             authStorage.danmakuBlockKeywords = keywords
-                            renderCategory(keepFocusTag = "dm_kw")
+                            val nextCnt = authStorage.getBlockedKeywordList().size
+                            updateValuePillInPlace("dm_kw", if (nextCnt == 0) "未设置" else "$nextCnt 个词")
                         }
                     }
                 }
@@ -465,7 +499,7 @@ class SettingsActivity : AppCompatActivity() {
                 addSection("大屏视觉") {
                     addValueRow("theme", "背景主题", valueText = authStorage.homeThemeLabel()) {
                         authStorage.cycleHomeThemeMode()
-                        renderCategory(keepFocusTag = "theme")
+                        updateValuePillInPlace("theme", authStorage.homeThemeLabel())
                     }
                     addToggleRow("hover", "悬停动态预览", checked = authStorage.hoverPreviewEnabled) {
                         authStorage.hoverPreviewEnabled = !authStorage.hoverPreviewEnabled
@@ -516,7 +550,7 @@ class SettingsActivity : AppCompatActivity() {
                             authStorage.playerSidebarAlpha < 0.92f -> 0.96f
                             else -> 0.65f
                         }
-                        renderCategory(keepFocusTag = "sidebar_alpha")
+                        updateValuePillInPlace("sidebar_alpha", "${(authStorage.playerSidebarAlpha * 100).toInt()}%")
                     }
                 }
 
@@ -533,7 +567,7 @@ class SettingsActivity : AppCompatActivity() {
                     addValueRow("clear_dislike", "清空不感兴趣与屏蔽 UP", valueText = if (dislikedCount == 0) "已清空" else "$dislikedCount 项") {
                         authStorage.clearNegativeFeedback()
                         BiliApp.recommendEngine.clearSeenSession()
-                        renderCategory(keepFocusTag = "clear_dislike")
+                        updateValuePillInPlace("clear_dislike", "已清空")
                         TvToast.show(this@SettingsActivity, "已清空不感兴趣与屏蔽 UP 列表")
                     }
                     addValueRow("cache", "图片与播放缓存", valueText = cacheSizeText) {
@@ -618,7 +652,7 @@ class SettingsActivity : AppCompatActivity() {
                             setResult(RESULT_OK)
                             lifecycleScope.launch {
                                 BiliApp.biliApi.refreshUserProfile()
-                                renderCategory()
+                                renderCategory(focusFirstRow = true)
                             }
                         }
                         adapter = accAdapter
@@ -667,7 +701,7 @@ class SettingsActivity : AppCompatActivity() {
                             confirmLabel = "保存"
                         ) { repo ->
                             authStorage.githubRepo = repo
-                            renderCategory(keepFocusTag = "repo")
+                            updateValuePillInPlace("repo", authStorage.githubRepo)
                         }
                     }
                 }
@@ -678,6 +712,9 @@ class SettingsActivity : AppCompatActivity() {
         if (target != null) {
             target.requestFocus()
             target.post {
+                if (keepFocusTag != null && savedScrollY > 0) {
+                    binding.scrollSettings.scrollTo(0, savedScrollY)
+                }
                 if (!target.hasFocus()) target.requestFocus()
                 isRebuildingCategory = false
             }
@@ -744,6 +781,7 @@ class SettingsActivity : AppCompatActivity() {
                 cornerRadius = dp(13).toFloat()
             }
             setPadding(dp(3), dp(3), dp(3), dp(3))
+            tag = "ios_switch"
         }
         val thumb = View(this).apply {
             background = GradientDrawable().apply {
@@ -758,15 +796,25 @@ class SettingsActivity : AppCompatActivity() {
         return track
     }
 
+    private fun applyIosSwitchState(track: FrameLayout, checked: Boolean) {
+        (track.background as? GradientDrawable)?.setColor(
+            if (checked) Color.parseColor("#FF30D158") else Color.parseColor("#FF3A3A3C")
+        )
+        val thumb = track.getChildAt(0) ?: return
+        val lp = thumb.layoutParams as? FrameLayout.LayoutParams ?: return
+        lp.gravity = if (checked) Gravity.END or Gravity.CENTER_VERTICAL else Gravity.START or Gravity.CENTER_VERTICAL
+        thumb.layoutParams = lp
+    }
+
     private fun refreshCookieHealth(interactive: Boolean) {
         if (!authStorage.isLoggedIn()) {
             cookieHealthText = "未登录"
-            if (activeCategory == 3) renderCategory()
+            if (activeCategory == 3) updateValuePillInPlace("cookie", cookieHealthText)
             if (interactive) startActivity(Intent(this, LoginActivity::class.java))
             return
         }
         cookieHealthText = "检测中…"
-        if (activeCategory == 3) renderCategory()
+        if (activeCategory == 3) updateValuePillInPlace("cookie", cookieHealthText)
         lifecycleScope.launch {
             val st = BiliApp.biliApi.checkCookieStatus()
             cookieHealthText = when {
@@ -774,7 +822,7 @@ class SettingsActivity : AppCompatActivity() {
                 st.needsRefresh -> "需续期"
                 else -> "正常"
             }
-            if (activeCategory == 3) renderCategory(keepFocusTag = if (interactive) "cookie" else null)
+            if (activeCategory == 3) updateValuePillInPlace("cookie", cookieHealthText)
             if (interactive) {
                 if (!st.loggedIn || st.needsRefresh) {
                     TvToast.show(this@SettingsActivity, st.message)
@@ -826,7 +874,7 @@ class SettingsActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val bytes = withContext(Dispatchers.IO) { dirSizeBytes(cacheDir) }
             cacheSizeText = formatBytes(bytes)
-            if (activeCategory == 2) renderCategory()
+            if (activeCategory == 2) updateValuePillInPlace("cache", cacheSizeText)
         }
     }
 
@@ -921,13 +969,15 @@ class SettingsActivity : AppCompatActivity() {
                     word.split(',', '，').map { it.trim() }.filter { it.isNotBlank() }.forEach { w ->
                         authStorage.addBlockedTitleKeyword(w)
                     }
-                    renderCategory(keepFocusTag = "title_filter")
+                    val cnt = authStorage.getBlockedTitleKeywordList().size
+                    updateValuePillInPlace("title_filter", if (cnt == 0) "未设置" else "$cnt 个")
                     setResult(RESULT_OK)
                 }
             } else {
                 val removed = list.removeAt(which - 1)
                 authStorage.blockedTitleKeywords = list.joinToString(",")
-                renderCategory(keepFocusTag = "title_filter")
+                val cnt = authStorage.getBlockedTitleKeywordList().size
+                updateValuePillInPlace("title_filter", if (cnt == 0) "未设置" else "$cnt 个")
                 setResult(RESULT_OK)
                 TvToast.show(this, "已移除屏蔽词：$removed")
             }
@@ -948,6 +998,7 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        categoryFocusJob?.cancel()
         activeLogServer?.stop()
         activeLogServer = null
         super.onDestroy()

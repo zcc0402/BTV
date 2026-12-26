@@ -144,6 +144,7 @@ class LivePlayerActivity : AppCompatActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val errorRoomId = roomId
                 if (activeLineIndex + 1 < liveStreamUrls.size) {
                     activeLineIndex += 1
                     binding.pbLiveLoading.visibility = View.VISIBLE
@@ -162,7 +163,9 @@ class LivePlayerActivity : AppCompatActivity() {
                     liveRetryJob?.cancel()
                     liveRetryJob = lifecycleScope.launch {
                         delay(delayMs)
-                        loadLiveStream(currentLiveQn)
+                        if (roomId == errorRoomId) {
+                            loadLiveStream(currentLiveQn)
+                        }
                     }
                 } else {
                     binding.pbLiveLoading.visibility = View.GONE
@@ -206,6 +209,7 @@ class LivePlayerActivity : AppCompatActivity() {
         liveDanmuConnectJob?.cancel()
         liveDanmakuClient?.disconnect()
         liveDanmakuClient = null
+        val targetRoomId = roomId
         dmTickJob = lifecycleScope.launch {
             while (isActive) {
                 val activeRender = binding.liveDanmakuView.isDanmakuVisible && player?.isPlaying == true
@@ -214,9 +218,10 @@ class LivePlayerActivity : AppCompatActivity() {
             }
         }
         liveDanmuConnectJob = lifecycleScope.launch {
-            val info = biliApi.fetchLiveDanmuInfo(roomId) ?: return@launch
-            if (!isActive || isFinishing || isDestroyed) return@launch
+            val info = biliApi.fetchLiveDanmuInfo(targetRoomId) ?: return@launch
+            if (!isActive || isFinishing || isDestroyed || targetRoomId != roomId) return@launch
             liveDanmakuClient = LiveDanmakuClient(BiliApp.httpClient.okHttpClient) { dm ->
+                if (targetRoomId != roomId) return@LiveDanmakuClient
                 val allowed = DanmakuFilter.shouldAllowLive(
                     item = dm,
                     localKeywords = authStorage.getBlockedKeywordList(),
@@ -224,23 +229,33 @@ class LivePlayerActivity : AppCompatActivity() {
                     blockColorful = authStorage.danmakuBlockColorful
                 )
                 if (allowed) {
-                    runOnUiThread { if (!isFinishing && !isDestroyed) binding.liveDanmakuView.pushLiveDanmaku(dm) }
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed && targetRoomId == roomId) {
+                            binding.liveDanmakuView.pushLiveDanmaku(dm)
+                        }
+                    }
                 }
-            }.also { it.connect(roomId, uid, info) }
+            }.also { it.connect(targetRoomId, uid, info) }
         }
     }
 
     private fun loadLiveStream(targetQn: Int) {
         liveLoadJob?.cancel()
+        val targetRoomId = roomId
         binding.pbLiveLoading.visibility = View.VISIBLE
         liveLoadJob = lifecycleScope.launch {
-            runCatching { biliApi.fetchLiveStreamInfo(roomId, targetQn) }
+            runCatching { biliApi.fetchLiveStreamInfo(targetRoomId, targetQn) }
                 .onSuccess { info ->
+                    if (targetRoomId != roomId) return@onSuccess
                     currentLiveQn = info.currentQn
                     availableLiveQns = filterSupportedLiveQns(info.availableQns)
                     if (info.uid > 0L) {
                         anchorUid = info.uid
-                        lifecycleScope.launch { isFollowingAnchor = biliApi.checkFollowing(anchorUid) }
+                        val checkUid = info.uid
+                        lifecycleScope.launch {
+                            val following = biliApi.checkFollowing(checkUid)
+                            if (targetRoomId == roomId) isFollowingAnchor = following
+                        }
                     }
                     if (info.uname.isNotBlank()) anchorName = info.uname
                     if (info.title.isNotBlank()) {
@@ -283,6 +298,7 @@ class LivePlayerActivity : AppCompatActivity() {
                     playStreamUrl(liveStreamUrls[activeLineIndex])
                 }
                 .onFailure { err ->
+                    if (targetRoomId != roomId) return@onFailure
                     binding.pbLiveLoading.visibility = View.GONE
                     TvToast.show(this@LivePlayerActivity, "获取直播地址失败: ${err.message}", 3200L)
                 }
@@ -510,7 +526,8 @@ class LivePlayerActivity : AppCompatActivity() {
             row.addView(nameTv, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             row.addView(valTv)
             row.setOnFocusChangeListener { v, hasFocus ->
-                v.animate().scaleX(if (hasFocus) 1.02f else 1f).scaleY(if (hasFocus) 1.02f else 1f).setDuration(120L).start()
+                v.animate().cancel()
+                v.animate().scaleX(if (hasFocus) 1.02f else 1f).scaleY(if (hasFocus) 1.02f else 1f).setDuration(100L).start()
             }
             row.setOnClickListener {
                 onClick()
@@ -762,8 +779,12 @@ class LivePlayerActivity : AppCompatActivity() {
         val nextTitle = roomQueueTitles.getOrNull(roomQueueIndex).orEmpty()
         anchorName = roomQueueUnames.getOrNull(roomQueueIndex).orEmpty()
         anchorUid = 0L
+        isFollowingAnchor = false
         isRoomOffline = false
         liveRetryCount = 0
+        liveRetryJob?.cancel()
+        liveStreamUrls = emptyList()
+        activeLineIndex = 0
         binding.tvLiveTitle.text = if (anchorName.isNotBlank()) "$nextTitle  ·  $anchorName" else nextTitle
         binding.tvLiveMeta.text = "切换直播间 (${roomQueueIndex + 1}/${roomQueueIds.size})…"
         binding.layoutLiveHud.visibility = View.VISIBLE

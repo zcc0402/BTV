@@ -1,31 +1,28 @@
 package com.bililitetv.ui
 
 import android.content.Intent
-import android.graphics.Outline
+import android.content.res.ColorStateList
 import android.os.Bundle
 import android.view.KeyEvent
-import android.content.res.ColorStateList
 import android.view.View
 import android.widget.ImageButton
-import androidx.core.widget.ImageViewCompat
-import android.view.ViewGroup
-import android.view.ViewOutlineProvider
-import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.widget.ImageViewCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
+import coil.Coil
 import coil.load
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import com.bililitetv.BiliApp
-import com.bililitetv.data.AuthStorage
 import com.bililitetv.databinding.ActivityDetailBinding
 import com.bililitetv.model.CommentItem
 import com.bililitetv.model.VideoDetail
 import com.bililitetv.model.VideoItem
 import com.bililitetv.network.BiliApi
-import com.bililitetv.network.BiliHttpClient
-import com.bililitetv.network.WbiSigner
+import com.bililitetv.util.ImageUrlOptimizer
 import kotlinx.coroutines.launch
 
 class DetailActivity : AppCompatActivity() {
@@ -63,7 +60,6 @@ class DetailActivity : AppCompatActivity() {
     private var lastRelatedSeedBvid = ""
     private var isLoadingRelated = false
     private var relatedHasMore = true
-    private var heroCollapsed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,11 +75,9 @@ class DetailActivity : AppCompatActivity() {
             return
         }
 
-
-
         binding.tvDetailTitle.text = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         binding.btnUpSpace.text = intent.getStringExtra(EXTRA_AUTHOR).orEmpty()
-        binding.ivDetailCover.load(com.bililitetv.util.ImageUrlOptimizer.forCardCover(intent.getStringExtra(EXTRA_COVER).orEmpty())) {
+        binding.ivDetailCover.load(ImageUrlOptimizer.forCardCover(intent.getStringExtra(EXTRA_COVER).orEmpty())) {
             size(640, 360)
         }
 
@@ -120,20 +114,15 @@ class DetailActivity : AppCompatActivity() {
 
         relatedAdapter = VideoCardAdapter(
             onClick = { item -> openRelated(item) },
-            onNearEnd = { loadMoreRelatedVideos() },
-            onItemFocused = { item ->
-                val idx = relatedAdapter.currentItems().indexOfFirst { it.bvid == item.bvid }
-                if (idx >= 4 && !heroCollapsed) {
-                    setHeroCollapsed(true)
-                } else if (idx in 0..3 && heroCollapsed) {
-                    setHeroCollapsed(false)
-                }
-            }
+            onNearEnd = { loadMoreRelatedVideos() }
         )
         binding.rvRelated.layoutManager = TvGridLayoutManager(this, 4, trapHorizontalEdges = true)
+            .apply { initialPrefetchItemCount = 8 }
         binding.rvRelated.setHasFixedSize(true)
-        binding.rvRelated.setItemViewCacheSize(8)
+        binding.rvRelated.setItemViewCacheSize(12)
+        binding.rvRelated.recycledViewPool.setMaxRecycledViews(0, 24)
         binding.rvRelated.adapter = relatedAdapter
+        (binding.rvRelated.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
 
         commentAdapter = CommentAdapter(
             onCommentClick = { comment -> showCommentModal(comment) },
@@ -158,6 +147,25 @@ class DetailActivity : AppCompatActivity() {
         (binding.rvComments.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
     }
 
+    private fun prefetchRelatedCovers(list: List<VideoItem>) {
+        if (list.isEmpty()) return
+        val loader = Coil.imageLoader(this)
+        list.take(8).forEach { item ->
+            val url = ImageUrlOptimizer.forCardCover(item.coverUrl)
+            if (url.isNotBlank()) {
+                loader.enqueue(
+                    ImageRequest.Builder(this)
+                        .data(url)
+                        .size(VideoCardAdapter.COVER_WIDTH, VideoCardAdapter.COVER_HEIGHT)
+                        .allowRgb565(true)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .build()
+                )
+            }
+        }
+    }
+
     private fun setupActions() {
         binding.btnPlayNow.setOnClickListener {
             launchPlayer(selectedPartIndex, startSec = initialProgressSec)
@@ -180,7 +188,7 @@ class DetailActivity : AppCompatActivity() {
             view.setOnFocusChangeListener { v, hasFocus ->
                 val s = if (hasFocus) 1.08f else 1.0f
                 v.animate().cancel()
-                v.animate().scaleX(s).scaleY(s).setDuration(130L).start()
+                v.animate().scaleX(s).scaleY(s).setDuration(110L).start()
                 if (v is ImageButton) {
                     applyActionButtonTint(v, hasFocus)
                 }
@@ -291,16 +299,23 @@ class DetailActivity : AppCompatActivity() {
             finish()
         }
         binding.btnOpenComments.setOnClickListener {
+            bottomTabFocusJob?.cancel()
             selectBottomTab(1, focusContent = true)
         }
-        binding.btnTabRelated.setOnClickListener { selectBottomTab(0, focusContent = false) }
-        binding.btnTabComments.setOnClickListener { selectBottomTab(1, focusContent = false) }
+        binding.btnTabRelated.setOnClickListener {
+            bottomTabFocusJob?.cancel()
+            selectBottomTab(0, focusContent = false)
+        }
+        binding.btnTabComments.setOnClickListener {
+            bottomTabFocusJob?.cancel()
+            selectBottomTab(1, focusContent = false)
+        }
         val attachTabFocus: (View, Int) -> Unit = { tabView, idx ->
             tabView.setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus && activeBottomTab != idx) {
                     bottomTabFocusJob?.cancel()
                     bottomTabFocusJob = lifecycleScope.launch {
-                        kotlinx.coroutines.delay(130L)
+                        kotlinx.coroutines.delay(110L)
                         if (tabView.hasFocus() && activeBottomTab != idx) {
                             selectBottomTab(idx, focusContent = false)
                         }
@@ -326,7 +341,7 @@ class DetailActivity : AppCompatActivity() {
                     binding.tvDetailMeta.text =
                         "${dateStr}播放 ${d.viewCount}  ·  弹幕 ${d.danmakuCount}  ·  赞 ${d.likeCount}"
                     binding.tvDetailDesc.text = if (d.desc.isBlank()) "暂无简介（按确定查看详情）" else "${d.desc.replace("\n", " ")}  ·  展开全文"
-                    binding.ivDetailCover.load(com.bililitetv.util.ImageUrlOptimizer.forCardCover(d.coverUrl)) {
+                    binding.ivDetailCover.load(ImageUrlOptimizer.forCardCover(d.coverUrl)) {
                         size(640, 360)
                     }
 
@@ -350,6 +365,7 @@ class DetailActivity : AppCompatActivity() {
                         val firstBatch = biliApi.fetchRelatedVideos(d.bvid).filter { relatedSeenBvids.add(it.bvid) }
                         lastRelatedSeedBvid = firstBatch.lastOrNull()?.bvid.orEmpty()
                         relatedAdapter.submitNewList(firstBatch)
+                        prefetchRelatedCovers(firstBatch)
                     }
                     launch {
                         val tags = runCatching { biliApi.fetchVideoTags(d.bvid) }.getOrDefault(emptyList())
@@ -463,6 +479,12 @@ class DetailActivity : AppCompatActivity() {
         }
     }
 
+    private fun focusActiveBottomTab(): Boolean {
+        val targetTab = if (activeBottomTab == 0) binding.btnTabRelated else binding.btnTabComments
+        targetTab.requestFocus()
+        return true
+    }
+
     private fun updateCommentsPaneVisibility() {
         val count = commentAdapter.itemCount
         binding.btnTabComments.text = when {
@@ -517,6 +539,7 @@ class DetailActivity : AppCompatActivity() {
                     } else {
                         lastRelatedSeedBvid = more.last().bvid
                         relatedAdapter.appendItems(more)
+                        prefetchRelatedCovers(more)
                     }
                 }
             isLoadingRelated = false
@@ -654,11 +677,7 @@ class DetailActivity : AppCompatActivity() {
                             ?: binding.rvPages.requestFocus()
                         return true
                     }
-                    if (relatedAdapter.itemCount > 0) {
-                        binding.rvRelated.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
-                            ?: binding.rvRelated.requestFocus()
-                        return true
-                    }
+                    return focusActiveBottomTab()
                 }
                 if (findRvItem(binding.rvDetailTags, focused) != null) {
                     if (binding.rvPages.visibility == View.VISIBLE && pageAdapter.itemCount > 0) {
@@ -666,11 +685,21 @@ class DetailActivity : AppCompatActivity() {
                             ?: binding.rvPages.requestFocus()
                         return true
                     }
-                    if (relatedAdapter.itemCount > 0) {
-                        binding.rvRelated.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
-                            ?: binding.rvRelated.requestFocus()
-                        return true
-                    }
+                    return focusActiveBottomTab()
+                }
+                if (findRvItem(binding.rvPages, focused) != null) {
+                    return focusActiveBottomTab()
+                }
+                // Commit-on-Down for Related / Comments tabs (never drop switch during 110ms focus debounce)
+                if (focused === binding.btnTabRelated) {
+                    bottomTabFocusJob?.cancel()
+                    selectBottomTab(0, focusContent = true)
+                    return true
+                }
+                if (focused === binding.btnTabComments || focused === binding.btnDetailCommentSort) {
+                    bottomTabFocusJob?.cancel()
+                    selectBottomTab(1, focusContent = true)
+                    return true
                 }
             }
             if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
@@ -688,9 +717,9 @@ class DetailActivity : AppCompatActivity() {
                 }
                 val relChild = findRvItem(binding.rvRelated, focused)
                 if (relChild != null) {
+                    val span = (binding.rvRelated.layoutManager as? GridLayoutManager)?.spanCount ?: 4
                     val pos = binding.rvRelated.getChildAdapterPosition(relChild)
-                    if (pos in 0 until 4) {
-                        if (heroCollapsed) setHeroCollapsed(false)
+                    if (pos in 0 until span) {
                         binding.btnTabRelated.requestFocus()
                         return true
                     }
@@ -699,13 +728,11 @@ class DetailActivity : AppCompatActivity() {
                 if (commentChild != null) {
                     val pos = binding.rvComments.getChildAdapterPosition(commentChild)
                     if (pos == 0) {
-                        if (heroCollapsed) setHeroCollapsed(false)
                         binding.btnTabComments.requestFocus()
                         return true
                     }
                 }
                 if (focused === binding.btnTabRelated || focused === binding.btnTabComments || focused === binding.btnDetailCommentSort) {
-                    if (heroCollapsed) setHeroCollapsed(false)
                     if (binding.rvPages.visibility == View.VISIBLE && pageAdapter.itemCount > 0) {
                         binding.rvPages.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
                             ?: binding.btnPlayNow.requestFocus()
@@ -724,18 +751,6 @@ class DetailActivity : AppCompatActivity() {
                     } else {
                         binding.btnPlayNow.requestFocus()
                     }
-                    return true
-                }
-            }
-            if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                if (focused === binding.btnTabRelated && binding.rvRelated.visibility == View.VISIBLE) {
-                    binding.rvRelated.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
-                    return true
-                }
-                if ((focused === binding.btnTabComments || focused === binding.btnDetailCommentSort) &&
-                    binding.rvComments.visibility == View.VISIBLE && commentAdapter.itemCount > 0
-                ) {
-                    binding.rvComments.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
                     return true
                 }
             }
@@ -817,12 +832,11 @@ class DetailActivity : AppCompatActivity() {
     private fun setupBackNavigation() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (heroCollapsed) {
-                    setHeroCollapsed(false)
+                val f = currentFocus
+                if (activeBottomTab == 0 && f != null && isDescendantOf(f, binding.rvRelated)) {
                     binding.rvRelated.scrollToPosition(0)
-                    binding.rvComments.scrollToPosition(0)
                     binding.btnPlayNow.requestFocus()
-                } else if (activeBottomTab == 1 && currentFocus != null && isDescendantOf(currentFocus!!, binding.rvComments)) {
+                } else if (activeBottomTab == 1 && f != null && isDescendantOf(f, binding.rvComments)) {
                     binding.rvComments.scrollToPosition(0)
                     binding.btnTabComments.requestFocus()
                 } else {
@@ -830,11 +844,5 @@ class DetailActivity : AppCompatActivity() {
                 }
             }
         })
-    }
-
-    private fun setHeroCollapsed(collapsed: Boolean) {
-        heroCollapsed = collapsed
-        binding.layoutDetailHero.visibility = if (collapsed) View.GONE else View.VISIBLE
-        binding.layoutHeroBackdrop.visibility = if (collapsed) View.GONE else View.VISIBLE
     }
 }

@@ -12,7 +12,6 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
 import coil.request.CachePolicy
-import coil.transform.CircleCropTransformation
 import com.bililitetv.databinding.ItemVideoCardBinding
 import com.bililitetv.model.VideoItem
 import com.bililitetv.util.ImageUrlOptimizer
@@ -33,6 +32,11 @@ class VideoCardAdapter(
         const val COVER_WIDTH = 480
         const val COVER_HEIGHT = 270
         private val FOCUS_INTERPOLATOR = android.view.animation.DecelerateInterpolator(1.5f)
+        private val OVAL_OUTLINE_PROVIDER = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setOval(0, 0, view.width, view.height)
+            }
+        }
         private val DATE_FMT = object : ThreadLocal<SimpleDateFormat>() {
             override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
         }
@@ -129,6 +133,9 @@ class VideoCardAdapter(
             }
         }
         binding.thumbContainer.clipToOutline = true
+        // Hardware-accelerated oval clipping eliminates CPU CircleCropTransformation bitmap copies
+        binding.ivAvatar.outlineProvider = OVAL_OUTLINE_PROVIDER
+        binding.ivAvatar.clipToOutline = true
         return VideoViewHolder(binding)
     }
 
@@ -280,10 +287,10 @@ class VideoCardAdapter(
                 binding.ivAvatar.visibility = View.VISIBLE
                 binding.ivAvatar.load(ImageUrlOptimizer.forAvatar(item.avatarUrl)) {
                     size(120, 120)
+                    allowRgb565(true)
                     crossfade(false)
                     memoryCachePolicy(CachePolicy.ENABLED)
                     diskCachePolicy(CachePolicy.ENABLED)
-                    transformations(CircleCropTransformation())
                     listener(
                         onSuccess = { _, _ -> binding.tvAvatarLetter.visibility = View.GONE },
                         onError = { _, _ -> binding.tvAvatarLetter.visibility = View.VISIBLE }

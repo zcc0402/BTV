@@ -20,6 +20,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import coil.Coil
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import com.bililitetv.BiliApp
 import com.bililitetv.R
 import com.bililitetv.data.AuthStorage
@@ -28,6 +31,7 @@ import com.bililitetv.model.CommentLink
 import com.bililitetv.model.CommentLinkType
 import com.bililitetv.model.VideoItem
 import com.bililitetv.network.BiliApi
+import com.bililitetv.util.ImageUrlOptimizer
 import com.bililitetv.util.LanSearchServer
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
@@ -82,6 +86,7 @@ class SearchActivity : AppCompatActivity() {
     private var isSearching = false
     private var hasMoreResults = true
     private var totalLoaded = 0
+    private var activeSearchRequestKey = ""
     private var hotWords: List<String> = emptyList()
     private var suggestJob: Job? = null
     private var searchJob: Job? = null
@@ -107,13 +112,19 @@ class SearchActivity : AppCompatActivity() {
         }
         (binding.rvKeypad.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
 
-        // Search category tabs (focus-to-switch)
+        // Search category tabs (focus-to-switch; keep focus on tab bar so Left/Right sweep never gets yanked down)
         typeAdapter = ChipAdapter(selectOnFocus = true) { pos, _ ->
+            val nextType = searchTypes.getOrNull(pos)?.first ?: return@ChipAdapter
+            val changed = activeType != nextType
             typeAdapter.setSelected(pos)
-            activeType = searchTypes[pos].first
-            sortIndex = 0
-            updateSortButtonUi()
-            if (lastKeyword.isNotBlank()) doSearch(lastKeyword, reset = true)
+            activeType = nextType
+            if (changed) {
+                sortIndex = 0
+                updateSortButtonUi()
+                if (lastKeyword.isNotBlank()) {
+                    doSearch(lastKeyword, reset = true, autoFocusResults = false)
+                }
+            }
         }
         binding.rvSearchTypes.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         binding.rvSearchTypes.adapter = typeAdapter
@@ -125,7 +136,7 @@ class SearchActivity : AppCompatActivity() {
         suggestionAdapter = ChipAdapter { _, word ->
             binding.etSearch.setText(word)
             binding.etSearch.setSelection(word.length)
-            doSearch(word, reset = true)
+            doSearch(word, reset = true, autoFocusResults = true)
         }
         binding.rvSuggestions.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         binding.rvSuggestions.adapter = suggestionAdapter
@@ -134,7 +145,7 @@ class SearchActivity : AppCompatActivity() {
         historyAdapter = ChipAdapter { _, word ->
             binding.etSearch.setText(word)
             binding.etSearch.setSelection(word.length)
-            doSearch(word, reset = true)
+            doSearch(word, reset = true, autoFocusResults = true)
         }
         binding.rvSearchHistory.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         binding.rvSearchHistory.adapter = historyAdapter
@@ -143,7 +154,7 @@ class SearchActivity : AppCompatActivity() {
         hotWordAdapter = HotWordAdapter { word ->
             binding.etSearch.setText(word)
             binding.etSearch.setSelection(word.length)
-            doSearch(word, reset = true)
+            doSearch(word, reset = true, autoFocusResults = true)
         }
         binding.rvHotWords.layoutManager = GridLayoutManager(this, 2)
         binding.rvHotWords.adapter = hotWordAdapter
@@ -154,7 +165,7 @@ class SearchActivity : AppCompatActivity() {
             onLongClick = { item -> openItem(item, forceDetail = true) },
             onNearEnd = {
                 if (lastKeyword.isNotBlank() && !isSearching && hasMoreResults) {
-                    doSearch(lastKeyword, reset = false)
+                    doSearch(lastKeyword, reset = false, autoFocusResults = false)
                 }
             }
         )
@@ -163,6 +174,7 @@ class SearchActivity : AppCompatActivity() {
         binding.rvSearchResults.layoutManager = gridLm
         binding.rvSearchResults.setHasFixedSize(true)
         binding.rvSearchResults.setItemViewCacheSize(12)
+        binding.rvSearchResults.recycledViewPool.setMaxRecycledViews(0, 24)
         binding.rvSearchResults.adapter = resultAdapter
         (binding.rvSearchTypes.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
         (binding.rvSuggestions.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
@@ -190,15 +202,19 @@ class SearchActivity : AppCompatActivity() {
                 }
             }
         }
-        binding.btnDoSearch.setOnClickListener { doSearch(binding.etSearch.text.toString().trim(), reset = true) }
+        binding.btnDoSearch.setOnClickListener {
+            doSearch(binding.etSearch.text.toString().trim(), reset = true, autoFocusResults = true)
+        }
         binding.layoutQrSearchCard.setOnClickListener { openPhoneQrModal() }
-        binding.btnSearchRetry.setOnClickListener { if (lastKeyword.isNotBlank()) doSearch(lastKeyword, reset = true) }
+        binding.btnSearchRetry.setOnClickListener {
+            if (lastKeyword.isNotBlank()) doSearch(lastKeyword, reset = true, autoFocusResults = true)
+        }
         binding.btnSearchSort.setOnClickListener {
             val opts = currentSortOptions()
             if (opts.isEmpty()) return@setOnClickListener
             sortIndex = (sortIndex + 1) % opts.size
             updateSortButtonUi()
-            if (lastKeyword.isNotBlank()) doSearch(lastKeyword, reset = true)
+            if (lastKeyword.isNotBlank()) doSearch(lastKeyword, reset = true, autoFocusResults = false)
         }
         binding.btnClearHistory.setOnClickListener {
             authStorage.clearSearchHistory()
@@ -213,7 +229,7 @@ class SearchActivity : AppCompatActivity() {
                 actionId == EditorInfo.IME_ACTION_SEND
             val isEnterKey = event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
             if (isAction || isEnterKey) {
-                doSearch(binding.etSearch.text.toString().trim(), reset = true)
+                doSearch(binding.etSearch.text.toString().trim(), reset = true, autoFocusResults = true)
                 true
             } else false
         }
@@ -249,7 +265,7 @@ class SearchActivity : AppCompatActivity() {
         if (initialQuery.isNotBlank()) {
             binding.etSearch.setText(initialQuery)
             binding.etSearch.setSelection(initialQuery.length)
-            doSearch(initialQuery, reset = true)
+            doSearch(initialQuery, reset = true, autoFocusResults = true)
         } else {
             showDiscoveryPane()
             binding.rvKeypad.post {
@@ -283,13 +299,63 @@ class SearchActivity : AppCompatActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             val f = currentFocus
-            if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-                var cur = f
-                var itemRoot: View? = null
-                while (cur != null && cur.parent is View) {
-                    if (cur.parent === binding.rvSearchResults) { itemRoot = cur; break }
-                    cur = cur.parent as View
+            // Commit-on-Down & predictable Right-edge routing on rvSearchTypes
+            val typeChild = findDirectRvChild(binding.rvSearchTypes, f)
+            if (typeChild != null) {
+                val pos = binding.rvSearchTypes.getChildAdapterPosition(typeChild)
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        if (pos != RecyclerView.NO_POSITION) {
+                            typeAdapter.commitFocusedOrPending(pos)
+                        }
+                        if (resultAdapter.itemCount > 0) {
+                            binding.rvSearchResults.scrollToPosition(0)
+                            binding.rvSearchResults.post {
+                                binding.rvSearchResults.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                            }
+                            return true
+                        }
+                        if (binding.btnSearchRetry.visibility == View.VISIBLE) {
+                            binding.btnSearchRetry.requestFocus()
+                            return true
+                        }
+                        return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (pos == typeAdapter.itemCount - 1) {
+                            if (binding.btnSearchSort.visibility == View.VISIBLE) {
+                                binding.btnSearchSort.requestFocus()
+                            }
+                            return true
+                        }
+                    }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        if (pos == 0) {
+                            binding.btnDoSearch.requestFocus()
+                            return true
+                        }
+                    }
                 }
+            }
+
+            if (f === binding.btnSearchSort) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        val lastPos = (typeAdapter.itemCount - 1).coerceAtLeast(0)
+                        binding.rvSearchTypes.findViewHolderForAdapterPosition(lastPos)?.itemView?.requestFocus()
+                        return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        if (resultAdapter.itemCount > 0) {
+                            binding.rvSearchResults.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                            return true
+                        }
+                    }
+                }
+            }
+
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                val itemRoot = findDirectRvChild(binding.rvSearchResults, f)
                 if (itemRoot != null) {
                     val span = (binding.rvSearchResults.layoutManager as? GridLayoutManager)?.spanCount ?: 3
                     val pos = binding.rvSearchResults.getChildAdapterPosition(itemRoot)
@@ -305,6 +371,15 @@ class SearchActivity : AppCompatActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    private fun findDirectRvChild(rv: RecyclerView, focused: View?): View? {
+        var cur = focused
+        while (cur != null && cur.parent is View) {
+            if (cur.parent === rv) return cur
+            cur = cur.parent as View
+        }
+        return null
+    }
+
     private fun isDescendantOf(child: View, ancestor: View): Boolean {
         var cur: View? = child
         while (cur != null) {
@@ -312,6 +387,25 @@ class SearchActivity : AppCompatActivity() {
             cur = cur.parent as? View
         }
         return false
+    }
+
+    private fun prefetchResultCovers(list: List<VideoItem>) {
+        if (list.isEmpty()) return
+        val loader = Coil.imageLoader(this)
+        list.take(12).forEach { item ->
+            val url = ImageUrlOptimizer.forCardCover(item.coverUrl)
+            if (url.isNotBlank()) {
+                loader.enqueue(
+                    ImageRequest.Builder(this)
+                        .data(url)
+                        .size(VideoCardAdapter.COVER_WIDTH, VideoCardAdapter.COVER_HEIGHT)
+                        .allowRgb565(true)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .build()
+                )
+            }
+        }
     }
 
     private fun showDiscoveryPane() {
@@ -388,7 +482,7 @@ class SearchActivity : AppCompatActivity() {
                         is com.bililitetv.util.BiliPushLinkParser.PushTarget.SearchQuery -> {
                             binding.etSearch.setText(target.query)
                             binding.etSearch.setSelection(target.query.length)
-                            doSearch(target.query, reset = true)
+                            doSearch(target.query, reset = true, autoFocusResults = true)
                         }
                     }
                 }
@@ -523,7 +617,7 @@ class SearchActivity : AppCompatActivity() {
         }
     }
 
-    private fun doSearch(keyword: String, reset: Boolean) {
+    private fun doSearch(keyword: String, reset: Boolean, autoFocusResults: Boolean = true) {
         if (keyword.isBlank()) return
         if (!reset && (isSearching || !hasMoreResults)) return
 
@@ -589,7 +683,8 @@ class SearchActivity : AppCompatActivity() {
             searchPage += 1
         }
 
-        val typeLabel = searchTypes.firstOrNull { it.first == activeType }?.second ?: "视频"
+        val reqType = activeType
+        val typeLabel = searchTypes.firstOrNull { it.first == reqType }?.second ?: "视频"
         val orderParam = currentSortOptions().getOrNull(sortIndex)?.first ?: "totalrank"
         val orderLabel = currentSortOptions().getOrNull(sortIndex)?.second
         val suffix = if (orderLabel != null) " · $orderLabel" else ""
@@ -602,9 +697,12 @@ class SearchActivity : AppCompatActivity() {
         }
 
         val targetPage = searchPage
+        val requestKey = "$keyword|$reqType|$orderParam|$targetPage"
+        activeSearchRequestKey = requestKey
         searchJob = lifecycleScope.launch {
-            runCatching { biliApi.searchByType(keyword, activeType, page = targetPage, order = orderParam) }
+            runCatching { biliApi.searchByType(keyword, reqType, page = targetPage, order = orderParam) }
                 .onSuccess { list ->
+                    if (requestKey != activeSearchRequestKey) return@onSuccess
                     isSearching = false
                     if (reset) {
                         totalLoaded = list.size
@@ -615,14 +713,21 @@ class SearchActivity : AppCompatActivity() {
                             "已加载 $totalLoaded 条${typeLabel}结果$suffix" + if (!hasMoreResults) "（已到底）" else ""
                         }
                         resultAdapter.submitNewList(list)
+                        binding.rvSearchResults.scrollToPosition(0)
+                        prefetchResultCovers(list)
                         val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
                         imm?.hideSoftInputFromWindow(binding.etSearch.windowToken, 0)
-                        if (list.isNotEmpty()) {
-                            binding.rvSearchResults.post {
-                                binding.rvSearchResults.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                        val focusOnTabBar = currentFocus?.let {
+                            isDescendantOf(it, binding.rvSearchTypes) || it === binding.btnSearchSort
+                        } == true
+                        if (autoFocusResults && !focusOnTabBar) {
+                            if (list.isNotEmpty()) {
+                                binding.rvSearchResults.post {
+                                    binding.rvSearchResults.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                                }
+                            } else {
+                                binding.btnDoSearch.requestFocus()
                             }
-                        } else {
-                            binding.btnDoSearch.requestFocus()
                         }
                     } else {
                         if (list.isEmpty()) {
@@ -632,16 +737,24 @@ class SearchActivity : AppCompatActivity() {
                             totalLoaded += list.size
                             if (list.size < 10) hasMoreResults = false
                             resultAdapter.appendItems(list)
+                            prefetchResultCovers(list)
                             binding.tvSearchStatus.text = "已加载 $totalLoaded 条${typeLabel}结果$suffix" + if (!hasMoreResults) "（已到底）" else ""
                         }
                     }
                 }
                 .onFailure { err ->
+                    if (requestKey != activeSearchRequestKey) return@onFailure
                     isSearching = false
                     if (reset) {
+                        resultAdapter.submitNewList(emptyList())
                         binding.tvSearchStatus.text = "搜索失败: ${err.message}"
                         binding.btnSearchRetry.visibility = View.VISIBLE
-                        binding.btnSearchRetry.requestFocus()
+                        val focusOnTabBar = currentFocus?.let {
+                            isDescendantOf(it, binding.rvSearchTypes) || it === binding.btnSearchSort
+                        } == true
+                        if (autoFocusResults && !focusOnTabBar) {
+                            binding.btnSearchRetry.requestFocus()
+                        }
                     } else {
                         searchPage = (searchPage - 1).coerceAtLeast(1)
                         TvToast.show(this@SearchActivity, "加载更多失败: ${err.message}")
