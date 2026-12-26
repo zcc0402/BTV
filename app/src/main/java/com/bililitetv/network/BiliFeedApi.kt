@@ -274,11 +274,24 @@ class BiliFeedApi(private val core: BiliApiCore) {
                     }
                 }
                 val filtered = when (filterType) {
-                "video" -> out.filter { !it.bvid.startsWith("opus_") }
-                "opus" -> out.filter { it.bvid.startsWith("opus_") }
-                else -> out
-            }
-            DynamicFeedResult(filtered, nextOffset)
+                    "video" -> out.filter { !it.bvid.startsWith("opus_") && !it.bvid.startsWith("cv", ignoreCase = true) }
+                    "opus" -> out.filter { it.bvid.startsWith("opus_") || it.bvid.startsWith("cv", ignoreCase = true) }
+                    else -> out
+                }
+                if (filterType == "opus" && filtered.size < 8 && nextOffset.isNotBlank() && offset.isBlank()) {
+                    val acc = filtered.toMutableList()
+                    var curOff = nextOffset
+                    repeat(2) {
+                        if (acc.size >= 10 || curOff.isBlank()) return@repeat
+                        val more = runCatching {
+                            fetchDynamicVideos(offset = curOff, hostMid = hostMid, filterType = "opus")
+                        }.getOrNull() ?: return@repeat
+                        acc.addAll(more.items)
+                        curOff = more.nextOffset
+                    }
+                    return@withContext DynamicFeedResult(acc.distinctBy { it.bvid }, curOff)
+                }
+                DynamicFeedResult(filtered, nextOffset)
             }
         }
 

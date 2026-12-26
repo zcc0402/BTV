@@ -19,8 +19,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * Apple TV-style dynamic ambient glow backdrop.
- * Samples a tiny 24x24 thumbnail from the focused card and smoothly cross-fades
- * a low-saturation radial gradient over the pure OLED dark TV background.
+ * Debounced cleanly so fast D-pad browsing never triggers background image decoding
+ * or 4K full-screen GradientDrawable shader rebuilds.
  */
 class AmbientBackdropHelper(
     private val context: Context,
@@ -44,8 +44,10 @@ class AmbientBackdropHelper(
         lastUrl = coverUrl
         sampleJob?.cancel()
         sampleJob = scope.launch {
-            delay(180L)
-            val accent = sampleAccentColor(coverUrl) ?: return@launch
+            // Wait until user actually rests on a card so rapid D-pad movement stays 60fps
+            delay(380L)
+            val accent = sampleAccentColor(ImageUrlOptimizer.forMiniCover(coverUrl)) ?: return@launch
+            if (accent == currentGlowColor) return@launch
             animateGlowTo(accent)
         }
     }
@@ -100,7 +102,7 @@ class AmbientBackdropHelper(
         val hsv = FloatArray(3)
         Color.RGBToHSV((rSum / count).toInt(), (gSum / count).toInt(), (bSum / count).toInt(), hsv)
         hsv[1] = hsv[1].coerceIn(0.22f, 0.52f)
-        hsv[2] = 0.24f // Deep cinematic glow so white TV text stays razor-sharp
+        hsv[2] = 0.24f
         return Color.HSVToColor(hsv)
     }
 
@@ -111,12 +113,16 @@ class AmbientBackdropHelper(
         }
         animator?.cancel()
         val from = currentGlowColor
+        var lastApplied = from
         animator = ValueAnimator.ofObject(ArgbEvaluator(), from, targetColor).apply {
-            duration = 420L
+            duration = 240L
             addUpdateListener { va ->
                 val c = va.animatedValue as Int
-                currentGlowColor = c
-                bgDrawable.colors = intArrayOf(c, baseColor, baseColor)
+                if (c != lastApplied) {
+                    lastApplied = c
+                    currentGlowColor = c
+                    bgDrawable.colors = intArrayOf(c, baseColor, baseColor)
+                }
             }
             start()
         }

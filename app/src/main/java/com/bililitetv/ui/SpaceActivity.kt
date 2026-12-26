@@ -3,11 +3,15 @@ package com.bililitetv.ui
 import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
-import androidx.activity.OnBackPressedCallback
 import android.view.View
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
+import coil.imageLoader
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import com.bililitetv.BiliApp
 import com.bililitetv.databinding.ActivitySpaceBinding
 import com.bililitetv.model.CommentLink
@@ -15,6 +19,7 @@ import com.bililitetv.model.CommentLinkType
 import com.bililitetv.model.UpLiveStatus
 import com.bililitetv.model.VideoItem
 import com.bililitetv.network.BiliApi
+import com.bililitetv.util.ImageUrlOptimizer
 import kotlinx.coroutines.launch
 
 class SpaceActivity : AppCompatActivity() {
@@ -29,6 +34,13 @@ class SpaceActivity : AppCompatActivity() {
         DYNAMICS("动态"),
         ARTICLES("专栏")
     }
+
+    private data class SpaceTabCache(
+        val items: List<VideoItem>,
+        val page: Int,
+        val dynamicOffset: String,
+        val hasMore: Boolean
+    )
 
     private lateinit var binding: ActivitySpaceBinding
     private lateinit var biliApi: BiliApi
@@ -47,6 +59,11 @@ class SpaceActivity : AppCompatActivity() {
     private var liveStatus: UpLiveStatus = UpLiveStatus(false)
     private val sortOptions = listOf("pubdate" to "最新发布", "click" to "最多播放", "stow" to "最多收藏")
     private var sortIndex = 0
+    private val tabCache = HashMap<String, SpaceTabCache>()
+    private var focusGridAfterInitialLoad = true
+
+    private fun currentCacheKey(): String =
+        if (currentTab == SpaceTab.VIDEOS) "VIDEOS_$sortIndex" else currentTab.name
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,26 +86,30 @@ class SpaceActivity : AppCompatActivity() {
         tabAdapter = ChipAdapter(selectOnFocus = true) { pos, _ ->
             val target = SpaceTab.entries.getOrNull(pos) ?: return@ChipAdapter
             if (target == currentTab) return@ChipAdapter
+            saveCurrentCache()
             currentTab = target
+            focusGridAfterInitialLoad = false
             tabAdapter.setSelected(pos)
             binding.btnSortSpace.visibility = if (currentTab == SpaceTab.VIDEOS) View.VISIBLE else View.GONE
-            loadPage(reset = true)
+            loadTabWithCache()
         }
         binding.rvSpaceTabs.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         binding.rvSpaceTabs.adapter = tabAdapter
         (binding.rvSpaceTabs.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
-        tabAdapter.submit(SpaceTab.entries.map { it.label })
-        tabAdapter.setSelected(0)
+        tabAdapter.submit(SpaceTab.entries.map { it.label }, 0)
 
         adapter = VideoCardAdapter(
             onClick = { item -> handleItemClick(item, authStorage.directPlayOnClick) },
             onLongClick = { item -> handleItemClick(item, directPlay = false) },
             onNearEnd = { loadPage(reset = false) }
         )
-        val gridLm = TvGridLayoutManager(this, if (authStorage.largeFontModeEnabled) 3 else 4, trapHorizontalEdges = true).apply { initialPrefetchItemCount = 8 }
+        val gridLm = TvGridLayoutManager(this, if (authStorage.largeFontModeEnabled) 3 else 4, trapHorizontalEdges = true).apply {
+            initialPrefetchItemCount = 8
+        }
         binding.rvUpVideos.layoutManager = gridLm
         binding.rvUpVideos.setHasFixedSize(true)
-        binding.rvUpVideos.setItemViewCacheSize(12)
+        binding.rvUpVideos.setItemViewCacheSize(16)
+        binding.rvUpVideos.recycledViewPool.setMaxRecycledViews(0, 24)
         binding.btnSpaceRetry.setOnClickListener { loadPage(reset = true) }
         binding.rvUpVideos.adapter = adapter
         (binding.rvUpVideos.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
@@ -114,7 +135,8 @@ class SpaceActivity : AppCompatActivity() {
         binding.btnSortSpace.setOnClickListener {
             sortIndex = (sortIndex + 1) % sortOptions.size
             binding.btnSortSpace.text = "排序 · ${sortOptions[sortIndex].second}"
-            loadPage(reset = true)
+            focusGridAfterInitialLoad = false
+            loadTabWithCache()
         }
 
         binding.btnFollowUp.setOnClickListener {
@@ -157,14 +179,10 @@ class SpaceActivity : AppCompatActivity() {
         loadPage(reset = true)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                var cur = currentFocus
-                var itemRoot: View? = null
-                while (cur != null && cur.parent is View) {
-                    if (cur.parent === binding.rvUpVideos) { itemRoot = cur; break }
-                    cur = cur.parent as View
-                }
+                val itemRoot = findRecyclerChild(binding.rvUpVideos, currentFocus)
                 val pos = if (itemRoot != null) binding.rvUpVideos.getChildAdapterPosition(itemRoot) else -1
-                if (pos >= 4) {
+                val span = (binding.rvUpVideos.layoutManager as? GridLayoutManager)?.spanCount ?: 4
+                if (pos >= span) {
                     binding.rvUpVideos.scrollToPosition(0)
                     binding.rvUpVideos.post {
                         binding.rvUpVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
@@ -178,21 +196,122 @@ class SpaceActivity : AppCompatActivity() {
         })
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-            var cur = currentFocus
-            var itemRoot: View? = null
-            while (cur != null && cur.parent is View) {
-                if (cur.parent === binding.rvUpVideos) { itemRoot = cur; break }
-                cur = cur.parent as View
+    private fun saveCurrentCache() {
+        val items = adapter.currentItems()
+        if (items.isEmpty()) return
+        tabCache[currentCacheKey()] = SpaceTabCache(
+            items = items,
+            page = page,
+            dynamicOffset = dynamicOffset,
+            hasMore = hasMore
+        )
+    }
+
+    private fun loadTabWithCache() {
+        val cached = tabCache[currentCacheKey()]
+        if (cached != null && cached.items.isNotEmpty()) {
+            spaceLoadJob?.cancel()
+            isLoading = false
+            page = cached.page
+            dynamicOffset = cached.dynamicOffset
+            hasMore = cached.hasMore
+            binding.btnSpaceRetry.visibility = View.GONE
+            binding.tvSpaceStatus.text = currentTab.label
+            prefetchCovers(cached.items)
+            adapter.submitNewList(cached.items)
+            binding.rvUpVideos.scrollToPosition(0)
+            return
+        }
+        loadPage(reset = true)
+    }
+
+    private fun prefetchCovers(items: List<VideoItem>) {
+        if (isFinishing || isDestroyed) return
+        val loader = applicationContext.imageLoader
+        items.take(12).forEach { item ->
+            val url = ImageUrlOptimizer.forCardCover(item.coverUrl)
+            if (url.isNotBlank()) {
+                loader.enqueue(
+                    ImageRequest.Builder(applicationContext)
+                        .data(url)
+                        .size(VideoCardAdapter.COVER_WIDTH, VideoCardAdapter.COVER_HEIGHT)
+                        .allowRgb565(true)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .build()
+                )
             }
-            if (itemRoot != null) {
-                val pos = binding.rvUpVideos.getChildAdapterPosition(itemRoot)
-                if (pos in 0 until 4 && tabAdapter.itemCount > 0) {
-                    val sel = tabAdapter.getSelectedPos().coerceIn(0, tabAdapter.itemCount - 1)
-                    binding.rvSpaceTabs.findViewHolderForAdapterPosition(sel)?.itemView?.requestFocus()
-                        ?: binding.btnFollowUp.requestFocus()
-                    return true
+        }
+    }
+
+    private fun findRecyclerChild(rv: androidx.recyclerview.widget.RecyclerView, focused: View?): View? {
+        var cur: View? = focused
+        while (cur != null) {
+            if (cur.parent === rv) return cur
+            cur = cur.parent as? View
+        }
+        return null
+    }
+
+    private fun isFocusInTabsOrHeader(): Boolean {
+        val f = currentFocus ?: return false
+        if (findRecyclerChild(binding.rvSpaceTabs, f) != null) return true
+        return f === binding.btnFollowUp || f === binding.btnSortSpace || f === binding.btnSpaceHome || f === binding.btnUpLive
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            val focused = currentFocus
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    val itemRoot = findRecyclerChild(binding.rvUpVideos, focused)
+                    if (itemRoot != null) {
+                        val pos = binding.rvUpVideos.getChildAdapterPosition(itemRoot)
+                        val span = (binding.rvUpVideos.layoutManager as? GridLayoutManager)?.spanCount ?: 4
+                        if (pos in 0 until span && tabAdapter.itemCount > 0) {
+                            val sel = tabAdapter.getSelectedPos().coerceIn(0, tabAdapter.itemCount - 1)
+                            binding.rvSpaceTabs.findViewHolderForAdapterPosition(sel)?.itemView?.requestFocus()
+                                ?: binding.btnFollowUp.requestFocus()
+                            return true
+                        }
+                    }
+                    if (findRecyclerChild(binding.rvSpaceTabs, focused) != null) {
+                        if (binding.btnSortSpace.visibility == View.VISIBLE) {
+                            binding.btnSortSpace.requestFocus()
+                        } else {
+                            binding.btnFollowUp.requestFocus()
+                        }
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    val tabChild = findRecyclerChild(binding.rvSpaceTabs, focused)
+                    if (tabChild != null) {
+                        val pos = binding.rvSpaceTabs.getChildAdapterPosition(tabChild)
+                        if (pos >= 0 && pos != tabAdapter.getSelectedPos()) {
+                            // Commit-on-Down: immediately switch to focused tab before entering grid
+                            tabAdapter.commitFocusedOrPending(pos)
+                        }
+                        if (adapter.itemCount > 0) {
+                            binding.rvUpVideos.scrollToPosition(0)
+                            binding.rvUpVideos.post {
+                                binding.rvUpVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                            }
+                            return true
+                        } else if (binding.btnSpaceRetry.visibility == View.VISIBLE) {
+                            binding.btnSpaceRetry.requestFocus()
+                            return true
+                        }
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    // Clamp horizontal focus inside the 3 space tabs so Right on 专栏 never jumps into retry/grid
+                    val tabChild = findRecyclerChild(binding.rvSpaceTabs, focused)
+                    if (tabChild != null) {
+                        val pos = binding.rvSpaceTabs.getChildAdapterPosition(tabChild)
+                        if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && pos == 0) return true
+                        if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && pos == tabAdapter.itemCount - 1) return true
+                    }
                 }
             }
         }
@@ -260,7 +379,7 @@ class SpaceActivity : AppCompatActivity() {
             dynamicOffset = ""
             hasMore = true
             binding.btnSpaceRetry.visibility = View.GONE
-        binding.tvSpaceStatus.text = "正在加载${currentTab.label}…"
+            binding.tvSpaceStatus.text = "正在加载${currentTab.label}…"
         } else {
             if (isLoading || !hasMore) return
             page += 1
@@ -268,6 +387,7 @@ class SpaceActivity : AppCompatActivity() {
         isLoading = true
 
         val tabSnapshot = currentTab
+        val cacheKeySnapshot = currentCacheKey()
         spaceLoadJob = lifecycleScope.launch {
             runCatching {
                 when (tabSnapshot) {
@@ -281,26 +401,45 @@ class SpaceActivity : AppCompatActivity() {
                     }
                 }
             }.onSuccess { list ->
-                if (tabSnapshot != currentTab) {
+                if (tabSnapshot != currentTab || cacheKeySnapshot != currentCacheKey()) {
                     isLoading = false
                     return@onSuccess
                 }
                 binding.tvSpaceStatus.text = if (list.isEmpty() && reset) "暂无${tabSnapshot.label}" else tabSnapshot.label
                 if (reset) {
+                    prefetchCovers(list)
                     adapter.submitNewList(list)
-                    binding.rvUpVideos.post {
-                        binding.rvUpVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
-                            ?: binding.btnFollowUp.requestFocus()
+                    binding.rvUpVideos.scrollToPosition(0)
+                    // ONLY auto-focus the first card on initial page open; NEVER steal focus when switching tabs!
+                    if (focusGridAfterInitialLoad && !isFocusInTabsOrHeader()) {
+                        focusGridAfterInitialLoad = false
+                        binding.rvUpVideos.post {
+                            if (!isFocusInTabsOrHeader()) {
+                                binding.rvUpVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                                    ?: binding.btnFollowUp.requestFocus()
+                            }
+                        }
+                    } else {
+                        focusGridAfterInitialLoad = false
                     }
                 } else {
                     if (list.isEmpty()) hasMore = false
+                    prefetchCovers(list)
                     adapter.appendItems(list)
                 }
+                saveCurrentCache()
             }.onFailure { err ->
+                if (tabSnapshot != currentTab || cacheKeySnapshot != currentCacheKey()) {
+                    isLoading = false
+                    return@onFailure
+                }
                 if (reset) {
+                    adapter.submitNewList(emptyList())
                     binding.tvSpaceStatus.text = "加载失败: ${err.message}"
                     binding.btnSpaceRetry.visibility = View.VISIBLE
-                    binding.btnSpaceRetry.requestFocus()
+                    if (!isFocusInTabsOrHeader()) {
+                        binding.btnSpaceRetry.requestFocus()
+                    }
                 }
             }
             isLoading = false
@@ -310,7 +449,7 @@ class SpaceActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         val targetSpan = if (BiliApp.authStorage.largeFontModeEnabled) 3 else 4
-        val lm = binding.rvUpVideos.layoutManager as? androidx.recyclerview.widget.GridLayoutManager
+        val lm = binding.rvUpVideos.layoutManager as? GridLayoutManager
         if (lm != null && lm.spanCount != targetSpan) {
             lm.spanCount = targetSpan
             adapter.notifyDataSetChanged()

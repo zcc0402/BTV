@@ -3,12 +3,13 @@ package com.bililitetv.ui
 import android.content.Context
 import android.graphics.Rect
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 
 /**
  * TV-optimized GridLayoutManager:
- * 1. Keeps the focused row comfortably centered inside the viewport while skipping redundant edge scrolls.
+ * 1. Keeps the focused row comfortably centered with a snappy 140ms TV scroll instead of sluggish default scrolling.
  * 2. Prevents D-pad focus escape on incomplete last rows, rapid scrolling, and (optionally) horizontal edges.
  */
 class TvGridLayoutManager(
@@ -16,6 +17,14 @@ class TvGridLayoutManager(
     spanCount: Int,
     private val trapHorizontalEdges: Boolean = false
 ) : GridLayoutManager(context, spanCount) {
+
+    companion object {
+        private val SCROLL_INTERPOLATOR = DecelerateInterpolator(1.6f)
+    }
+
+    init {
+        isItemPrefetchEnabled = true
+    }
 
     override fun onInterceptFocusSearch(focused: View, direction: Int): View? {
         val count = itemCount
@@ -37,7 +46,6 @@ class TvGridLayoutManager(
             View.FOCUS_DOWN -> {
                 val lastRowStart = ((count - 1) / span) * span
                 if (pos >= lastRowStart) {
-                    // Already on the last row: never let focus escape downward out of the grid.
                     return focused
                 }
                 val targetPos = (pos + span).coerceAtMost(count - 1)
@@ -45,7 +53,6 @@ class TvGridLayoutManager(
                 if (targetView != null) {
                     return targetView
                 }
-                // Next row not laid out yet during rapid D-pad hold: scroll smoothly and hold focus inside grid.
                 scrollToPosition(targetPos)
                 return focused
             }
@@ -63,14 +70,13 @@ class TvGridLayoutManager(
         val parentCenterY = parent.paddingTop + (parent.height - parent.paddingTop - parent.paddingBottom) / 2
         val childCenterY = child.top + child.height / 2
         val dy = childCenterY - parentCenterY
-        if (kotlin.math.abs(dy) <= 12) return false
-        // Skip useless smoothScroll calls when already at the top or bottom scroll boundary.
+        if (kotlin.math.abs(dy) <= 16) return false
         if (!parent.canScrollVertically(if (dy > 0) 1 else -1)) return false
 
-        if (immediate) {
+        if (immediate || kotlin.math.abs(dy) > parent.height) {
             parent.scrollBy(0, dy)
         } else {
-            parent.smoothScrollBy(0, dy)
+            parent.smoothScrollBy(0, dy, SCROLL_INTERPOLATOR, 140)
         }
         return true
     }

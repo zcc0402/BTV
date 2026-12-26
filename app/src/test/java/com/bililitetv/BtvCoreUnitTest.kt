@@ -255,7 +255,7 @@ class BtvCoreUnitTest {
     fun updateManager_buildsDirectAndMirrorCandidatesForGithubHttps() {
         val githubUrl = "https://github.com/zcc0402/BTV/releases/download/v5.21.0/app-release.apk"
         val candidates = com.bililitetv.util.UpdateManager.buildDownloadCandidates(githubUrl)
-        assertEquals(3, candidates.size)
+        assertEquals(5, candidates.size)
         assertEquals(githubUrl, candidates[0].second)
         assertTrue(candidates[1].second.startsWith("https://"))
         assertTrue(candidates[2].second.startsWith("https://"))
@@ -347,7 +347,7 @@ class BtvCoreUnitTest {
         assertTrue(tabs.size >= 10)
         assertEquals("热门直播", tabs[0].name)
         assertTrue(tabs.any { it.name == "关注直播" && it.followedOnly })
-        assertTrue(tabs.any { it.name == "全部直播" && it.parentAreaId == 0 && it.sortType == "live_time" })
+        assertTrue(tabs.any { it.name == "全部直播" && it.parentAreaId == 0 && it.sortType == "livetime" })
         assertTrue(tabs.any { it.name == "网游" && it.parentAreaId == 2 })
         assertTrue(tabs.any { it.name == "娱乐" && it.parentAreaId == 1 })
     }
@@ -373,7 +373,7 @@ class BtvCoreUnitTest {
             verifiedDownloadUrl = mirror1
         )
         val ordered = com.bililitetv.util.UpdateManager.orderCandidatesWithVerified(info)
-        assertEquals(3, ordered.size)
+        assertEquals(5, ordered.size)
         assertEquals(mirror1, ordered[0].second)
         assertEquals("加速镜像 1", ordered[0].first)
         assertEquals(direct, ordered[1].second)

@@ -32,8 +32,7 @@ class VideoCardAdapter(
         private const val PAYLOAD_WATCH_PROGRESS = "watch_progress"
         const val COVER_WIDTH = 480
         const val COVER_HEIGHT = 270
-        private val FOCUS_INTERPOLATOR = android.view.animation.OvershootInterpolator(1.12f)
-        private val BLUR_INTERPOLATOR = android.view.animation.DecelerateInterpolator(1.5f)
+        private val FOCUS_INTERPOLATOR = android.view.animation.DecelerateInterpolator(1.5f)
         private val DATE_FMT = object : ThreadLocal<SimpleDateFormat>() {
             override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
         }
@@ -60,7 +59,25 @@ class VideoCardAdapter(
 
     fun currentItems(): List<VideoItem> = items.toList()
 
+    fun indexOfBvid(bvid: String): Int = items.indexOfFirst { it.bvid == bvid }
+
     fun submitNewList(newItems: List<VideoItem>) {
+        // Fast path for tab switches: when lists are disjoint or one is empty,
+        // skip synchronous O(N*M) DiffUtil and do a single clean ViewHolder rebind pass.
+        if (items.isEmpty() || newItems.isEmpty()) {
+            items.clear()
+            items.addAll(newItems)
+            notifyDataSetChanged()
+            return
+        }
+        val oldIds = items.mapTo(HashSet(items.size)) { it.bvid }
+        val overlap = newItems.count { it.bvid in oldIds }
+        if (overlap == 0) {
+            items.clear()
+            items.addAll(newItems)
+            notifyDataSetChanged()
+            return
+        }
         val oldList = items.toList()
         val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
             override fun getOldListSize(): Int = oldList.size
@@ -235,9 +252,9 @@ class VideoCardAdapter(
             stopHoverPreview(null)
             val focused = binding.root.hasFocus()
             binding.root.animate().cancel()
-            binding.root.scaleX = if (focused) 1.055f else 1.0f
-            binding.root.scaleY = if (focused) 1.055f else 1.0f
-            binding.root.elevation = if (focused) 18f else 0f
+            binding.root.scaleX = if (focused) 1.045f else 1.0f
+            binding.root.scaleY = if (focused) 1.045f else 1.0f
+            binding.root.elevation = if (focused) 12f else 0f
             binding.thumbContainer.isActivated = focused
 
             binding.tvTitle.isSelected = false
@@ -307,14 +324,15 @@ class VideoCardAdapter(
                 true
             }
             binding.root.setOnFocusChangeListener { v, hasFocus ->
-                val scale = if (hasFocus) 1.055f else 1.0f
+                val scale = if (hasFocus) 1.045f else 1.0f
+                // Static elevation avoids per-frame RenderThread dynamic shadow re-rasterization
+                v.elevation = if (hasFocus) 12f else 0f
                 v.animate().cancel()
                 v.animate()
                     .scaleX(scale)
                     .scaleY(scale)
-                    .translationZ(if (hasFocus) 18f else 0f)
-                    .setDuration(if (hasFocus) 200L else 150L)
-                    .setInterpolator(if (hasFocus) FOCUS_INTERPOLATOR else BLUR_INTERPOLATOR)
+                    .setDuration(if (hasFocus) 110L else 95L)
+                    .setInterpolator(FOCUS_INTERPOLATOR)
                     .start()
                 binding.thumbContainer.isActivated = hasFocus
                 val useLargeFont = com.bililitetv.BiliApp.authStorage.largeFontModeEnabled

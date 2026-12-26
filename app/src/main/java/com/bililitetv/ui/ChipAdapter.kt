@@ -14,7 +14,7 @@ class ChipAdapter(
 
     companion object {
         private const val PAYLOAD_SELECT = "payload_select"
-        private const val FOCUS_SWITCH_DEBOUNCE_MS = 130L
+        private const val FOCUS_SWITCH_DEBOUNCE_MS = 110L
     }
 
     private val labels = mutableListOf<String>()
@@ -45,6 +45,19 @@ class ChipAdapter(
         selectedPos = pos
         if (prev in labels.indices) notifyItemChanged(prev, PAYLOAD_SELECT)
         if (pos in labels.indices) notifyItemChanged(pos, PAYLOAD_SELECT)
+    }
+
+    /**
+     * Immediately commits a focused chip (e.g. when the user presses DPAD_DOWN before
+     * the focus-switch debounce fires) so the content below always matches the chip.
+     */
+    fun commitFocusedOrPending(pos: Int): Boolean {
+        cancelPendingFocusSwitch()
+        if (pos in labels.indices && pos != selectedPos) {
+            onClick(pos, labels[pos])
+            return true
+        }
+        return false
     }
 
     private fun cancelPendingFocusSwitch() {
