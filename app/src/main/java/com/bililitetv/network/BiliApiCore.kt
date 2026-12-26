@@ -203,7 +203,7 @@ class BiliApiCore(
             val cleaned = raw.trim()
             if (cleaned.isBlank()) return ""
             return cleaned
-                .replace(Regex("^(?:IP\s*)?属地\s*[:：]?\s*", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""^(?:IP\s*)?属地\s*[:：]?\s*""", RegexOption.IGNORE_CASE), "")
                 .trim()
         }
     }
