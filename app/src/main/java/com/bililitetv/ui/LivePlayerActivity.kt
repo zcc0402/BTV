@@ -316,12 +316,14 @@ class LivePlayerActivity : AppCompatActivity() {
     private fun showLiveLinePicker() {
         val items = liveStreamUrls.mapIndexed { idx, _ ->
             val mark = if (idx == activeLineIndex) "✓ " else "   "
-            "${mark}备用线路 ${idx + 1}"
-        } + "   重新拉取最新线路"
-        TvDarkModal.showChoiceList(
+            "${mark}线路 ${idx + 1}"
+        } + "   刷新全部线路"
+        TvDarkModal.showRightSheet(
             context = this,
-            title = "切换直播线路",
-            items = items
+            title = "直播播放线路",
+            subtitle = "按确定切换 · 按左键返回",
+            items = items,
+            initialSelectedIndex = activeLineIndex.coerceIn(0, items.lastIndex)
         ) { which ->
             liveRetryCount = 0
             binding.layoutLiveHud.visibility = View.VISIBLE
@@ -358,105 +360,356 @@ class LivePlayerActivity : AppCompatActivity() {
         else -> "${qn}P"
     }
 
+    private fun dpLive(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun liveResizeLabel(): String = when (liveResizeMode) {
+        1 -> "铺满全屏"
+        2 -> "原始比例"
+        else -> "自适应"
+    }
+
+    private fun applyLiveResizeDelta(delta: Int) {
+        liveResizeMode = (liveResizeMode + delta + 3) % 3
+        binding.livePlayerView.resizeMode = when (liveResizeMode) {
+            1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
+        TvToast.show(this, "画面比例：${liveResizeLabel()}")
+    }
+
+    private fun applyLiveSleepDelta(delta: Int) {
+        val steps = listOf(0, 15, 30, 60)
+        val curIdx = steps.indexOf(liveSleepMinutes).coerceAtLeast(0)
+        val nextMin = steps[(curIdx + delta + steps.size) % steps.size]
+        liveSleepMinutes = nextMin
+        liveSleepJob?.cancel()
+        liveSleepJob = null
+        if (nextMin > 0) {
+            liveSleepJob = lifecycleScope.launch {
+                delay(nextMin * 60_000L)
+                binding.root.keepScreenOn = false
+                TvToast.show(this@LivePlayerActivity, "直播定时已到，已退出直播间")
+                finish()
+            }
+            TvToast.show(this, "已设 $nextMin 分钟后自动退出直播间")
+        } else {
+            TvToast.show(this, "已关闭直播定时")
+        }
+    }
+
+    /**
+     * Modern Apple TV / Huya / CloudTV style right-edge frosted glass live control drawer.
+     * Keeps the left 70% of the live stream bright & unobstructed and supports direct Left/Right D-pad tuning.
+     */
     private fun showLiveMenu() {
-        val dmLabel = if (binding.liveDanmakuView.isDanmakuVisible) "关闭直播弹幕" else "开启直播弹幕"
-        val followLabel = if (isFollowingAnchor) "取消关注主播 ($anchorName)" else "关注主播 ($anchorName)"
-        val resizeLabel = when (liveResizeMode) {
-            1 -> "铺满全屏"
-            2 -> "原始比例"
-            else -> "自适应"
+        val dialog = android.app.Dialog(this).apply {
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
         }
-        val sleepLabel = if (liveSleepMinutes > 0) "${liveSleepMinutes} 分钟后关闭" else "关闭"
-        val hasChannelList = roomQueueIds.size > 1
-        val options = buildList<String> {
-            if (hasChannelList) {
-                add("切换直播间列表 (${roomQueueIndex + 1}/${roomQueueIds.size})")
-            }
-            add("切换直播画质 (当前: ${liveQnLabel(currentLiveQn)})")
-            add(dmLabel)
-            add("切换直播线路 (线路 ${activeLineIndex + 1}/${liveStreamUrls.size.coerceAtLeast(1)})")
-            add("画面比例  ·  $resizeLabel")
-            add("定时关闭  ·  $sleepLabel")
-            add(followLabel)
-            add("进入主播空间")
+        val root = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setBackgroundResource(com.bililitetv.R.drawable.player_drawer_bg)
+            setPadding(dpLive(20), dpLive(20), dpLive(20), dpLive(18))
         }
-        TvDarkModal.showChoiceList(
-            context = this,
-            title = "直播间菜单",
-            items = options
-        ) { rawWhich ->
-            val which = if (hasChannelList) rawWhich - 1 else rawWhich
-            if (hasChannelList && rawWhich == 0) {
-                showLiveChannelDrawer()
-                return@showChoiceList
+
+        // Header block: anchor + live badge + hint
+        val headerRow = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        val titleTv = android.widget.TextView(this).apply {
+            text = anchorName.ifBlank { "直播间控制" }
+            textSize = 18f
+            setTextColor(android.graphics.Color.WHITE)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        headerRow.addView(titleTv, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val qnBadge = android.widget.TextView(this).apply {
+            text = liveQnLabel(currentLiveQn)
+            textSize = 11.5f
+            setTextColor(android.graphics.Color.parseColor("#FFFB7299"))
+            setPadding(dpLive(8), dpLive(3), dpLive(8), dpLive(3))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.parseColor("#26FB7299"))
+                cornerRadius = dpLive(6).toFloat()
             }
-            when (which) {
-                0 -> showLiveQualityPicker()
-                1 -> {
-                    val next = !binding.liveDanmakuView.isDanmakuVisible
-                    authStorage.danmakuEnabled = next
-                    binding.liveDanmakuView.isDanmakuVisible = next
-                    TvToast.show(this, if (next) "已开启直播弹幕" else "已关闭直播弹幕")
+        }
+        headerRow.addView(qnBadge)
+        root.addView(headerRow)
+
+        val subHint = android.widget.TextView(this).apply {
+            text = "左右键直调参数 · 确定键进入 · 返回键收起"
+            textSize = 11.5f
+            setTextColor(android.graphics.Color.parseColor("#8E8E93"))
+            setPadding(0, dpLive(5), 0, dpLive(14))
+        }
+        root.addView(subHint)
+
+        val scroll = android.widget.ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+        }
+        val listBox = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+        }
+        var firstFocusRow: View? = null
+
+        fun addSectionLabel(label: String) {
+            val tv = android.widget.TextView(this).apply {
+                text = label
+                textSize = 11.5f
+                setTextColor(android.graphics.Color.parseColor("#7E8A9A"))
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setPadding(dpLive(6), dpLive(8), dpLive(6), dpLive(6))
+            }
+            listBox.addView(tv)
+        }
+
+        fun addControlRow(
+            label: String,
+            valueProvider: () -> String,
+            accentProvider: () -> Boolean = { false },
+            onAdjust: ((Int) -> Unit)? = null,
+            onClick: () -> Unit
+        ): View {
+            val row = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setBackgroundResource(com.bililitetv.R.drawable.setting_row_bg)
+                setPadding(dpLive(14), dpLive(11), dpLive(14), dpLive(11))
+                isFocusable = true
+                isClickable = true
+            }
+            val nameTv = android.widget.TextView(this).apply {
+                text = label
+                textSize = 14f
+                setTextColor(androidx.core.content.ContextCompat.getColorStateList(this@LivePlayerActivity, com.bililitetv.R.color.setting_row_text_color))
+            }
+            val valTv = android.widget.TextView(this).apply {
+                textSize = 12.5f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setPadding(dpLive(10), dpLive(3), dpLive(10), dpLive(3))
+            }
+            fun refreshValue() {
+                valTv.text = valueProvider()
+                val accented = accentProvider()
+                valTv.setTextColor(
+                    if (accented) android.graphics.Color.parseColor("#FFFB7299")
+                    else android.graphics.Color.parseColor("#D1D6E0")
+                )
+                valTv.background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(
+                        if (accented) android.graphics.Color.parseColor("#28FB7299")
+                        else android.graphics.Color.parseColor("#1AFFFFFF")
+                    )
+                    cornerRadius = dpLive(8).toFloat()
                 }
-                2 -> showLiveLinePicker()
-                3 -> {
-                    liveResizeMode = (liveResizeMode + 1) % 3
-                    binding.livePlayerView.resizeMode = when (liveResizeMode) {
-                        1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                        2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+            }
+            refreshValue()
+
+            row.addView(nameTv, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(valTv)
+            row.setOnFocusChangeListener { v, hasFocus ->
+                v.animate().scaleX(if (hasFocus) 1.02f else 1f).scaleY(if (hasFocus) 1.02f else 1f).setDuration(120L).start()
+            }
+            row.setOnClickListener {
+                onClick()
+                refreshValue()
+                qnBadge.text = liveQnLabel(currentLiveQn)
+            }
+            row.setOnKeyListener { _, keyCode, event ->
+                if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+                when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (onAdjust != null) {
+                            onAdjust(+1)
+                            refreshValue()
+                            qnBadge.text = liveQnLabel(currentLiveQn)
+                            true
+                        } else false
                     }
-                    val nextLabel = when (liveResizeMode) {
-                        1 -> "铺满全屏"
-                        2 -> "原始比例"
-                        else -> "自适应"
-                    }
-                    TvToast.show(this, "画面比例：$nextLabel")
-                }
-                4 -> {
-                    val steps = listOf(0, 15, 30, 60)
-                    val nextMin = steps[(steps.indexOf(liveSleepMinutes) + 1) % steps.size]
-                    liveSleepMinutes = nextMin
-                    liveSleepJob?.cancel()
-                    liveSleepJob = null
-                    if (nextMin > 0) {
-                        liveSleepJob = lifecycleScope.launch {
-                            delay(nextMin * 60_000L)
-                            binding.root.keepScreenOn = false
-                            TvToast.show(this@LivePlayerActivity, "直播定时已到，已退出直播间")
-                            finish()
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        if (onAdjust != null) {
+                            onAdjust(-1)
+                            refreshValue()
+                            qnBadge.text = liveQnLabel(currentLiveQn)
+                            true
+                        } else {
+                            dialog.dismiss()
+                            true
                         }
-                        TvToast.show(this, "已设 $nextMin 分钟后自动退出直播间")
-                    } else {
-                        TvToast.show(this, "已关闭直播定时")
+                    }
+                    else -> false
+                }
+            }
+            listBox.addView(
+                row,
+                android.widget.LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dpLive(6) }
+            )
+            if (firstFocusRow == null) firstFocusRow = row
+            return row
+        }
+
+        // Section 1: 画质与线路
+        addSectionLabel("画质与线路")
+        addControlRow(
+            label = "直播画质",
+            valueProvider = { "${liveQnLabel(currentLiveQn)} ◂▸" },
+            accentProvider = { true },
+            onAdjust = { delta ->
+                if (availableLiveQns.size > 1) {
+                    val idx = availableLiveQns.indexOf(currentLiveQn).coerceAtLeast(0)
+                    val nextQn = availableLiveQns[(idx + delta + availableLiveQns.size) % availableLiveQns.size]
+                    if (nextQn != currentLiveQn) {
+                        binding.layoutLiveHud.visibility = View.VISIBLE
+                        loadLiveStream(nextQn)
                     }
                 }
-                5 -> {
-                    if (anchorUid <= 0L) {
-                        TvToast.show(this, "未获取到主播信息")
-                    } else {
-                        lifecycleScope.launch {
-                            val target = !isFollowingAnchor
-                            if (biliApi.modifyFollow(anchorUid, target)) {
-                                isFollowingAnchor = target
-                                TvToast.show(this@LivePlayerActivity, if (target) "已关注 $anchorName" else "已取消关注")
-                            } else {
-                                TvToast.show(this@LivePlayerActivity, "操作失败或未登录")
-                            }
+            },
+            onClick = {
+                dialog.dismiss()
+                showLiveQualityPicker()
+            }
+        )
+        addControlRow(
+            label = "播放线路",
+            valueProvider = { "线路 ${activeLineIndex + 1}/${liveStreamUrls.size.coerceAtLeast(1)} ◂▸" },
+            onAdjust = { delta ->
+                if (liveStreamUrls.size > 1) {
+                    liveRetryCount = 0
+                    activeLineIndex = (activeLineIndex + delta + liveStreamUrls.size) % liveStreamUrls.size
+                    binding.pbLiveLoading.visibility = View.VISIBLE
+                    playStreamUrl(liveStreamUrls[activeLineIndex])
+                    TvToast.show(this, "已切换至线路 ${activeLineIndex + 1}/${liveStreamUrls.size}")
+                }
+            },
+            onClick = {
+                dialog.dismiss()
+                showLiveLinePicker()
+            }
+        )
+        addControlRow(
+            label = "画面比例",
+            valueProvider = { "${liveResizeLabel()} ◂▸" },
+            onAdjust = { delta -> applyLiveResizeDelta(delta) },
+            onClick = { applyLiveResizeDelta(+1) }
+        )
+
+        // Section 2: 弹幕与定时
+        addSectionLabel("弹幕与定时")
+        addControlRow(
+            label = "直播弹幕",
+            valueProvider = { if (binding.liveDanmakuView.isDanmakuVisible) "已开启" else "已关闭" },
+            accentProvider = { binding.liveDanmakuView.isDanmakuVisible },
+            onAdjust = { _ ->
+                val next = !binding.liveDanmakuView.isDanmakuVisible
+                authStorage.danmakuEnabled = next
+                binding.liveDanmakuView.isDanmakuVisible = next
+                TvToast.show(this, if (next) "已开启直播弹幕" else "已关闭直播弹幕")
+            },
+            onClick = {
+                val next = !binding.liveDanmakuView.isDanmakuVisible
+                authStorage.danmakuEnabled = next
+                binding.liveDanmakuView.isDanmakuVisible = next
+                TvToast.show(this, if (next) "已开启直播弹幕" else "已关闭直播弹幕")
+            }
+        )
+        addControlRow(
+            label = "定时关闭",
+            valueProvider = { if (liveSleepMinutes > 0) "${liveSleepMinutes}分钟 ◂▸" else "关闭 ◂▸" },
+            accentProvider = { liveSleepMinutes > 0 },
+            onAdjust = { delta -> applyLiveSleepDelta(delta) },
+            onClick = { applyLiveSleepDelta(+1) }
+        )
+
+        // Section 3: 直播间与主播
+        addSectionLabel("直播间与主播")
+        if (roomQueueIds.size > 1) {
+            addControlRow(
+                label = "切换直播间",
+                valueProvider = { "${roomQueueIndex + 1}/${roomQueueIds.size} ▸" },
+                onClick = {
+                    dialog.dismiss()
+                    showLiveChannelDrawer()
+                }
+            )
+        }
+        var followRowRefresh: (() -> Unit)? = null
+        val followRow = addControlRow(
+            label = "关注主播",
+            valueProvider = { if (isFollowingAnchor) "已关注" else "+ 关注" },
+            accentProvider = { isFollowingAnchor },
+            onClick = {
+                if (anchorUid <= 0L) {
+                    TvToast.show(this, "未获取到主播信息")
+                } else {
+                    lifecycleScope.launch {
+                        val target = !isFollowingAnchor
+                        if (biliApi.modifyFollow(anchorUid, target)) {
+                            isFollowingAnchor = target
+                            followRowRefresh?.invoke()
+                            TvToast.show(this@LivePlayerActivity, if (target) "已关注 $anchorName" else "已取消关注")
+                        } else {
+                            TvToast.show(this@LivePlayerActivity, "操作失败或未登录")
                         }
-                    }
-                }
-                6 -> {
-                    if (anchorUid > 0L) {
-                        startActivity(
-                            Intent(this, SpaceActivity::class.java).apply {
-                                putExtra(SpaceActivity.EXTRA_MID, anchorUid)
-                                putExtra(SpaceActivity.EXTRA_NAME, anchorName)
-                            }
-                        )
                     }
                 }
             }
+        )
+        followRowRefresh = {
+            val valView = (followRow as? android.widget.LinearLayout)?.getChildAt(1) as? android.widget.TextView
+            valView?.text = if (isFollowingAnchor) "已关注" else "+ 关注"
+            valView?.setTextColor(
+                if (isFollowingAnchor) android.graphics.Color.parseColor("#FFFB7299")
+                else android.graphics.Color.parseColor("#D1D6E0")
+            )
+            valView?.background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(
+                    if (isFollowingAnchor) android.graphics.Color.parseColor("#28FB7299")
+                    else android.graphics.Color.parseColor("#1AFFFFFF")
+                )
+                cornerRadius = dpLive(8).toFloat()
+            }
+        }
+        addControlRow(
+            label = "主播空间",
+            valueProvider = { "查看主页 ▸" },
+            onClick = {
+                if (anchorUid > 0L) {
+                    dialog.dismiss()
+                    startActivity(
+                        Intent(this, SpaceActivity::class.java).apply {
+                            putExtra(SpaceActivity.EXTRA_MID, anchorUid)
+                            putExtra(SpaceActivity.EXTRA_NAME, anchorName)
+                        }
+                    )
+                } else {
+                    TvToast.show(this, "未获取到主播信息")
+                }
+            }
+        )
+
+        scroll.addView(listBox)
+        root.addView(scroll, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        dialog.setContentView(root)
+        dialog.window?.let { win ->
+            win.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            val params = win.attributes
+            params.gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
+            params.width = dpLive(364)
+            params.height = (resources.displayMetrics.heightPixels - dpLive(36)).coerceAtLeast(dpLive(400))
+            params.x = dpLive(16)
+            win.attributes = params
+        }
+        if (!isFinishing && !isDestroyed) {
+            runCatching { dialog.show() }
+            firstFocusRow?.post { firstFocusRow?.requestFocus() }
         }
     }
 
@@ -465,9 +718,10 @@ class LivePlayerActivity : AppCompatActivity() {
             val mark = if (qn == currentLiveQn) "✓ " else "   "
             "$mark${liveQnLabel(qn)}"
         }
-        TvDarkModal.showChoiceList(
+        TvDarkModal.showRightSheet(
             context = this,
             title = "选择直播画质",
+            subtitle = "按确定切换 · 按左键返回",
             items = labels,
             initialSelectedIndex = availableLiveQns.indexOf(currentLiveQn).coerceAtLeast(0)
         ) { which ->

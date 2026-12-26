@@ -161,10 +161,10 @@ class DetailActivity : AppCompatActivity() {
         val actionHintPairs: List<Pair<View, () -> String>> = listOf(
             binding.btnPlayNow to { "立即播放" },
             binding.btnLike to { if (interactState.liked) "已点赞（点击取消）" else "点赞" },
-            binding.btnCoin to { if (interactState.coins > 0) "已投币 (${interactState.coins})" else "投币" },
-            binding.btnFav to { if (interactState.favoured) "已收藏" else "收藏" },
-            binding.btnTriple to { "一键三连" },
-            binding.btnToView to { "加入稍后再看" },
+            binding.btnCoin to { if (interactState.coins > 0) "已投币 (${interactState.coins}/2)" else "投币" },
+            binding.btnFav to { if (interactState.favoured) "已收藏（点击管理/取消）" else "收藏" },
+            binding.btnTriple to { if (interactState.liked && interactState.coins > 0 && interactState.favoured) "已完成三连" else "一键三连" },
+            binding.btnToView to { if (interactState.inToView) "已在稍后再看（点击移出）" else "加入稍后再看" },
             binding.btnOpenComments to { "查看评论区" },
             binding.btnDetailHome to { "返回首页" }
         )
@@ -254,11 +254,23 @@ class DetailActivity : AppCompatActivity() {
             loadCommentsPage(aid, reset = true)
         }
         binding.btnToView.setOnClickListener {
-            if (!ensureLoggedInForAction("加入稍后再看")) return@setOnClickListener
+            if (!ensureLoggedInForAction("操作稍后再看")) return@setOnClickListener
             val aid = detail?.aid ?: return@setOnClickListener
             lifecycleScope.launch {
-                val ok = biliApi.addToView(aid)
-                TvToast.show(this@DetailActivity, if (ok) "已加入稍后再看" else "操作失败，请稍后重试")
+                val nextInToView = !interactState.inToView
+                val ok = if (nextInToView) biliApi.addToView(aid) else biliApi.removeFromToView(aid)
+                if (ok) {
+                    interactState = interactState.copy(inToView = nextInToView)
+                    updateInteractButtonsUi()
+                }
+                TvToast.show(
+                    this@DetailActivity,
+                    when {
+                        !ok -> "操作失败，请稍后重试"
+                        nextInToView -> "已加入稍后再看"
+                        else -> "已移出稍后再看"
+                    }
+                )
             }
         }
         binding.btnDetailHome.setOnClickListener {
@@ -371,7 +383,15 @@ class DetailActivity : AppCompatActivity() {
         binding.btnLike.isSelected = interactState.liked
         binding.btnCoin.isSelected = interactState.coins > 0
         binding.btnFav.isSelected = interactState.favoured
+        binding.btnToView.isSelected = interactState.inToView
         binding.btnTriple.isSelected = interactState.liked && interactState.coins > 0 && interactState.favoured
+        when (currentFocus) {
+            binding.btnLike -> binding.tvDetailActionHint.text = if (interactState.liked) "已点赞（点击取消）" else "点赞"
+            binding.btnCoin -> binding.tvDetailActionHint.text = if (interactState.coins > 0) "已投币 (${interactState.coins}/2)" else "投币"
+            binding.btnFav -> binding.tvDetailActionHint.text = if (interactState.favoured) "已收藏（点击管理/取消）" else "收藏"
+            binding.btnTriple -> binding.tvDetailActionHint.text = if (interactState.liked && interactState.coins > 0 && interactState.favoured) "已完成三连" else "一键三连"
+            binding.btnToView -> binding.tvDetailActionHint.text = if (interactState.inToView) "已在稍后再看（点击移出）" else "加入稍后再看"
+        }
     }
 
     private fun loadCommentsPage(aid: Long, reset: Boolean) {
@@ -427,7 +447,7 @@ class DetailActivity : AppCompatActivity() {
     private fun showFavFolderPicker() {
         val aid = detail?.aid ?: return
         lifecycleScope.launch {
-            runCatching { biliApi.fetchFavFolders() }
+            runCatching { biliApi.fetchFavFolders(rid = aid) }
                 .onSuccess { folders ->
                     if (folders.isEmpty()) {
                         TvToast.show(this@DetailActivity, "未找到收藏夹")
@@ -435,17 +455,38 @@ class DetailActivity : AppCompatActivity() {
                     }
                     TvDarkModal.showRightSheet(
                         context = this@DetailActivity,
-                        title = "选择收藏夹",
-                        items = folders.map { "${it.title}  (${it.mediaCount})" }
+                        title = "管理收藏夹",
+                        subtitle = "按确定键收藏或取消收藏",
+                        items = folders.map {
+                            if (it.containsVideo) "✓ ${it.title}  (${it.mediaCount})  · 已收藏"
+                            else "   ${it.title}  (${it.mediaCount})"
+                        }
                     ) { which ->
                         val folder = folders[which]
+                        val removing = folder.containsVideo
                         lifecycleScope.launch {
-                            val ok = biliApi.addVideoToFavFolder(aid, folder.id)
+                            val ok = if (removing) {
+                                biliApi.removeVideoFromFavFolder(aid, folder.id)
+                            } else {
+                                biliApi.addVideoToFavFolder(aid, folder.id)
+                            }
                             if (ok) {
-                                interactState = interactState.copy(favoured = true)
+                                val stillFav = if (removing) {
+                                    folders.any { it.id != folder.id && it.containsVideo }
+                                } else {
+                                    true
+                                }
+                                interactState = interactState.copy(favoured = stillFav)
                                 updateInteractButtonsUi()
                             }
-                            TvToast.show(this@DetailActivity, if (ok) "已收藏到「${folder.title}」" else "收藏失败")
+                            TvToast.show(
+                                this@DetailActivity,
+                                when {
+                                    !ok -> "操作失败，请稍后重试"
+                                    removing -> "已从「${folder.title}」取消收藏"
+                                    else -> "已收藏到「${folder.title}」"
+                                }
+                            )
                         }
                     }
                 }

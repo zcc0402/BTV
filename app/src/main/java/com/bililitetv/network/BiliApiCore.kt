@@ -119,7 +119,7 @@ class BiliApiCore(
         val vipLabel = if (isVip) {
             vipObj?.optJSONObject("label")?.optString("text").orEmpty().ifBlank { "大会员" }
         } else ""
-        val ipLoc = obj.optJSONObject("reply_control")?.optString("location").orEmpty().trim()
+        val ipLoc = normalizeIpLocation(obj.optJSONObject("reply_control")?.optString("location").orEmpty())
         val emoteMap = mutableMapOf<String, String>()
         val emoteObj = contentObj?.optJSONObject("emote")
         if (emoteObj != null) {
@@ -195,6 +195,18 @@ class BiliApiCore(
 
     internal fun unescapeHtml(raw: String): String =
         com.bililitetv.util.BiliHtmlParser.unescapeHtml(raw)
+
+    internal fun normalizeIpLocation(raw: String): String = Companion.normalizeIpLocation(raw)
+
+    companion object {
+        fun normalizeIpLocation(raw: String): String {
+            val cleaned = raw.trim()
+            if (cleaned.isBlank()) return ""
+            return cleaned
+                .replace(Regex("^(?:IP\s*)?属地\s*[:：]?\s*", RegexOption.IGNORE_CASE), "")
+                .trim()
+        }
+    }
 
     internal fun normalizeUrl(raw: String): String = when {
         raw.startsWith("http://") -> raw.replaceFirst("http://", "https://")

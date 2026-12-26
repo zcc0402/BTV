@@ -366,30 +366,57 @@ class BiliFeedApi(private val core: BiliApiCore) {
         }
     }
 
+    @Volatile private var cachedToViewAids: Set<Long> = emptySet()
+    @Volatile private var cachedToViewAtMs: Long = 0L
+
+    suspend fun isInToView(aid: Long): Boolean = withContext(Dispatchers.IO) {
+        if (!core.authStorage.isLoggedIn() || aid <= 0L) return@withContext false
+        val now = System.currentTimeMillis()
+        if (now - cachedToViewAtMs > 30_000L) {
+            runCatching {
+                val items = fetchToView()
+                cachedToViewAids = items.map { it.aid }.toSet()
+                cachedToViewAtMs = System.currentTimeMillis()
+            }
+        }
+        aid in cachedToViewAids
+    }
+
     suspend fun addToView(aid: Long): Boolean = withContext(Dispatchers.IO) {
         if (core.authStorage.biliJct.isBlank() || aid <= 0L) return@withContext false
-        runCatching {
+        val ok = runCatching {
             core.httpClient.postForm(
                 "https://api.bilibili.com/x/v2/history/toview/add",
                 mapOf("aid" to aid.toString(), "csrf" to core.authStorage.biliJct)
             ).use { resp -> JSONObject(resp.body?.string().orEmpty()).optInt("code", -1) == 0 }
         }.getOrDefault(false)
+        if (ok) {
+            cachedToViewAids = cachedToViewAids + aid
+            cachedToViewAtMs = System.currentTimeMillis()
+        }
+        ok
     }
 
     suspend fun removeFromToView(aid: Long): Boolean = withContext(Dispatchers.IO) {
         if (core.authStorage.biliJct.isBlank() || aid <= 0L) return@withContext false
-        runCatching {
+        val ok = runCatching {
             core.httpClient.postForm(
                 "https://api.bilibili.com/x/v2/history/toview/del",
                 mapOf("aid" to aid.toString(), "csrf" to core.authStorage.biliJct)
             ).use { resp -> JSONObject(resp.body?.string().orEmpty()).optInt("code", -1) == 0 }
         }.getOrDefault(false)
+        if (ok) {
+            cachedToViewAids = cachedToViewAids - aid
+            cachedToViewAtMs = System.currentTimeMillis()
+        }
+        ok
     }
 
-    suspend fun fetchFavFolders(): List<FavFolder> = withContext(Dispatchers.IO) {
+    suspend fun fetchFavFolders(rid: Long = 0L): List<FavFolder> = withContext(Dispatchers.IO) {
         val uid = core.authStorage.dedeUserId
         if (uid.isBlank()) throw AuthExpiredException("请先扫码登录以查看收藏夹")
-        val url = "https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid=$uid"
+        val suffix = if (rid > 0L) "&rid=$rid&type=2" else ""
+        val url = "https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid=$uid$suffix"
         core.httpClient.get(url).use { resp ->
             val root = JSONObject(resp.body?.string().orEmpty())
             val arr = root.optJSONObject("data")?.optJSONArray("list") ?: return@withContext emptyList()
@@ -400,7 +427,8 @@ class BiliFeedApi(private val core: BiliApiCore) {
                     FavFolder(
                         id = obj.optLong("id", 0L),
                         title = obj.optString("title"),
-                        mediaCount = obj.optInt("media_count", 0)
+                        mediaCount = obj.optInt("media_count", 0),
+                        containsVideo = obj.optInt("fav_state", 0) == 1
                     )
                 )
             }

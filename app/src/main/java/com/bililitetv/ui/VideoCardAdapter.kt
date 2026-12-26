@@ -150,6 +150,22 @@ class VideoCardAdapter(
         private var previewActive = false
         private var previewBoundBvid = ""
         private var titleExpandRunnable: Runnable? = null
+        private var titleScrollAnimator: android.animation.Animator? = null
+
+        private fun resetTitlePresentation(largeFont: Boolean) {
+            titleExpandRunnable?.let { binding.root.removeCallbacks(it) }
+            titleExpandRunnable = null
+            titleScrollAnimator?.cancel()
+            titleScrollAnimator = null
+            binding.tvTitle.scrollTo(0, 0)
+            binding.tvTitle.isVerticalFadingEdgeEnabled = false
+            binding.tvTitle.maxLines = 2
+            binding.tvTitle.ellipsize = android.text.TextUtils.TruncateAt.END
+            val fixedH = ((if (largeFont) 46 else 38) * binding.root.resources.displayMetrics.density).toInt()
+            if (binding.tvTitle.layoutParams.height != fixedH) {
+                binding.tvTitle.layoutParams = binding.tvTitle.layoutParams.apply { height = fixedH }
+            }
+        }
         private var hoverStartRunnable: Runnable? = null
         private var frameCycleRunnable: Runnable? = null
 
@@ -217,16 +233,10 @@ class VideoCardAdapter(
 
             binding.tvTitle.isSelected = false
             binding.tvTitle.isSingleLine = false
-            titleExpandRunnable?.let { binding.root.removeCallbacks(it) }
-            titleExpandRunnable = null
             val largeFont = com.bililitetv.BiliApp.authStorage.largeFontModeEnabled
             binding.tvTitle.textSize = if (largeFont) 15.5f else 13f
             binding.tvAuthor.textSize = if (largeFont) 13f else 11f
-            binding.tvTitle.maxLines = 2
-            binding.tvTitle.layoutParams = binding.tvTitle.layoutParams.apply {
-                height = ((if (largeFont) 46 else 38) * binding.root.resources.displayMetrics.density).toInt()
-            }
-            binding.tvTitle.ellipsize = android.text.TextUtils.TruncateAt.END
+            resetTitlePresentation(largeFont)
             binding.tvTitle.text = item.title
             val authorName = item.author.ifBlank { "哔哩哔哩" }
             val dateText = if (item.pubDateSec > 0L) {
@@ -291,28 +301,42 @@ class VideoCardAdapter(
                     .setInterpolator(if (hasFocus) FOCUS_INTERPOLATOR else BLUR_INTERPOLATOR)
                     .start()
                 binding.thumbContainer.isActivated = hasFocus
-            titleExpandRunnable?.let { binding.root.removeCallbacks(it) }
-            titleExpandRunnable = null
+            val useLargeFont = com.bililitetv.BiliApp.authStorage.largeFontModeEnabled
+            resetTitlePresentation(useLargeFont)
             if (hasFocus) {
                 val r = Runnable {
                     val lay = binding.tvTitle.layout
                     val truncated = lay != null && lay.lineCount >= 2 && lay.getEllipsisCount(lay.lineCount - 1) > 0
-                    if (binding.root.hasFocus() && truncated) {
-                        binding.tvTitle.maxLines = 4
-                        binding.tvTitle.layoutParams = binding.tvTitle.layoutParams.apply {
-                            height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                    if (!binding.root.hasFocus() || !truncated) return@Runnable
+                    val density = binding.root.resources.displayMetrics.density
+                    binding.tvTitle.isVerticalFadingEdgeEnabled = true
+                    binding.tvTitle.setFadingEdgeLength((8 * density).toInt())
+                    binding.tvTitle.ellipsize = null
+                    binding.tvTitle.maxLines = 6
+                    binding.tvTitle.post {
+                        if (!binding.root.hasFocus()) return@post
+                        val fullLay = binding.tvTitle.layout ?: return@post
+                        val visibleH = (binding.tvTitle.height - binding.tvTitle.paddingTop - binding.tvTitle.paddingBottom).coerceAtLeast(1)
+                        val maxScroll = (fullLay.height - visibleH).coerceAtLeast(0)
+                        if (maxScroll <= 2) return@post
+                        val scrollMs = (maxScroll * 36L).coerceIn(900L, 2600L)
+                        val down = android.animation.ObjectAnimator.ofInt(binding.tvTitle, "scrollY", 0, maxScroll).apply {
+                            duration = scrollMs
+                            interpolator = android.view.animation.LinearInterpolator()
+                        }
+                        val up = android.animation.ObjectAnimator.ofInt(binding.tvTitle, "scrollY", maxScroll, 0).apply {
+                            startDelay = 1200L
+                            duration = 420L
+                            interpolator = android.view.animation.DecelerateInterpolator()
+                        }
+                        titleScrollAnimator = android.animation.AnimatorSet().apply {
+                            playSequentially(down, up)
+                            start()
                         }
                     }
                 }
                 titleExpandRunnable = r
-                binding.root.postDelayed(r, 500L)
-            } else {
-                val density = binding.root.resources.displayMetrics.density
-                val useLargeFont = com.bililitetv.BiliApp.authStorage.largeFontModeEnabled
-                binding.tvTitle.maxLines = 2
-                binding.tvTitle.layoutParams = binding.tvTitle.layoutParams.apply {
-                    height = ((if (useLargeFont) 46 else 38) * density).toInt()
-                }
+                binding.root.postDelayed(r, 650L)
             }
                 if (hasFocus) {
                     onItemFocused(item)

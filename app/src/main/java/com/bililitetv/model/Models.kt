@@ -73,7 +73,8 @@ data class VideoInteractState(
     val liked: Boolean = false,
     val coins: Int = 0,
     val favoured: Boolean = false,
-    val followingUp: Boolean = false
+    val followingUp: Boolean = false,
+    val inToView: Boolean = false
 )
 
 data class ArticleDetail(
@@ -117,7 +118,15 @@ data class FavFolder(
     val title: String,
     val mediaCount: Int,
     val isCollected: Boolean = false,
-    val isSeason: Boolean = false
+    val isSeason: Boolean = false,
+    val containsVideo: Boolean = false
+)
+
+data class LiveAreaTab(
+    val parentAreaId: Int,
+    val name: String,
+    val followedOnly: Boolean = false,
+    val sortType: String = "online"
 )
 
 data class AudioTrackOption(

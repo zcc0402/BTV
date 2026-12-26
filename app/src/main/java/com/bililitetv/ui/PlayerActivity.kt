@@ -1457,10 +1457,7 @@ class PlayerActivity : AppCompatActivity() {
                     commitScrubSeek()
                     return true
                 }
-                if (isFocusInCtrlQuickBar() || isCustomControllerVisible()) {
-                    hideCustomController()
-                    binding.layoutTopHud.visibility = View.GONE
-                } else if (lastSponsorUndoMs >= 0L && System.currentTimeMillis() <= lastSponsorUndoExpireAt) {
+                if (lastSponsorUndoMs >= 0L && System.currentTimeMillis() <= lastSponsorUndoExpireAt) {
                     val undoTarget = lastSponsorUndoMs
                     lastSponsorUndoMs = -1L
                     lastSponsorUndoExpireAt = 0L
@@ -1474,10 +1471,15 @@ class PlayerActivity : AppCompatActivity() {
                     binding.danmakuView.onSeekTo(0.0)
                     showCustomController()
                     showNotice("已从头开始播放")
+                } else if (isFocusInCtrlQuickBar() || isCustomControllerVisible() || binding.layoutTopHud.visibility == View.VISIBLE) {
+                    hideCustomController()
+                    binding.layoutTopHud.removeCallbacks(hideHudRunnable)
+                    binding.layoutTopHud.visibility = View.GONE
                 } else if (isTvChannelMode) {
                     zapChannel(-1)
                 } else {
                     updatePlayerEndTime()
+                    showCustomController()
                     binding.layoutTopHud.visibility = View.VISIBLE
                     hideTopHudDelayed()
                 }
@@ -1492,6 +1494,7 @@ class PlayerActivity : AppCompatActivity() {
                 } else if (isCustomControllerVisible()) {
                     if (isFocusInCtrlQuickBar()) {
                         hideCustomController()
+                        binding.layoutTopHud.removeCallbacks(hideHudRunnable)
                         binding.layoutTopHud.visibility = View.GONE
                         setRelatedShelfVisible(true)
                     } else {
@@ -1500,6 +1503,7 @@ class PlayerActivity : AppCompatActivity() {
                         binding.btnCtrlQuality.requestFocus()
                     }
                 } else {
+                    updatePlayerEndTime()
                     showCustomController()
                     binding.layoutTopHud.visibility = View.VISIBLE
                     hideTopHudDelayed()
@@ -1582,17 +1586,14 @@ class PlayerActivity : AppCompatActivity() {
                     setQuickMenuVisible(false)
                     return
                 }
-                if (isFocusInCtrlQuickBar() || (isCustomControllerVisible() && player?.isPlaying == true)) {
+                if (isFocusInCtrlQuickBar() || isCustomControllerVisible() || binding.layoutTopHud.visibility == View.VISIBLE) {
                     hideCustomController()
+                    binding.layoutTopHud.removeCallbacks(hideHudRunnable)
                     binding.layoutTopHud.visibility = View.GONE
                     return
                 }
                 if (isAudioOnlyMode) {
                     toggleAudioOnlyMode(false)
-                    return
-                }
-                if (isCustomControllerVisible()) {
-                    hideCustomController()
                     return
                 }
                 if (authStorage.confirmBackToExit) {

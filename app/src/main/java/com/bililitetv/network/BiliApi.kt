@@ -3,6 +3,7 @@ package com.bililitetv.network
 import com.bililitetv.data.AuthStorage
 import com.bililitetv.model.AuthExpiredException
 import com.bililitetv.model.BangumiEpisode
+import com.bililitetv.model.LiveAreaTab
 import com.bililitetv.model.LiveDanmuInfo
 import com.bililitetv.model.VideoshotMeta
 import com.bililitetv.model.CommentImage
@@ -69,7 +70,7 @@ class BiliApi(
     suspend fun fetchToView(): List<VideoItem> = feed.fetchToView()
     suspend fun addToView(aid: Long): Boolean = feed.addToView(aid)
     suspend fun removeFromToView(aid: Long): Boolean = feed.removeFromToView(aid)
-    suspend fun fetchFavFolders(): List<FavFolder> = feed.fetchFavFolders()
+    suspend fun fetchFavFolders(rid: Long = 0L): List<FavFolder> = feed.fetchFavFolders(rid)
     suspend fun fetchCollectedFavFolders(): List<FavFolder> = feed.fetchCollectedFavFolders()
     suspend fun removeVideoFromFavFolder(aid: Long, folderId: Long): Boolean = feed.removeVideoFromFavFolder(aid, folderId)
     suspend fun addVideoToFavFolder(aid: Long, folderId: Long): Boolean = feed.addVideoToFavFolder(aid, folderId)
@@ -92,7 +93,11 @@ class BiliApi(
     suspend fun fetchVideoTags(bvid: String): List<String> = video.fetchVideoTags(bvid)
     suspend fun fetchRelatedVideos(bvid: String): List<VideoItem> = video.fetchRelatedVideos(bvid)
     suspend fun likeVideo(aid: Long, like: Boolean = true): Boolean = video.likeVideo(aid, like)
-    suspend fun fetchVideoInteractState(aid: Long, upMid: Long): VideoInteractState = video.fetchVideoInteractState(aid, upMid)
+    suspend fun fetchVideoInteractState(aid: Long, upMid: Long): VideoInteractState {
+        val base = video.fetchVideoInteractState(aid, upMid)
+        val inToView = runCatching { feed.isInToView(aid) }.getOrDefault(false)
+        return base.copy(inToView = inToView)
+    }
     suspend fun coinVideo(aid: Long, multiply: Int = 1): Boolean = video.coinVideo(aid, multiply)
     suspend fun tripleVideo(aid: Long): Boolean = video.tripleVideo(aid)
     suspend fun reportHeartbeat(aid: Long, cid: Long, playedSec: Long) = video.reportHeartbeat(aid, cid, playedSec)
@@ -109,7 +114,13 @@ class BiliApi(
     suspend fun fetchPlayerMeta(bvid: String, cid: Long): PlayerMeta = video.fetchPlayerMeta(bvid, cid)
     suspend fun fetchOnlineTotal(bvid: String, cid: Long): String = video.fetchOnlineTotal(bvid, cid)
     suspend fun fetchCloudDanmakuFilters(): List<String> = video.fetchCloudDanmakuFilters()
-    suspend fun fetchLiveRooms(followedOnly: Boolean, page: Int = 1): List<VideoItem> = live.fetchLiveRooms(followedOnly, page)
+    suspend fun fetchLiveAreaTabs(): List<LiveAreaTab> = live.fetchLiveAreaTabs()
+    suspend fun fetchLiveRooms(
+        followedOnly: Boolean,
+        page: Int = 1,
+        parentAreaId: Int = 0,
+        sortType: String = "online"
+    ): List<VideoItem> = live.fetchLiveRooms(followedOnly, page, parentAreaId, sortType)
     suspend fun fetchLiveHlsUrl(roomId: Long): String = live.fetchLiveHlsUrl(roomId)
     suspend fun fetchLiveDanmuInfo(roomId: Long): LiveDanmuInfo? = live.fetchLiveDanmuInfo(roomId)
     suspend fun fetchLiveStreamInfo(roomId: Long, targetQn: Int = 10000): LiveStreamInfo = live.fetchLiveStreamInfo(roomId, targetQn)

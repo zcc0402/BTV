@@ -417,8 +417,8 @@ internal fun PlayerActivity.showInteractModal() {
             if (st.liked) "✓ 已点赞（取消）" else "点赞",
             if (st.coins > 0) "✓ 已投币 (${st.coins})" else "投币 (1枚)",
             "一键三连",
-            if (st.favoured) "✓ 已收藏" else "收藏",
-            "稍后再看",
+            if (st.favoured) "✓ 已收藏（管理）" else "收藏",
+            if (st.inToView) "✓ 稍后再看（移出）" else "稍后再看",
             if (st.followingUp) "✓ 已关注 UP" else "+ 关注 UP",
             "UP 主空间"
         )
@@ -447,24 +447,52 @@ internal fun PlayerActivity.showInteractModal() {
                     showNotice(if (targetAid > 0L && biliApi.tripleVideo(targetAid)) "一键三连成功！" else "三连失败或未登录")
                 }
                 3 -> lifecycleScope.launch {
-                    val folders = runCatching { biliApi.fetchFavFolders() }.getOrDefault(emptyList())
+                    val folders = runCatching { biliApi.fetchFavFolders(rid = targetAid) }.getOrDefault(emptyList())
                     if (targetAid <= 0L || folders.isEmpty()) {
                         showNotice("请先登录或创建收藏夹")
                     } else {
                         TvDarkModal.showRightSheet(
                             context = this@showInteractModal,
-                            title = "选择收藏夹",
-                            items = folders.map { "${it.title} (${it.mediaCount})" }
+                            title = "管理收藏夹",
+                            subtitle = "按确定键收藏或取消收藏",
+                            items = folders.map {
+                                if (it.containsVideo) "✓ ${it.title} (${it.mediaCount}) · 已收藏"
+                                else "   ${it.title} (${it.mediaCount})"
+                            }
                         ) { idx ->
+                            val folder = folders[idx]
+                            val removing = folder.containsVideo
                             lifecycleScope.launch {
-                                val ok = biliApi.addVideoToFavFolder(targetAid, folders[idx].id)
-                                showNotice(if (ok) "已收藏到「${folders[idx].title}」" else "收藏失败")
+                                val ok = if (removing) {
+                                    biliApi.removeVideoFromFavFolder(targetAid, folder.id)
+                                } else {
+                                    biliApi.addVideoToFavFolder(targetAid, folder.id)
+                                }
+                                showNotice(
+                                    when {
+                                        !ok -> "操作失败，请稍后重试"
+                                        removing -> "已从「${folder.title}」取消收藏"
+                                        else -> "已收藏到「${folder.title}」"
+                                    }
+                                )
                             }
                         }
                     }
                 }
                 4 -> lifecycleScope.launch {
-                    showNotice(if (targetAid > 0L && biliApi.addToView(targetAid)) "已加入稍后再看" else "加入失败或未登录")
+                    val nextInToView = !st.inToView
+                    val ok = targetAid > 0L && if (nextInToView) {
+                        biliApi.addToView(targetAid)
+                    } else {
+                        biliApi.removeFromToView(targetAid)
+                    }
+                    showNotice(
+                        when {
+                            !ok -> "操作失败或未登录"
+                            nextInToView -> "已加入稍后再看"
+                            else -> "已移出稍后再看"
+                        }
+                    )
                 }
                 5 -> lifecycleScope.launch {
                     if (upMid <= 0L) {

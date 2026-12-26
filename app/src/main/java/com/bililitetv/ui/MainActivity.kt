@@ -58,6 +58,8 @@ class MainActivity : AppCompatActivity() {
     private var dynamicTypeFilter = "video" // "video" | "opus" | "all"
     private var bangumiSubIndex = 0
     private var liveSubIndex = 0
+    private var liveAreaTabs: List<com.bililitetv.model.LiveAreaTab> = com.bililitetv.network.BiliLiveApi.DEFAULT_AREA_TABS
+    private var liveAreasSynced = false
     private var librarySubIndex = 0 // 0 = 历史, 1 = 稍后再看, 2+ = 收藏夹
     private var favFolders: List<FavFolder> = emptyList()
 
@@ -389,8 +391,21 @@ class MainActivity : AppCompatActivity() {
             }
             Section.LIVE -> {
                 binding.rvFavFolders.visibility = View.VISIBLE
-                subTabAdapter.submit(listOf("热门直播", "关注直播"), liveSubIndex)
-                binding.tvSectionHint.text = "实时弹幕直播 · 热门与关注"
+                liveSubIndex = liveSubIndex.coerceIn(0, liveAreaTabs.lastIndex)
+                subTabAdapter.submit(liveAreaTabs.map { it.name }, liveSubIndex)
+                binding.tvSectionHint.text = "实时弹幕直播 · 热门 · 关注 · 全部直播与全部分区"
+                if (!liveAreasSynced) {
+                    liveAreasSynced = true
+                    lifecycleScope.launch {
+                        val fetched = runCatching { biliApi.fetchLiveAreaTabs() }
+                            .getOrDefault(com.bililitetv.network.BiliLiveApi.DEFAULT_AREA_TABS)
+                        if (fetched.isNotEmpty() && currentSection == Section.LIVE) {
+                            liveAreaTabs = fetched
+                            liveSubIndex = liveSubIndex.coerceIn(0, liveAreaTabs.lastIndex)
+                            subTabAdapter.submit(liveAreaTabs.map { it.name }, liveSubIndex)
+                        }
+                    }
+                }
             }
             Section.LIBRARY -> {
                 binding.rvFavFolders.visibility = View.VISIBLE
@@ -481,7 +496,7 @@ class MainActivity : AppCompatActivity() {
     private fun requiresLoginForCurrentView(): Boolean = when (currentSection) {
         Section.DYNAMIC -> true
         Section.BANGUMI -> bangumiSubIndex == 0 || bangumiSubIndex == 1
-        Section.LIVE -> liveSubIndex == 1
+        Section.LIVE -> liveAreaTabs.getOrNull(liveSubIndex)?.followedOnly == true
         Section.LIBRARY -> true
         else -> false
     }
@@ -570,9 +585,14 @@ class MainActivity : AppCompatActivity() {
                         3 -> biliApi.fetchPgcIndex(seasonType = 5, page = pageIndex) // 电视剧
                         else -> biliApi.fetchPgcIndex(seasonType = 3, page = pageIndex) // 纪录片
                     }
-                    Section.LIVE -> when (liveSubIndex) {
-                        0 -> biliApi.fetchLiveRooms(followedOnly = false, page = pageIndex)
-                        else -> biliApi.fetchLiveRooms(followedOnly = true, page = pageIndex)
+                    Section.LIVE -> {
+                        val tab = liveAreaTabs.getOrNull(liveSubIndex)
+                        biliApi.fetchLiveRooms(
+                            followedOnly = tab?.followedOnly == true,
+                            page = pageIndex,
+                            parentAreaId = tab?.parentAreaId ?: 0,
+                            sortType = tab?.sortType ?: "online"
+                        )
                     }
                     Section.LIBRARY -> when (librarySubIndex) {
                         0 -> {

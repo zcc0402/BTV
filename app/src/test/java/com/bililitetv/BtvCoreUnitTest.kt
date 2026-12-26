@@ -330,4 +330,33 @@ class BtvCoreUnitTest {
         val q = com.bililitetv.util.BiliPushLinkParser.parse("影视飓风 4K 测试")
         assertEquals(com.bililitetv.util.BiliPushLinkParser.PushTarget.SearchQuery("影视飓风 4K 测试"), q)
     }
+
+    @Test
+    fun ipLocationNormalizerStripsVerbosePrefixes() {
+        assertEquals("上海", com.bililitetv.network.BiliApiCore.normalizeIpLocation("IP属地：上海"))
+        assertEquals("广东", com.bililitetv.network.BiliApiCore.normalizeIpLocation("IP属地: 广东"))
+        assertEquals("北京", com.bililitetv.network.BiliApiCore.normalizeIpLocation("属地：北京"))
+        assertEquals("日本", com.bililitetv.network.BiliApiCore.normalizeIpLocation("IP 属地：日本"))
+        assertEquals("浙江", com.bililitetv.network.BiliApiCore.normalizeIpLocation("浙江"))
+        assertEquals("", com.bililitetv.network.BiliApiCore.normalizeIpLocation("   "))
+    }
+
+    @Test
+    fun liveDefaultAreaTabsIncludeHotFollowedAllAndCategories() {
+        val tabs = com.bililitetv.network.BiliLiveApi.DEFAULT_AREA_TABS
+        assertTrue(tabs.size >= 10)
+        assertEquals("热门直播", tabs[0].name)
+        assertTrue(tabs.any { it.name == "关注直播" && it.followedOnly })
+        assertTrue(tabs.any { it.name == "全部直播" && it.parentAreaId == 0 && it.sortType == "live_time" })
+        assertTrue(tabs.any { it.name == "网游" && it.parentAreaId == 2 })
+        assertTrue(tabs.any { it.name == "娱乐" && it.parentAreaId == 1 })
+    }
+
+    @Test
+    fun interactStateAndFavFolderSupportToggleFlags() {
+        val st = com.bililitetv.model.VideoInteractState(liked = true, coins = 1, favoured = true, inToView = true)
+        assertTrue(st.inToView)
+        val folder = com.bililitetv.model.FavFolder(id = 100L, title = "默认收藏夹", mediaCount = 5, containsVideo = true)
+        assertTrue(folder.containsVideo)
+    }
 }

@@ -4,6 +4,7 @@ import com.bililitetv.data.AuthStorage
 import com.bililitetv.util.CodecHelper
 import com.bililitetv.model.AuthExpiredException
 import com.bililitetv.model.BangumiEpisode
+import com.bililitetv.model.LiveAreaTab
 import com.bililitetv.model.LiveDanmuInfo
 import com.bililitetv.model.VideoshotMeta
 import com.bililitetv.model.CommentImage
@@ -50,19 +51,68 @@ import java.util.zip.Inflater
  */
 class BiliLiveApi(private val core: BiliApiCore) {
 
-    suspend fun fetchLiveRooms(followedOnly: Boolean, page: Int = 1): List<VideoItem> =
+    companion object {
+        val DEFAULT_AREA_TABS: List<LiveAreaTab> = listOf(
+            LiveAreaTab(parentAreaId = 0, name = "热门直播", followedOnly = false, sortType = "online"),
+            LiveAreaTab(parentAreaId = -1, name = "关注直播", followedOnly = true, sortType = "online"),
+            LiveAreaTab(parentAreaId = 0, name = "全部直播", followedOnly = false, sortType = "live_time"),
+            LiveAreaTab(parentAreaId = 2, name = "网游"),
+            LiveAreaTab(parentAreaId = 3, name = "手游"),
+            LiveAreaTab(parentAreaId = 6, name = "单机游戏"),
+            LiveAreaTab(parentAreaId = 1, name = "娱乐"),
+            LiveAreaTab(parentAreaId = 9, name = "虚拟主播"),
+            LiveAreaTab(parentAreaId = 5, name = "电台"),
+            LiveAreaTab(parentAreaId = 10, name = "生活"),
+            LiveAreaTab(parentAreaId = 11, name = "知识"),
+            LiveAreaTab(parentAreaId = 13, name = "赛事")
+        )
+    }
+
+    suspend fun fetchLiveAreaTabs(): List<LiveAreaTab> = withContext(Dispatchers.IO) {
+        val base = listOf(
+            LiveAreaTab(parentAreaId = 0, name = "热门直播", followedOnly = false, sortType = "online"),
+            LiveAreaTab(parentAreaId = -1, name = "关注直播", followedOnly = true, sortType = "online"),
+            LiveAreaTab(parentAreaId = 0, name = "全部直播", followedOnly = false, sortType = "live_time")
+        )
+        runCatching {
+            val url = "https://api.live.bilibili.com/xlive/web-interface/v1/index/getWebAreaList?source_id=2"
+            core.httpClient.get(url).use { resp ->
+                val root = JSONObject(resp.body?.string().orEmpty())
+                val arr = root.optJSONObject("data")?.optJSONArray("data") ?: return@use DEFAULT_AREA_TABS
+                val dynamicAreas = mutableListOf<LiveAreaTab>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optInt("id", 0)
+                    val name = obj.optString("name").trim()
+                    if (id > 0 && name.isNotBlank() && dynamicAreas.none { it.parentAreaId == id }) {
+                        dynamicAreas.add(LiveAreaTab(parentAreaId = id, name = name))
+                    }
+                }
+                if (dynamicAreas.isNotEmpty()) base + dynamicAreas else DEFAULT_AREA_TABS
+            }
+        }.getOrDefault(DEFAULT_AREA_TABS)
+    }
+
+    suspend fun fetchLiveRooms(
+        followedOnly: Boolean,
+        page: Int = 1,
+        parentAreaId: Int = 0,
+        sortType: String = "online"
+    ): List<VideoItem> =
         withContext(Dispatchers.IO) {
             if (followedOnly) {
                 val url = "https://api.live.bilibili.com/xlive/web-ucenter/user/following?page=$page&page_size=20"
                 return@withContext parseLiveListUrl(url, followedOnly = true)
             }
+            val safeAreaId = parentAreaId.coerceAtLeast(0)
+            val safeSort = sortType.ifBlank { "online" }
             val signedQuery = runCatching {
                 core.wbiSigner.signParams(
                     mapOf(
                         "platform" to "web",
-                        "parent_area_id" to "0",
+                        "parent_area_id" to safeAreaId.toString(),
                         "area_id" to "0",
-                        "sort_type" to "online",
+                        "sort_type" to safeSort,
                         "page" to page.toString()
                     )
                 )
@@ -71,9 +121,14 @@ class BiliLiveApi(private val core: BiliApiCore) {
                 if (!signedQuery.isNullOrBlank()) {
                     add("https://api.live.bilibili.com/xlive/web-interface/v1/second/getList?$signedQuery")
                 }
-                add("https://api.live.bilibili.com/xlive/web-interface/v1/second/getList?platform=web&parent_area_id=2&area_id=0&sort_type=online&page=$page")
-                add("https://api.live.bilibili.com/xlive/web-interface/v1/second/getList?platform=web&parent_area_id=1&area_id=0&sort_type=online&page=$page")
-                add("https://api.live.bilibili.com/xlive/web-interface/v1/second/getUserRecommend?platform=web&page_size=20&page=$page")
+                add("https://api.live.bilibili.com/xlive/web-interface/v1/second/getList?platform=web&parent_area_id=$safeAreaId&area_id=0&sort_type=$safeSort&page=$page")
+                if (safeAreaId == 0) {
+                    add("https://api.live.bilibili.com/xlive/web-interface/v1/second/getUserRecommend?platform=web&page_size=20&page=$page")
+                    add("https://api.live.bilibili.com/xlive/web-interface/v1/second/getList?platform=web&parent_area_id=2&area_id=0&sort_type=online&page=$page")
+                    add("https://api.live.bilibili.com/xlive/web-interface/v1/second/getList?platform=web&parent_area_id=1&area_id=0&sort_type=online&page=$page")
+                } else {
+                    add("https://api.live.bilibili.com/xlive/web-interface/v1/second/getList?platform=web&parent_area_id=$safeAreaId&area_id=0&page=$page")
+                }
             }
             for (u in candidates) {
                 val list = runCatching { parseLiveListUrl(u, followedOnly = false) }.getOrDefault(emptyList())
