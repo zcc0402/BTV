@@ -146,6 +146,8 @@ class PlayerActivity : AppCompatActivity() {
     internal lateinit var danmakuCoordinator: com.bililitetv.ui.player.PlayerDanmakuCoordinator
     internal var commentsLoadJob: Job? = null
     internal var hasRefreshedExpiredStream = false
+    internal val failedCodecIdsForCurrent = mutableSetOf<Int>()
+    internal var decodeFallbackCount = 0
     internal var lastStatsUpdateMs = 0L
 
     internal var seekPreviewJob: Job? = null
@@ -609,6 +611,33 @@ class PlayerActivity : AppCompatActivity() {
                 binding.layoutPlayerLoading.visibility = View.GONE
                 val info = currentStreamInfo
                 CrashLogger.logError("PLAYER", "Error bvid=$bvid qn=$currentQn cdn=$cdnIndex: ${error.errorCodeName}", error)
+                val isDecodeError = error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED
+                if (isDecodeError && info != null) {
+                    val posSec = ((player?.currentPosition ?: 0L) / 1000L).toInt()
+                    failedCodecIdsForCurrent.add(info.codecId)
+                    decodeFallbackCount += 1
+                    if (decodeFallbackCount == 1) {
+                        binding.layoutPlayerLoading.visibility = View.VISIBLE
+                        binding.tvPlayerStatus.text = "硬解异常，正在切换备用编码…"
+                        showNotice("当前编码硬解异常，已自动切换备用编码（AV1 / H.264）")
+                        loadPart(currentPartIndex, resumeSec = posSec, keepDecodeFallback = true)
+                        return
+                    } else if (decodeFallbackCount == 2) {
+                        val lowerQn = info.availableQns.firstOrNull { it < currentQn } ?: if (currentQn > 80) 80 else 0
+                        if (lowerQn > 0 && lowerQn < currentQn) {
+                            currentQn = lowerQn
+                            binding.layoutPlayerLoading.visibility = View.VISIBLE
+                            binding.tvPlayerStatus.text = "正在降级至 ${AuthStorage.qnToLabel(lowerQn)} 续播…"
+                            showNotice("高规格硬解异常，已自动切换 ${AuthStorage.qnToLabel(lowerQn)}")
+                            loadPart(currentPartIndex, resumeSec = posSec, keepDecodeFallback = true)
+                            return
+                        }
+                    }
+                    TvToast.show(this@PlayerActivity, "视频硬解异常，请按菜单键切换清晰度或编码", 3200L)
+                    return
+                }
                 if (info != null && !usingFallbackAudio && info.fallbackAudioUrls.isNotEmpty()) {
                     usingFallbackAudio = true
                     binding.layoutPlayerLoading.visibility = View.VISIBLE
@@ -688,7 +717,11 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    internal fun loadPart(partIdx: Int, resumeSec: Int) {
+    internal fun loadPart(partIdx: Int, resumeSec: Int, keepDecodeFallback: Boolean = false) {
+        if (!keepDecodeFallback) {
+            failedCodecIdsForCurrent.clear()
+            decodeFallbackCount = 0
+        }
         binding.layoutPlayerLoading.visibility = View.VISIBLE
         binding.pbPlayerLoading.visibility = View.VISIBLE
         binding.tvPlayerStatus.text = "正在解析 4K/HDR 视频流…"
@@ -844,12 +877,12 @@ class PlayerActivity : AppCompatActivity() {
                 val prefetchKey = "$bvid:$cid:$currentQn"
                 val cachedPrefetch = takePrefetchedStream(prefetchKey)
                 when {
-                    cachedPrefetch != null -> cachedPrefetch
-                    isTvChannelMode && currentQn == authStorage.preferredQn -> {
+                    cachedPrefetch != null && failedCodecIdsForCurrent.isEmpty() -> cachedPrefetch
+                    isTvChannelMode && currentQn == authStorage.preferredQn && failedCodecIdsForCurrent.isEmpty() -> {
                         BiliApp.tvChannelFeed.takePrefetchedStream(bvid)
-                            ?: biliApi.fetchPlayStream(bvid, cid, currentQn, epId = epId)
+                            ?: biliApi.fetchPlayStream(bvid, cid, currentQn, epId = epId, excludeCodecIds = failedCodecIdsForCurrent.toSet())
                     }
-                    else -> biliApi.fetchPlayStream(bvid, cid, currentQn, epId = epId)
+                    else -> biliApi.fetchPlayStream(bvid, cid, currentQn, epId = epId, excludeCodecIds = failedCodecIdsForCurrent.toSet())
                 }
             }.onSuccess { streamInfo ->
                         currentStreamInfo = streamInfo

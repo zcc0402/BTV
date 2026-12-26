@@ -105,8 +105,9 @@ class BiliApi(
         bvid: String,
         cid: Long,
         targetQn: Int,
-        epId: Long = 0L
-    ): PlayStreamInfo = video.fetchPlayStream(bvid, cid, targetQn, epId)
+        epId: Long = 0L,
+        excludeCodecIds: Set<Int> = emptySet()
+    ): PlayStreamInfo = video.fetchPlayStream(bvid, cid, targetQn, epId, excludeCodecIds)
     suspend fun fetchSegmentedDanmaku(aid: Long, cid: Long, segmentIndex: Int): List<DanmakuItem> = video.fetchSegmentedDanmaku(aid, cid, segmentIndex)
     suspend fun fetchDanmakuXml(cid: Long): List<DanmakuItem> = video.fetchDanmakuXml(cid)
     suspend fun sendDanmaku(aid: Long, cid: Long, msg: String, progressMs: Long): Boolean = video.sendDanmaku(aid, cid, msg, progressMs)

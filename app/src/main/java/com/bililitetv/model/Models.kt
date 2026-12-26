@@ -143,7 +143,8 @@ data class PlayStreamInfo(
     val availableQns: List<Int>,
     val isDash: Boolean,
     val audioTracks: List<AudioTrackOption> = emptyList(),
-    val activeAudioIndex: Int = 0
+    val activeAudioIndex: Int = 0,
+    val codecId: Int = 7
 )
 
 class AuthExpiredException(message: String) : IllegalStateException(message)

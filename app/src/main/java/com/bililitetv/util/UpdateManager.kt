@@ -74,6 +74,59 @@ object UpdateManager {
      * Pure helper for ordered HTTPS download candidates: direct GitHub Release first,
      * followed by safe HTTPS mirrors when the URL is a github.com release asset.
      */
+    private val noRedirectClient: OkHttpClient by lazy {
+        com.bililitetv.BiliApp.httpClient.sharedBaseClient.newBuilder()
+            .dns(Dns.SYSTEM)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
+
+    private fun checkLatestReleaseViaWebRedirect(context: Context, cleanRepo: String): ReleaseInfo? {
+        val latestPageUrl = "https://github.com/$cleanRepo/releases/latest"
+        val location = runCatching {
+            val req = Request.Builder()
+                .url(latestPageUrl)
+                .header("User-Agent", "Mozilla/5.0 (Android TV)")
+                .head()
+                .build()
+            noRedirectClient.newCall(req).execute().use { resp ->
+                resp.header("Location").orEmpty()
+            }
+        }.getOrDefault("")
+
+        val rawTag = location.substringAfter("/releases/tag/", "").substringBefore("?").substringBefore("#").trim()
+        if (rawTag.isBlank()) return null
+
+        val tag = rawTag.removePrefix("v").removePrefix("V").trim()
+        val current = getCurrentVersionName(context).removePrefix("v").removePrefix("V").trim()
+        if (tag.isBlank() || !isNewerVersion(tag, current)) return null
+
+        val apkUrl = "https://github.com/$cleanRepo/releases/download/$rawTag/app-release.apk"
+        val notes = runCatching {
+            val noteReq = Request.Builder()
+                .url("https://raw.githubusercontent.com/$cleanRepo/$rawTag/RELEASE_NOTES.md")
+                .header("User-Agent", "BTV-Updater")
+                .get()
+                .build()
+            probeClient.newCall(noteReq).execute().use { r ->
+                if (r.isSuccessful) r.body?.string().orEmpty().trim() else ""
+            }
+        }.getOrDefault("").ifBlank { "发现新版本 v$tag（常规改进与问题修复）" }.take(800)
+
+        return ReleaseInfo(
+            versionName = tag,
+            notes = notes,
+            apkUrl = apkUrl,
+            assetName = "app-release.apk",
+            assetSizeBytes = 0L
+        )
+    }
+
     private val probeClient: OkHttpClient by lazy {
         com.bililitetv.BiliApp.httpClient.sharedBaseClient.newBuilder()
             .dns(Dns.SYSTEM)
@@ -182,11 +235,19 @@ object UpdateManager {
                     .get()
                     .build()
 
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        CrashLogger.logError("UPDATE", "GitHub release check HTTP ${resp.code} for $cleanRepo")
-                        throw IllegalStateException("GitHub 接口返回 HTTP ${resp.code}")
+                val apiResp = runCatching { client.newCall(req).execute() }.getOrNull()
+                if (apiResp == null || !apiResp.isSuccessful) {
+                    val code = apiResp?.code ?: -1
+                    apiResp?.close()
+                    CrashLogger.logError("UPDATE", "GitHub API check HTTP $code for $cleanRepo, falling back to web redirect")
+                    val fallback = checkLatestReleaseViaWebRedirect(context, cleanRepo)
+                    if (fallback != null) return@runCatching fallback
+                    if (code == 403 || code == 429) {
+                        return@runCatching null
                     }
+                    throw IllegalStateException("GitHub 接口返回 HTTP $code")
+                }
+                apiResp.use { resp ->
                     val root = JSONObject(resp.body?.string().orEmpty())
                     val tag = root.optString("tag_name").removePrefix("v").removePrefix("V").trim()
                     val current = getCurrentVersionName(context).removePrefix("v").removePrefix("V").trim()

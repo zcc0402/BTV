@@ -229,7 +229,8 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
         bvid: String,
         cid: Long,
         targetQn: Int,
-        epId: Long = 0L
+        epId: Long = 0L,
+        excludeCodecIds: Set<Int> = emptySet()
     ): PlayStreamInfo =
         withContext(Dispatchers.IO) {
             val params = mapOf(
@@ -290,6 +291,7 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                             if (codecId == 13 && !canAv1) continue
                             if (codecId == 12 && !canHevc) continue
                             if (id > 0) playableQns.add(id)
+                            if (excludeCodecIds.isNotEmpty() && codecId in excludeCodecIds) continue
 
                             val qnScore = if (id <= targetQn) id * 100L else (targetQn - (id - targetQn)) * 50L
                             val codecBonus = when {
@@ -383,7 +385,8 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                                 availableQns = (if (playableQns.isNotEmpty()) playableQns.toList() else acceptQns).distinct().sortedDescending(),
                                 isDash = true,
                                 audioTracks = audioTracks,
-                                activeAudioIndex = activeAudioIndex
+                                activeAudioIndex = activeAudioIndex,
+                                codecId = chosenCodecId
                             )
                         }
                     }
@@ -406,6 +409,14 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
             }
         }
 
+    private fun isPcdnUrl(url: String): Boolean {
+        val low = url.lowercase()
+        return low.contains(".mcdn.bilivideo.cn") ||
+            low.contains(".szbdyd.com") ||
+            low.contains("mcdn.bilivideo") ||
+            Regex("""//xy\d+x\d+""").containsMatchIn(low)
+    }
+
     private fun collectStreamUrls(obj: JSONObject?): List<String> {
         if (obj == null) return emptyList()
         val list = mutableListOf<String>()
@@ -418,7 +429,10 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                 if (u.isNotBlank() && !list.contains(u)) list.add(u)
             }
         }
-        return list
+        // Prioritize official CDN nodes over P2P PCDN nodes (e.g. *.mcdn.bilivideo.cn:8082)
+        val official = list.filterNot(::isPcdnUrl)
+        val pcdn = list.filter(::isPcdnUrl)
+        return official + pcdn
     }
 
     /**
