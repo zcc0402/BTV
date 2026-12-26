@@ -393,20 +393,28 @@ internal fun PlayerActivity.setRelatedShelfVisible(visible: Boolean) {
     binding.btnShelfTabRelated.text = if (isTvChannelMode) "随心看节目单" else "相关推荐"
     binding.btnShelfTabEpisodes.visibility = if (cids.size > 1) View.VISIBLE else View.GONE
     binding.btnShelfTabUpVideos.visibility = if (upMid > 0L) View.VISIBLE else View.GONE
+    binding.btnShelfPrevVideo.visibility = if (!isTvChannelMode && playHistoryStack.isNotEmpty()) View.VISIBLE else View.GONE
     if (visible) {
         if (shelfTabMode == 1 && cids.size <= 1) shelfTabMode = 0
         if (shelfTabMode == 2 && upMid <= 0L) shelfTabMode = 0
         refreshRelatedShelfContent()
-        val focusIdx = if (isTvChannelMode && shelfTabMode == 0) {
-            val (win, curIdx) = BiliApp.tvChannelFeed.snapshotWindow()
-            if (win.isNotEmpty()) (curIdx + 1).coerceAtMost(win.lastIndex).coerceAtLeast(0) else 0
-        } else 0
+        val focusIdx = when {
+            shelfTabMode == 1 && cids.size > 1 -> currentPartIndex.coerceIn(0, (cids.size - 1).coerceAtLeast(0))
+            isTvChannelMode && shelfTabMode == 0 -> {
+                val (win, curIdx) = BiliApp.tvChannelFeed.snapshotWindow()
+                if (win.isNotEmpty()) (curIdx + 1).coerceAtMost(win.lastIndex).coerceAtLeast(0) else 0
+            }
+            else -> 0
+        }
         binding.rvPlayerRelated.post {
             if (miniRelatedAdapter.itemCount > 0) {
-                binding.rvPlayerRelated.scrollToPosition(focusIdx)
-                binding.rvPlayerRelated.findViewHolderForAdapterPosition(focusIdx)?.itemView?.requestFocus()
-                    ?: binding.rvPlayerRelated.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
-                    ?: activeShelfTabButton().requestFocus()
+                val safeIdx = focusIdx.coerceIn(0, (miniRelatedAdapter.itemCount - 1).coerceAtLeast(0))
+                binding.rvPlayerRelated.scrollToPosition(safeIdx)
+                binding.rvPlayerRelated.post {
+                    binding.rvPlayerRelated.findViewHolderForAdapterPosition(safeIdx)?.itemView?.requestFocus()
+                        ?: binding.rvPlayerRelated.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                        ?: activeShelfTabButton().requestFocus()
+                }
             } else {
                 activeShelfTabButton().requestFocus()
             }
@@ -490,7 +498,7 @@ internal fun PlayerActivity.updateUpNextCountdown(exo: ExoPlayer) {
             nextTitle = partTitles.getOrNull(currentPartIndex + 1).orEmpty().ifBlank { "下一 P (P${currentPartIndex + 2})" }
             nextCover = currentCoverUrl
         } else {
-            val rel = relatedVideos.firstOrNull() ?: return
+            val rel = pickNextRelatedVideo() ?: return
             nextTitle = rel.title
             nextCover = rel.coverUrl
         }

@@ -743,6 +743,7 @@ class SearchActivity : AppCompatActivity() {
                     }
                 }
                 .onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
                     if (requestKey != activeSearchRequestKey) return@onFailure
                     isSearching = false
                     if (reset) {

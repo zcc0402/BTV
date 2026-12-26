@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -44,7 +46,10 @@ object TvToast {
         if (message.isBlank()) return
         val activity = resolveActivity(context)
         if (activity == null) {
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            val appCtx = context.applicationContext
+            Handler(Looper.getMainLooper()).post {
+                Toast.makeText(appCtx, message, Toast.LENGTH_SHORT).show()
+            }
             return
         }
         if (activity.isFinishing || activity.isDestroyed) return
@@ -77,7 +82,7 @@ object TvToast {
             val myGen = genSeq.incrementAndGet()
             holder.generation = myGen
             holder.hideRunnable?.let { pill.removeCallbacks(it) }
-            pill.animate().cancel()
+            pill.animate().setListener(null).cancel()
 
             pill.text = message
             pill.visibility = View.VISIBLE

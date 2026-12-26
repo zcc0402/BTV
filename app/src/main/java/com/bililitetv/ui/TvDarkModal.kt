@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import android.os.Build
 import android.view.Window
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import com.bililitetv.BiliApp
 import android.widget.Button
 import android.graphics.Bitmap
@@ -152,6 +153,18 @@ object TvDarkModal {
             setBackgroundResource(R.drawable.edit_pill_bg)
             setPadding(dp(context, 16), dp(context, 12), dp(context, 16), dp(context, 12))
             isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            setOnEditorActionListener { _, actionId, event ->
+                val isEnter = actionId == EditorInfo.IME_ACTION_DONE ||
+                    (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+                if (isEnter) {
+                    dialog.dismiss()
+                    onConfirm(text.toString().trim())
+                    true
+                } else {
+                    false
+                }
+            }
         }
         root.addView(edit, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(context, 16)

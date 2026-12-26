@@ -201,9 +201,11 @@ object ArticleReaderDialog {
             progressTv.text = if (meta.isNotBlank()) "$meta · $pct%" else "$pct%"
         }
 
+        var loadJob: kotlinx.coroutines.Job? = null
         val scrollListener = android.view.ViewTreeObserver.OnScrollChangedListener { updateProgressLabel() }
         scroll.viewTreeObserver.addOnScrollChangedListener(scrollListener)
         dialog.setOnDismissListener {
+            loadJob?.cancel()
             if (scroll.viewTreeObserver.isAlive) {
                 scroll.viewTreeObserver.removeOnScrollChangedListener(scrollListener)
             }
@@ -277,7 +279,7 @@ object ArticleReaderDialog {
         runCatching { dialog.show() }
         scroll.requestFocus()
 
-        activity.lifecycleScope.launch {
+        loadJob = activity.lifecycleScope.launch {
             val detail = when (link.type) {
                 CommentLinkType.DYNAMIC -> biliApi.fetchDynamicDetail(link.target)
                 CommentLinkType.ARTICLE -> biliApi.fetchArticleDetail(link.target)

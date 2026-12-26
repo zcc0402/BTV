@@ -109,6 +109,7 @@ internal fun PlayerActivity.switchQualityInPlace(targetQn: Int) {
             }
             showNotice(msg)
         }.onFailure { err ->
+            if (err is kotlinx.coroutines.CancellationException) throw err
             currentQn = prevQn
             binding.pbPlayerLoading.visibility = View.GONE
             TvToast.show(this@switchQualityInPlace, "画质切换失败: ${err.message}", 2800L)

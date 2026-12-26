@@ -1,15 +1,24 @@
-## BTV v5.42.0 更新说明
+## BTV v5.43.0 更新说明
 
-### 1. 全局主题色统一为青色（`#22D3EE`）
-- 统一替换全项目所有粉色/绿色/蓝色强调色为高对比 OLED **青色系（主色 `#22D3EE` / 高光 `#67E8F9`）**。
-- 覆盖范围：顶部 Tab 选中态与下划线、设置页开关、视频与评论卡片高亮描边、输入框聚焦描边、播放器/迷你/卡片/更新进度条、缓冲加载环、三连高亮、大会员昵称、热搜榜前三、直播间高亮与局域网网页主按钮。
+### 1. 播放器相关推荐升级为 4 列纵向翻页大抽屉
+- 将播放器底部狭窄的横向推荐条重构为宽敞的 **4 列 16:9 纵向翻页抽屉**，支持 `↑↓` 逐行翻页浏览「相关推荐 / 分P·合集选集 / UP 主更多视频」。
+- 新增 **UP 主更多视频分页加载** 与 **播放历史栈返回（`↩ 上一个视频`）**；卡片补全播放量与 `H:MM:SS` 时长角标，优化遥控器行边界焦点捕获。
 
-### 2. 顶层 Tab 切换残影修复
-- 焦点切到新分区 Tab 时同步清空旧 Tab 的 `isSelected` 状态（保留 `110ms` 内容加载防抖），彻底消除旧 Tab 上的选中下划线/文字残影。
+### 2. 播放器控制菜单视觉与排版精修
+- 保留 `v5.42.0` 全部 `← / →` 直接调节能力与青色（`#22D3EE`）OLED 主题。
+- 优化分组标题、分割线、行高（44dp/42dp）与圆角焦点缩放留白，消除裁切感与视觉散乱。
 
-### 3. 发现页其他分区空内容修复
-- `BiliFeedApi.fetchPartitionVideos()` 升级为三级接口兜底：第 1 页优先走官方分区排行 `ranking/v2`，兜底 `dynamic/region` 与 `newlist`，解决除「全站热门」外其他分区全空的问题。
+### 3. 视频切换与防死循环优化
+- 新增会话级去重（`playedSessionBvids`）与统一的 `pickNextRelatedVideo()` 选片逻辑，避免自动连播与预加载出现 `A ↔ B` 死循环。
+- 统一分 P 切换（`switchToPart()`），切集/切视频时立即 `stop()` 停止旧音轨并防抖 `STATE_ENDED` 重复触发。
 
-### 4. 播放器标题栏自动隐藏 & 默认关闭字幕
-- 修复在播放页底部快捷栏调完清晰度/倍速等操作后，顶部标题、作者与发布时间（`layoutTopHud`）不自动隐藏的问题。
-- 新安装默认关闭字幕（`subtitleEnabled = false`、`subtitleAutoMode = 3`），避免遮挡视频自带字幕；需要时仍可手动开启。
+### 4. 首页与 Tab 切换细节增强
+- 账号切换/退出后自动清理 `tabCache`、收藏夹、动态 UP 列表与推荐缓存，杜绝跨账号残留数据。
+- 从顶部栏按 `↓` 且列表仍在加载时自动排队落焦，刷新重载时记录并恢复网格焦点；支持 `CHANNEL/PAGE/L1/R1` 快捷切换顶部板块。
+
+### 5. 核心稳定性与性能修复
+- 修复 `AuthStorage.updateRecommendFreshCounters()` SharedPreferences 键名不一致 bug（`recommend_*` → `rcmd_*`）。
+- 并行化 `BiliVideoApi.fetchVideoInteractState()` 4 个互动状态请求；修复 `PlayerDanmakuCoordinator` 并发分段弹幕覆盖竞态。
+- 将 `CrashLogger` 硬件解码检测、设置页诊断日志/QR 生成、评论区链接 QR 生成全部移至后台线程；为 QR 绘制改为 `setPixels` 批量写入。
+- 多处异步 `onFailure` 正确透传 `CancellationException`；为 `VideoCardAdapter`/`CommentAdapter`/`MiniRelatedAdapter` 补充回收时 Coil `dispose()` 与动画清理。
+- CI 构建流程接入 `scripts/precheck.py` 与 `testDebugUnitTest` 自动化验证闭环。

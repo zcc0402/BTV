@@ -298,6 +298,7 @@ class LivePlayerActivity : AppCompatActivity() {
                     playStreamUrl(liveStreamUrls[activeLineIndex])
                 }
                 .onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
                     if (targetRoomId != roomId) return@onFailure
                     binding.pbLiveLoading.visibility = View.GONE
                     TvToast.show(this@LivePlayerActivity, "获取直播地址失败: ${err.message}", 3200L)

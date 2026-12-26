@@ -637,9 +637,9 @@ class AuthStorage(context: Context) {
 
     fun updateRecommendFreshCounters(idx: Int, idx1h: Int, windowStartMs: Long) {
         prefs.edit()
-            .putInt("recommend_fresh_idx", idx)
-            .putInt("recommend_fresh_idx_1h", idx1h)
-            .putLong("recommend_hour_window_ms", windowStartMs)
+            .putInt("rcmd_fresh_idx", idx)
+            .putInt("rcmd_fresh_idx_1h", idx1h)
+            .putLong("rcmd_hour_window_ms", windowStartMs)
             .apply()
     }
 }

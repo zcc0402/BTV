@@ -33,8 +33,10 @@ import com.bililitetv.util.ImageUrlOptimizer
 import com.bililitetv.util.TimeFormat
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Apple tvOS Right-Edge Sub-Reply ("楼中楼") Sheet.
@@ -123,12 +125,16 @@ object CommentThreadDialog {
             },
             onQrReplyRoot = {
                 val replyUrl = "https://www.bilibili.com/video/av$aid#reply${rootComment.rpid}"
-                TvDarkModal.showQrPrompt(
-                    context = activity,
-                    title = "手机扫码回复 @${rootComment.author}",
-                    subtitle = "手机扫码直达该条评论并回复：\n\n$replyUrl",
-                    qrBitmap = renderLinkQr(replyUrl, 300)
-                )
+                activity.lifecycleScope.launch {
+                    val bmp = withContext(Dispatchers.Default) { renderLinkQr(replyUrl, 300) }
+                    if (activity.isFinishing || activity.isDestroyed) return@launch
+                    TvDarkModal.showQrPrompt(
+                        context = activity,
+                        title = "手机扫码回复 @${rootComment.author}",
+                        subtitle = "手机扫码直达该条评论并回复：\n\n$replyUrl",
+                        qrBitmap = bmp
+                    )
+                }
             },
             onLinkClick = { link ->
                 dialog.dismiss()
@@ -545,24 +551,31 @@ object CommentThreadDialog {
                 ArticleReaderDialog.show(activity, biliApi, link)
             }
             CommentLinkType.WEB -> {
-                TvDarkModal.showQrPrompt(
-                    context = activity,
-                    title = link.label,
-                    subtitle = "电视端不便打开外部网页，请手机扫码查看：\n\n${link.url}",
-                    qrBitmap = renderLinkQr(link.url, 300)
-                )
+                activity.lifecycleScope.launch {
+                    val bmp = withContext(Dispatchers.Default) { renderLinkQr(link.url, 300) }
+                    if (activity.isFinishing || activity.isDestroyed) return@launch
+                    TvDarkModal.showQrPrompt(
+                        context = activity,
+                        title = link.label,
+                        subtitle = "电视端不便打开外部网页，请手机扫码查看：\n\n${link.url}",
+                        qrBitmap = bmp
+                    )
+                }
             }
         }
     }
 
     private fun renderLinkQr(content: String, sizePx: Int): Bitmap? = runCatching {
         val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx)
-        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.RGB_565)
-        for (x in 0 until sizePx) {
-            for (y in 0 until sizePx) {
-                bmp.setPixel(x, y, if (matrix.get(x, y)) Color.BLACK else Color.WHITE)
+        val pixels = IntArray(sizePx * sizePx)
+        for (y in 0 until sizePx) {
+            val rowOffset = y * sizePx
+            for (x in 0 until sizePx) {
+                pixels[rowOffset + x] = if (matrix.get(x, y)) Color.BLACK else Color.WHITE
             }
         }
-        bmp
+        Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.RGB_565).apply {
+            setPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
+        }
     }.getOrNull()
 }

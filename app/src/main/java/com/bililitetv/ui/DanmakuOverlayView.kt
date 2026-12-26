@@ -44,6 +44,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.DEFAULT_BOLD
         style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
         strokeWidth = 3f
         color = Color.BLACK
     }
@@ -103,20 +105,19 @@ class DanmakuOverlayView @JvmOverloads constructor(
             }
 
             val clampedPlaybackSpeed = playbackSpeed.coerceIn(0.5f, 4.0f)
-            val it = active.iterator()
-            while (it.hasNext()) {
-                val d = it.next()
+            for (i in active.size - 1 downTo 0) {
+                val d = active[i]
                 if (d.item.mode == 4 || d.item.mode == 5) {
                     d.remainingSec -= dtSec * clampedPlaybackSpeed
                     if (d.remainingSec <= 0f) {
                         recycleDanmakuBitmap(d)
-                        it.remove()
+                        active.removeAt(i)
                     }
                 } else {
                     d.x -= d.speedPxPerSec * dtSec * clampedPlaybackSpeed
                     if (d.x + d.textWidth < 0f) {
                         recycleDanmakuBitmap(d)
-                        it.remove()
+                        active.removeAt(i)
                     }
                 }
             }
@@ -265,12 +266,11 @@ class DanmakuOverlayView @JvmOverloads constructor(
         this.blockScroll = blockScroll
 
         // Re-render active bitmaps to reflect updated size/stroke/bold and drop blocked modes
-        val it = active.iterator()
-        while (it.hasNext()) {
-            val d = it.next()
+        for (i in active.size - 1 downTo 0) {
+            val d = active[i]
             if (isModeBlocked(d.item.mode)) {
                 recycleDanmakuBitmap(d)
-                it.remove()
+                active.removeAt(i)
             } else {
                 recycleDanmakuBitmap(d)
                 val tw = textPaint.measureText(d.item.text)

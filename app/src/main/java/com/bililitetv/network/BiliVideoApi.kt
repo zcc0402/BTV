@@ -32,6 +32,8 @@ import com.bililitetv.model.PlayerMeta
 import com.bililitetv.model.VideoChapter
 import com.bililitetv.model.SubtitleTrack
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
@@ -161,23 +163,38 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
 
     suspend fun fetchVideoInteractState(aid: Long, upMid: Long): VideoInteractState = withContext(Dispatchers.IO) {
         if (!core.authStorage.isLoggedIn() || aid <= 0L) return@withContext VideoInteractState()
-        val liked = runCatching {
-            core.httpClient.get("https://api.bilibili.com/x/web-interface/archive/has/like?aid=$aid").use { r ->
-                JSONObject(r.body?.string().orEmpty()).optInt("data", 0) == 1
+        coroutineScope {
+            val likedDef = async {
+                runCatching {
+                    core.httpClient.get("https://api.bilibili.com/x/web-interface/archive/has/like?aid=$aid").use { r ->
+                        JSONObject(r.body?.string().orEmpty()).optInt("data", 0) == 1
+                    }
+                }.getOrDefault(false)
             }
-        }.getOrDefault(false)
-        val coins = runCatching {
-            core.httpClient.get("https://api.bilibili.com/x/web-interface/archive/coins?aid=$aid").use { r ->
-                JSONObject(r.body?.string().orEmpty()).optJSONObject("data")?.optInt("multiply", 0) ?: 0
+            val coinsDef = async {
+                runCatching {
+                    core.httpClient.get("https://api.bilibili.com/x/web-interface/archive/coins?aid=$aid").use { r ->
+                        JSONObject(r.body?.string().orEmpty()).optJSONObject("data")?.optInt("multiply", 0) ?: 0
+                    }
+                }.getOrDefault(0)
             }
-        }.getOrDefault(0)
-        val favoured = runCatching {
-            core.httpClient.get("https://api.bilibili.com/x/v2/fav/video/favoured?aid=$aid").use { r ->
-                JSONObject(r.body?.string().orEmpty()).optJSONObject("data")?.optBoolean("favoured", false) == true
+            val favouredDef = async {
+                runCatching {
+                    core.httpClient.get("https://api.bilibili.com/x/v2/fav/video/favoured?aid=$aid").use { r ->
+                        JSONObject(r.body?.string().orEmpty()).optJSONObject("data")?.optBoolean("favoured", false) == true
+                    }
+                }.getOrDefault(false)
             }
-        }.getOrDefault(false)
-        val following = if (upMid > 0L) social.checkFollowing(upMid) else false
-        VideoInteractState(liked = liked, coins = coins, favoured = favoured, followingUp = following)
+            val followingDef = async {
+                if (upMid > 0L) social.checkFollowing(upMid) else false
+            }
+            VideoInteractState(
+                liked = likedDef.await(),
+                coins = coinsDef.await(),
+                favoured = favouredDef.await(),
+                followingUp = followingDef.await()
+            )
+        }
     }
 
     suspend fun coinVideo(aid: Long, multiply: Int = 1): Boolean = withContext(Dispatchers.IO) {

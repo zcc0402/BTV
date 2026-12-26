@@ -385,6 +385,7 @@ class DetailActivity : AppCompatActivity() {
                     loadCommentsPage(d.aid, reset = true)
                 }
                 .onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
                     binding.tvDetailDesc.text = "详情加载失败：${err.message ?: "网络波动"}"
                     if (!isFinishing && !isDestroyed) {
                         TvDarkModal.showMessage(
