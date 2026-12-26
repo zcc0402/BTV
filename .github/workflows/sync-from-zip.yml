@@ -1,11 +1,11 @@
-name: Sync Zip & Release BTV
+name: Sync Zip & Release APK
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, sync-drop ]
     paths:
-      - 'BTV-v*-sync.b64.txt'
-      - 'BTV-v*-sync.zip'
+      - '*-v*-sync.b64.txt'
+      - '*-v*-sync.zip'
   workflow_dispatch:
 
 permissions:
@@ -21,40 +21,59 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Unpack sync bundle and verify
+      - name: Unpack sync bundle onto main and verify
         id: unpack
         run: |
-          B64_FILE="$(ls -1 BTV-v*-sync.b64.txt 2>/dev/null | sort -V | tail -n 1 || true)"
-          ZIP_FILE="$(ls -1 BTV-v*-sync.zip 2>/dev/null | sort -V | tail -n 1 || true)"
+          SRC_BRANCH="${GITHUB_REF_NAME}"
+          B64_FILE="$(ls -1 *-v*-sync.b64.txt 2>/dev/null | sort -V | tail -n 1 || true)"
+          ZIP_FILE="$(ls -1 *-v*-sync.zip 2>/dev/null | sort -V | tail -n 1 || true)"
           if [ -n "$B64_FILE" ]; then
-            base64 -d "$B64_FILE" > /tmp/btv_sync.zip
-            TARGET_ZIP="/tmp/btv_sync.zip"
+            base64 -d "$B64_FILE" > /tmp/app_sync.zip
           elif [ -n "$ZIP_FILE" ]; then
-            TARGET_ZIP="$ZIP_FILE"
+            cp "$ZIP_FILE" /tmp/app_sync.zip
           else
-            echo "No sync bundle found."
+            echo "No *-v*-sync.b64.txt or *-v*-sync.zip found."
             exit 1
           fi
+
+          if [ "$SRC_BRANCH" != "main" ]; then
+            git fetch origin main:main
+            git checkout main
+          fi
+
           rm -rf app/src
-          unzip -o "$TARGET_ZIP" -d . >/dev/null
-          rm -f BTV-v*-sync.b64.txt BTV-v*-sync.zip /tmp/btv_sync.zip
-          chmod +x sync_btv.sh scripts/precheck.py 2>/dev/null || true
-          python3 scripts/precheck.py
+          unzip -o /tmp/app_sync.zip -d . >/dev/null
+          rm -f *-v*-sync.b64.txt *-v*-sync.zip /tmp/app_sync.zip
+          chmod +x sync_*.sh scripts/precheck.py 2>/dev/null || true
+          if [ -f scripts/precheck.py ]; then
+            python3 scripts/precheck.py
+          fi
+
           APP_VER="$(sed -n 's/.*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
           echo "version=$APP_VER" >> "$GITHUB_OUTPUT"
+          echo "src_branch=$SRC_BRANCH" >> "$GITHUB_OUTPUT"
+          if [ -f RELEASE_NOTES.md ]; then
+            echo "has_notes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_notes=false" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Commit & tag synced source
+      - name: Commit, tag & clean sync branch
         run: |
           VER="${{ steps.unpack.outputs.version }}"
+          APP="${{ github.event.repository.name }}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           if ! git diff --cached --quiet; then
-            git commit -m "chore: sync BTV v${VER}"
+            git commit -m "chore: sync ${APP} v${VER}"
             git push origin main
           fi
           git tag -f "v${VER}"
           git push -f origin "v${VER}"
+          if [ "${{ steps.unpack.outputs.src_branch }}" = "sync-drop" ]; then
+            git push origin --delete sync-drop || true
+          fi
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -75,14 +94,23 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Test & Build APKs
+      - name: Test & Build Release APK
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle testDebugUnitTest assembleDebug assembleRelease --stacktrace
+        run: gradle testDebugUnitTest assembleRelease --stacktrace
 
-      - name: Publish GitHub Release
+      - name: Publish GitHub Release (with RELEASE_NOTES.md)
+        if: steps.unpack.outputs.has_notes == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.unpack.outputs.version }}
+          body_path: RELEASE_NOTES.md
+          files: app/build/outputs/apk/release/app-release.apk
+
+      - name: Publish GitHub Release (auto notes fallback)
+        if: steps.unpack.outputs.has_notes != 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.unpack.outputs.version }}
