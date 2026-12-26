@@ -325,6 +325,25 @@
                 android:orientation="horizontal">
 
                 <Button
+                    android:id="@+id/btnCtrlNextChannel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="8dp"
+                    android:background="@drawable/ctrl_quick_pill_bg"
+                    android:drawableStart="@drawable/ic_tv_play"
+                    android:drawablePadding="6dp"
+                    android:focusable="true"
+                    android:minWidth="0dp"
+                    android:paddingStart="11dp"
+                    android:paddingEnd="11dp"
+                    android:text="下一条"
+                    android:textAllCaps="false"
+                    android:textColor="@color/pill_text_color"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+
+                <Button
                     android:id="@+id/btnCtrlQuality"
                     android:layout_width="wrap_content"
                     android:layout_height="34dp"

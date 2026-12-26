@@ -220,6 +220,11 @@ class PlayerActivity : AppCompatActivity() {
         val initCover = intent.getStringExtra(EXTRA_COVER).orEmpty()
         currentCoverUrl = initCover
         if (isTvChannelMode && initCover.isNotBlank()) showChannelBackdrop(initCover)
+        binding.btnCtrlNextChannel.visibility = if (isTvChannelMode) View.VISIBLE else View.GONE
+        binding.btnCtrlNextChannel.setOnClickListener {
+            hideCustomController()
+            zapChannel(+1)
+        }
         applyDanmakuStyleFromPrefs()
         binding.danmakuView.isDanmakuVisible = authStorage.danmakuEnabled
         binding.tvSubtitle.textSize = authStorage.subtitleTextSizeSp
@@ -258,10 +263,28 @@ class PlayerActivity : AppCompatActivity() {
                         return@MiniRelatedAdapter
                     }
                 }
+                if (isTvChannelMode && shelfTabMode == 0) {
+                    val jumped = BiliApp.tvChannelFeed.jumpToBvid(item.bvid)
+                    if (jumped != null) {
+                        switchToChannelItem(jumped)
+                        return@MiniRelatedAdapter
+                    }
+                }
                 switchToVideoInPlace(item)
             },
             onNearEnd = {
-                if (shelfTabMode == 0) loadMorePlayerRelatedVideos()
+                if (shelfTabMode == 0) {
+                    if (isTvChannelMode) {
+                        lifecycleScope.launch {
+                            BiliApp.tvChannelFeed.ensureBufferAndPrefetch(biliApi, currentQn)
+                            if (binding.layoutRelatedShelf.visibility == View.VISIBLE && shelfTabMode == 0) {
+                                refreshRelatedShelfContent()
+                            }
+                        }
+                    } else {
+                        loadMorePlayerRelatedVideos()
+                    }
+                }
             }
         )
         binding.rvPlayerRelated.layoutManager = TvGridLayoutManager(this, 4, trapHorizontalEdges = true)
@@ -1494,7 +1517,8 @@ class PlayerActivity : AppCompatActivity() {
                     binding.layoutTopHud.removeCallbacks(hideHudRunnable)
                     binding.layoutTopHud.visibility = View.GONE
                 } else if (isTvChannelMode) {
-                    zapChannel(-1)
+                    shelfTabMode = 0
+                    setRelatedShelfVisible(true)
                 } else {
                     updatePlayerEndTime()
                     showCustomController()
@@ -1507,18 +1531,21 @@ class PlayerActivity : AppCompatActivity() {
                 if (isScrubbing) {
                     commitScrubSeek()
                 }
-                if (isTvChannelMode) {
-                    zapChannel(+1)
-                } else if (isCustomControllerVisible()) {
+                if (isCustomControllerVisible()) {
                     if (isFocusInCtrlQuickBar()) {
                         hideCustomController()
                         binding.layoutTopHud.removeCallbacks(hideHudRunnable)
                         binding.layoutTopHud.visibility = View.GONE
+                        if (isTvChannelMode) shelfTabMode = 0
                         setRelatedShelfVisible(true)
                     } else {
                         binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
                         setCtrlQuickBarFocusable(true)
-                        binding.btnCtrlQuality.requestFocus()
+                        if (isTvChannelMode && binding.btnCtrlNextChannel.visibility == View.VISIBLE) {
+                            binding.btnCtrlNextChannel.requestFocus()
+                        } else {
+                            binding.btnCtrlQuality.requestFocus()
+                        }
                     }
                 } else {
                     updatePlayerEndTime()
@@ -1527,6 +1554,22 @@ class PlayerActivity : AppCompatActivity() {
                     hideTopHudDelayed()
                 }
                 true
+            }
+            KeyEvent.KEYCODE_CHANNEL_UP -> {
+                if (isTvChannelMode) {
+                    zapChannel(+1)
+                    true
+                } else {
+                    super.onKeyDown(keyCode, event)
+                }
+            }
+            KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                if (isTvChannelMode) {
+                    zapChannel(-1)
+                    true
+                } else {
+                    super.onKeyDown(keyCode, event)
+                }
             }
             KeyEvent.KEYCODE_MEDIA_PLAY -> {
                 if (!exo.isPlaying) {

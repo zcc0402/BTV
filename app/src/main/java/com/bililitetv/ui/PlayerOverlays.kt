@@ -373,14 +373,21 @@ internal fun PlayerActivity.setRelatedShelfVisible(visible: Boolean) {
         activeOverlay = PlayerActivity.PlayerOverlay.NONE
     }
     binding.layoutRelatedShelf.visibility = if (visible) View.VISIBLE else View.GONE
+    binding.btnShelfTabRelated.text = if (isTvChannelMode) "随心看节目单" else "相关推荐"
     binding.btnShelfTabEpisodes.visibility = if (cids.size > 1) View.VISIBLE else View.GONE
     binding.btnShelfTabUpVideos.visibility = if (upMid > 0L) View.VISIBLE else View.GONE
     if (visible) {
         if (shelfTabMode == 1 && cids.size <= 1) shelfTabMode = 0
         if (shelfTabMode == 2 && upMid <= 0L) shelfTabMode = 0
         refreshRelatedShelfContent()
+        val focusIdx = if (isTvChannelMode && shelfTabMode == 0) {
+            val (win, curIdx) = BiliApp.tvChannelFeed.snapshotWindow()
+            if (win.isNotEmpty()) (curIdx + 1).coerceAtMost(win.lastIndex).coerceAtLeast(0) else 0
+        } else 0
         binding.rvPlayerRelated.post {
-            binding.rvPlayerRelated.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+            binding.rvPlayerRelated.scrollToPosition(focusIdx)
+            binding.rvPlayerRelated.findViewHolderForAdapterPosition(focusIdx)?.itemView?.requestFocus()
+                ?: binding.rvPlayerRelated.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
                 ?: binding.btnShelfTabRelated.requestFocus()
         }
     }
@@ -413,7 +420,15 @@ internal fun PlayerActivity.refreshRelatedShelfContent() {
             miniRelatedAdapter.submit(upMoreVideos)
         }
         else -> {
-            miniRelatedAdapter.submit(relatedVideos)
+            if (isTvChannelMode) {
+                val (win, curIdx) = BiliApp.tvChannelFeed.snapshotWindow()
+                val tagged = win.mapIndexed { idx, item ->
+                    if (idx == curIdx) item.copy(title = "播放中 · ${item.title}") else item
+                }
+                miniRelatedAdapter.submit(tagged.ifEmpty { relatedVideos })
+            } else {
+                miniRelatedAdapter.submit(relatedVideos)
+            }
         }
     }
 }

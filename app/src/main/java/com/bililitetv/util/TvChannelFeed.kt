@@ -92,6 +92,23 @@ class TvChannelFeed {
         return queue[currentIndex]
     }
 
+    @Synchronized
+    fun snapshotWindow(backCount: Int = 2, forwardCount: Int = 10): Pair<List<VideoItem>, Int> {
+        if (queue.isEmpty()) return emptyList<VideoItem>() to -1
+        val start = (currentIndex - backCount).coerceAtLeast(0)
+        val end = (currentIndex + forwardCount).coerceAtMost(queue.lastIndex)
+        val window = queue.subList(start, end + 1).toList()
+        return window to (currentIndex - start)
+    }
+
+    @Synchronized
+    fun jumpToBvid(targetBvid: String): VideoItem? {
+        val idx = queue.indexOfFirst { it.bvid == targetBvid }
+        if (idx < 0) return null
+        currentIndex = idx
+        return queue[currentIndex]
+    }
+
     fun takePrefetchedStream(bvid: String): PlayStreamInfo? {
         val entry = prefetchedStreams.remove(bvid) ?: return null
         if (System.currentTimeMillis() - entry.fetchedAtMs > PREFETCH_TTL_MS) return null
