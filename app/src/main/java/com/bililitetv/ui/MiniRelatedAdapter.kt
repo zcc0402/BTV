@@ -80,15 +80,17 @@ class MiniRelatedAdapter(
             if (item.coverUrl.isNotBlank()) {
                 binding.ivMiniCover.load(ImageUrlOptimizer.forMiniCover(item.coverUrl)) {
                     size(320, 180)
-                    crossfade(true)
+                    crossfade(false)
+                    allowRgb565(true)
                 }
             } else {
                 binding.ivMiniCover.setImageDrawable(null)
             }
             binding.root.setOnClickListener { onClick(item) }
             binding.root.setOnFocusChangeListener { v, hasFocus ->
+                v.animate().cancel()
                 val s = if (hasFocus) 1.04f else 1.0f
-                v.animate().scaleX(s).scaleY(s).setDuration(110).start()
+                v.animate().scaleX(s).scaleY(s).setDuration(100L).start()
             }
         }
     }

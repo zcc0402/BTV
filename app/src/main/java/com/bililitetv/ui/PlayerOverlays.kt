@@ -188,6 +188,7 @@ internal fun PlayerActivity.showCustomController() {
     } else {
         binding.layoutCustomController.alpha = 1f
     }
+    binding.tvSubtitle.animate().cancel()
     binding.tvSubtitle.animate().translationY(-76f * resources.displayMetrics.density).setDuration(150L).start()
     if (player?.isPlaying != false && !isScrubbing) {
         binding.layoutCustomController.postDelayed(hideControllerRunnable, 3600L)
@@ -198,8 +199,10 @@ internal fun PlayerActivity.hideCustomController() {
     binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
     binding.layoutCustomController.removeCallbacks(hideQuickBarIdleRunnable)
     setCtrlQuickBarFocusable(false)
+    binding.tvSubtitle.animate().cancel()
     binding.tvSubtitle.animate().translationY(0f).setDuration(180L).start()
     if (binding.layoutCustomController.visibility != View.VISIBLE) return
+    binding.layoutCustomController.animate().cancel()
     binding.layoutCustomController.animate()
         .alpha(0f)
         .setDuration(180L)

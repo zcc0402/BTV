@@ -45,7 +45,7 @@ class MainActivity : AppCompatActivity() {
         private const val LIVE_CACHE_TTL_MS = 3L * 60_000L
         private const val DEFAULT_CACHE_TTL_MS = 10L * 60_000L
         private const val PREFETCH_COVER_LIMIT = 12
-        private val DYNAMIC_FILTER_CHIPS = listOf("全部视频", "图文专栏", "全部动态")
+        private val DYNAMIC_FILTER_CHIPS = listOf("全部动态", "全部视频", "图文专栏")
     }
 
     private enum class Section { RECOMMEND, DISCOVER, DYNAMIC, BANGUMI, LIVE, LIBRARY }
@@ -62,7 +62,7 @@ class MainActivity : AppCompatActivity() {
     private var discoverSubIndex = 0 // 0 = 热门, 1..N = PartitionCatalog
     private var dynamicUps: List<Pair<Long, String>> = emptyList()
     private var selectedDynamicUpMid = 0L
-    private var dynamicTypeFilter = "video" // "video" | "opus" | "all"
+    private var dynamicTypeFilter = "all" // "all" | "video" | "opus"
     private var bangumiSubIndex = 0
     private var liveSubIndex = 0
     private var liveAreaTabs: List<com.bililitetv.model.LiveAreaTab> = com.bililitetv.network.BiliLiveApi.DEFAULT_AREA_TABS
@@ -105,8 +105,8 @@ class MainActivity : AppCompatActivity() {
             if (upIdx >= 0) return upIdx + DYNAMIC_FILTER_CHIPS.size
         }
         return when (dynamicTypeFilter) {
-            "opus" -> 1
-            "all" -> 2
+            "video" -> 1
+            "opus" -> 2
             else -> 0
         }
     }
@@ -116,9 +116,9 @@ class MainActivity : AppCompatActivity() {
         Section.DISCOVER -> "DISCOVER_$subIdx"
         Section.DYNAMIC -> {
             val (flt, mid) = when (subIdx) {
-                0 -> "video" to 0L
-                1 -> "opus" to 0L
-                2 -> "all" to 0L
+                0 -> "all" to 0L
+                1 -> "video" to 0L
+                2 -> "opus" to 0L
                 else -> "all" to (dynamicUps.getOrNull(subIdx - DYNAMIC_FILTER_CHIPS.size)?.first ?: 0L)
             }
             "DYNAMIC_${flt}_$mid"
@@ -326,9 +326,9 @@ class MainActivity : AppCompatActivity() {
             if (!authStorage.isLoggedIn()) emptyList()
             else {
                 val (flt, mid) = when (subIdx) {
-                    0 -> "video" to 0L
-                    1 -> "opus" to 0L
-                    2 -> "all" to 0L
+                    0 -> "all" to 0L
+                    1 -> "video" to 0L
+                    2 -> "opus" to 0L
                     else -> "all" to (dynamicUps.getOrNull(subIdx - DYNAMIC_FILTER_CHIPS.size)?.first ?: 0L)
                 }
                 biliApi.fetchDynamicVideos(offset = "", hostMid = mid, filterType = flt).items
@@ -457,9 +457,9 @@ class MainActivity : AppCompatActivity() {
                 }
                 Section.DYNAMIC -> {
                     when (pos) {
-                        0 -> { dynamicTypeFilter = "video"; selectedDynamicUpMid = 0L }
-                        1 -> { dynamicTypeFilter = "opus"; selectedDynamicUpMid = 0L }
-                        2 -> { dynamicTypeFilter = "all"; selectedDynamicUpMid = 0L }
+                        0 -> { dynamicTypeFilter = "all"; selectedDynamicUpMid = 0L }
+                        1 -> { dynamicTypeFilter = "video"; selectedDynamicUpMid = 0L }
+                        2 -> { dynamicTypeFilter = "opus"; selectedDynamicUpMid = 0L }
                         else -> {
                             dynamicTypeFilter = "all"
                             selectedDynamicUpMid = dynamicUps.getOrNull(pos - DYNAMIC_FILTER_CHIPS.size)?.first ?: 0L

@@ -74,6 +74,7 @@
                     android:layout_height="30dp"
                     android:background="@drawable/btn_focus_bg"
                     android:drawableStart="@drawable/ic_tv_user"
+                    android:drawableTint="@color/pill_text_color"
                     android:drawablePadding="6dp"
                     android:focusable="true"
                     android:paddingStart="10dp"

@@ -595,14 +595,22 @@ class SettingsActivity : AppCompatActivity() {
                     setTextColor(Color.WHITE)
                     setTypeface(null, android.graphics.Typeface.BOLD)
                 }
-                val avatarImg = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+                val avatarImg = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    outlineProvider = object : android.view.ViewOutlineProvider() {
+                        override fun getOutline(v: View, outline: android.graphics.Outline) {
+                            outline.setOval(0, 0, v.width, v.height)
+                        }
+                    }
+                    clipToOutline = true
+                }
                 avatarWrap.addView(avatarInit, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                 avatarWrap.addView(avatarImg, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                 if (authStorage.userFace.isNotBlank()) {
                     avatarImg.load(ImageUrlOptimizer.forAvatar(authStorage.userFace)) {
                         size(120, 120)
-                        crossfade(true)
-                        transformations(CircleCropTransformation())
+                        crossfade(false)
+                        allowRgb565(true)
                     }
                 }
                 profileCard.addView(avatarWrap, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(14) })

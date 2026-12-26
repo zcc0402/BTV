@@ -20,7 +20,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
-import coil.transform.CircleCropTransformation
+import android.graphics.Outline
+import android.view.ViewOutlineProvider
 import com.bililitetv.R
 import com.bililitetv.databinding.ItemCommentBinding
 import com.bililitetv.model.CommentItem
@@ -393,10 +394,18 @@ object CommentThreadDialog {
                 b.tvCommentAvatarInitial.text = item.author.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "U"
                 if (item.avatar.isNotBlank()) {
                     b.ivCommentAvatar.visibility = View.VISIBLE
+                    if (!b.ivCommentAvatar.clipToOutline) {
+                        b.ivCommentAvatar.outlineProvider = object : ViewOutlineProvider() {
+                            override fun getOutline(v: View, outline: Outline) {
+                                outline.setOval(0, 0, v.width, v.height)
+                            }
+                        }
+                        b.ivCommentAvatar.clipToOutline = true
+                    }
                     b.ivCommentAvatar.load(ImageUrlOptimizer.forAvatar(item.avatar)) {
                         size(120, 120)
-                        crossfade(true)
-                        transformations(CircleCropTransformation())
+                        crossfade(false)
+                        allowRgb565(true)
                     }
                 } else {
                     b.ivCommentAvatar.setImageDrawable(null)

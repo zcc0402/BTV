@@ -217,8 +217,11 @@ class BiliFeedApi(private val core: BiliApiCore) {
                     val authorFace = core.normalizeUrl(authorObj?.optString("face").orEmpty())
                     val pubTime = authorObj?.optString("pub_time").orEmpty()
                     val dyn = modules.optJSONObject("module_dynamic")
-                    val major = dyn?.optJSONObject("major")
-                    val archive = major?.optJSONObject("archive")
+                    val origModules = item.optJSONObject("orig")?.optJSONObject("modules")
+                    val origDyn = origModules?.optJSONObject("module_dynamic")
+                    val major = dyn?.optJSONObject("major") ?: origDyn?.optJSONObject("major")
+                    val archive = major?.optJSONObject("archive") ?: major?.optJSONObject("ugc_season")
+                    val pgc = major?.optJSONObject("pgc")
                     if (archive != null && archive.optString("bvid").isNotBlank()) {
                         out.add(
                             VideoItem(
@@ -234,20 +237,47 @@ class BiliFeedApi(private val core: BiliApiCore) {
                                 avatarUrl = authorFace
                             )
                         )
+                    } else if (pgc != null && (pgc.optString("epid").isNotBlank() || pgc.optString("jump_url").isNotBlank())) {
+                        val pgcTitle = core.unescapeHtml(pgc.optString("title"))
+                        if (pgcTitle.isNotBlank()) {
+                            out.add(
+                                VideoItem(
+                                    bvid = "opus_$dynId",
+                                    aid = pgc.optLong("epid", 0L),
+                                    cid = 0L,
+                                    title = pgcTitle,
+                                    coverUrl = core.normalizeUrl(pgc.optString("cover")),
+                                    author = author.ifBlank { "番剧更新" },
+                                    durationSec = 0,
+                                    viewCount = 0L,
+                                    upMid = authorMid,
+                                    avatarUrl = authorFace,
+                                    recommendReason = if (pubTime.isNotBlank()) "番剧 · $pubTime" else "番剧更新"
+                                )
+                            )
+                        }
                     } else if (dynId.isNotBlank()) {
                         val opus = major?.optJSONObject("opus")
                         val articleMajor = major?.optJSONObject("article")
+                        val liveRcmdJson = major?.optJSONObject("live_rcmd")?.optString("content").orEmpty()
+                        val livePlayInfo = runCatching {
+                            if (liveRcmdJson.isNotBlank()) JSONObject(liveRcmdJson).optJSONObject("live_play_info") else null
+                        }.getOrNull()
+                        val liveTitle = livePlayInfo?.optString("title").orEmpty()
+                        val liveCover = core.normalizeUrl(livePlayInfo?.optString("cover").orEmpty())
                         val opusTitle = opus?.optString("title").orEmpty()
                         val articleTitle = articleMajor?.optString("title").orEmpty()
                         val summary = opus?.optJSONObject("summary")?.optString("text").orEmpty()
                         val desc = dyn?.optJSONObject("desc")?.optString("text").orEmpty()
-                        val displayTitle = listOf(opusTitle, articleTitle, summary, desc)
+                            .ifBlank { origDyn?.optJSONObject("desc")?.optString("text").orEmpty() }
+                        val displayTitle = listOf(liveTitle, opusTitle, articleTitle, summary, desc)
                             .firstOrNull { it.isNotBlank() }
                             ?.replace("\n", " ")?.trim()?.take(48) ?: "$author 的动态"
                         val opusPics = opus?.optJSONArray("pics")
                         val drawItems = major?.optJSONObject("draw")?.optJSONArray("items")
                         val artCovers = articleMajor?.optJSONArray("covers")
                         val cover = when {
+                            liveCover.isNotBlank() -> liveCover
                             opusPics != null && opusPics.length() > 0 -> core.normalizeUrl(opusPics.optJSONObject(0)?.optString("url").orEmpty())
                             drawItems != null && drawItems.length() > 0 -> core.normalizeUrl(drawItems.optJSONObject(0)?.optString("src").orEmpty())
                             artCovers != null && artCovers.length() > 0 -> core.normalizeUrl(artCovers.optString(0))
@@ -255,7 +285,13 @@ class BiliFeedApi(private val core: BiliApiCore) {
                         }
                         val cvId = articleMajor?.optLong("id") ?: 0L
                         val itemId = if (cvId > 0L) "cv$cvId" else "opus_$dynId"
-                        val tag = if (cvId > 0L) "专栏" else if (pubTime.isNotBlank()) "图文 · $pubTime" else "图文动态"
+                        val tag = when {
+                            livePlayInfo != null -> "直播动态"
+                            cvId > 0L -> "专栏"
+                            origDyn != null -> "转发动态"
+                            pubTime.isNotBlank() -> "图文 · $pubTime"
+                            else -> "图文动态"
+                        }
                         out.add(
                             VideoItem(
                                 bvid = itemId,
@@ -278,13 +314,13 @@ class BiliFeedApi(private val core: BiliApiCore) {
                     "opus" -> out.filter { it.bvid.startsWith("opus_") || it.bvid.startsWith("cv", ignoreCase = true) }
                     else -> out
                 }
-                if (filterType == "opus" && filtered.size < 8 && nextOffset.isNotBlank() && offset.isBlank()) {
+                if (filtered.size < 12 && nextOffset.isNotBlank() && offset.isBlank()) {
                     val acc = filtered.toMutableList()
                     var curOff = nextOffset
                     repeat(2) {
-                        if (acc.size >= 10 || curOff.isBlank()) return@repeat
+                        if (acc.size >= 16 || curOff.isBlank()) return@repeat
                         val more = runCatching {
-                            fetchDynamicVideos(offset = curOff, hostMid = hostMid, filterType = "opus")
+                            fetchDynamicVideos(offset = curOff, hostMid = hostMid, filterType = filterType)
                         }.getOrNull() ?: return@repeat
                         acc.addAll(more.items)
                         curOff = more.nextOffset

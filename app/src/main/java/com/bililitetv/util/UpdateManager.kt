@@ -62,7 +62,7 @@ object UpdateManager {
     private const val MIN_VALID_APK_BYTES = 100_000L
     private const val MAX_VALID_APK_BYTES = 150L * 1024L * 1024L
     private const val MIN_MULTITHREAD_BYTES = 4L * 1024L * 1024L
-    private const val PROBE_SAMPLE_BYTES = 32 * 1024 // 32 KB fast throughput probe
+    private const val PROBE_SAMPLE_BYTES = 16 * 1024 // 16 KB fast throughput probe
     private const val CHUNK_WORKER_COUNT = 3
     private const val TARGET_CHUNK_COUNT = 4
     private const val FAST_START_MAX_BYTES = 4L * 1024L * 1024L
@@ -255,7 +255,7 @@ object UpdateManager {
                 val valid = mutableListOf<RouteProbeResult>()
                 var received = 0
                 // Wait up to 5.5s for the first valid route
-                val deadlineAll = SystemClock.elapsedRealtime() + 5500L
+                val deadlineAll = SystemClock.elapsedRealtime() + 2500L
                 var extraWindowDeadline = Long.MAX_VALUE
                 while (received < candidates.size) {
                     val now = SystemClock.elapsedRealtime()
@@ -822,6 +822,7 @@ object UpdateManager {
             val magic = ByteArray(4)
             var magicFilled = 0
             val startMs = SystemClock.elapsedRealtime()
+            var firstByteMs = 0L
             var lastEmitMs = 0L
 
             body.byteStream().use { input ->
@@ -836,6 +837,7 @@ object UpdateManager {
                             System.arraycopy(buf, 0, magic, magicFilled, copyLen)
                             magicFilled += copyLen
                         }
+                        if (firstByteMs == 0L) firstByteMs = SystemClock.elapsedRealtime()
                         readTotal += n
                         if (readTotal > MAX_VALID_APK_BYTES) {
                             throw IllegalStateException("安装包体积异常超过上限")
@@ -854,8 +856,8 @@ object UpdateManager {
 
                         if (nowMs - lastEmitMs >= 160L || (total > 0L && readTotal >= total)) {
                             lastEmitMs = nowMs
-                            val elapsedSec = (elapsedMs.coerceAtLeast(250L)) / 1000.0
-                            val speed = (readTotal / elapsedSec).toLong()
+                            val transferMs = (nowMs - (if (firstByteMs > 0L) firstByteMs else startMs)).coerceAtLeast(150L)
+                            val speed = (readTotal * 1000L) / transferMs
                             val pct = if (total > 0L) ((readTotal * 100L) / total).toInt().coerceIn(0, 99) else 0
                             withContext(Dispatchers.Main) {
                                 onProgress(
