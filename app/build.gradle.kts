@@ -29,8 +29,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            val isFastRelease = (findProperty("fastRelease") as? String)?.toBoolean() == true
+            isMinifyEnabled = !isFastRelease
+            isShrinkResources = !isFastRelease
             val ksPath = System.getenv("KEYSTORE_PATH")
             signingConfig = if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
                 signingConfigs.getByName("release")

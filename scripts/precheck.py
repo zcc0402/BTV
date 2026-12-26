@@ -15,6 +15,8 @@ os.chdir(ROOT)
 
 errors = []
 kt_files = sorted(glob.glob("app/src/main/java/**/*.kt", recursive=True))
+test_kt_files = sorted(glob.glob("app/src/test/java/**/*.kt", recursive=True))
+all_kt_files = kt_files + test_kt_files
 layout_files = sorted(glob.glob("app/src/main/res/layout/*.xml"))
 res_xml_files = sorted(glob.glob("app/src/main/res/**/*.xml", recursive=True))
 all_xml = res_xml_files + ["app/src/main/AndroidManifest.xml"]
@@ -26,8 +28,9 @@ for xf in all_xml:
     except Exception as e:
         errors.append(f"[XML] Parse error in {xf}: {e}")
 
-# 2. Kotlin string / interpolation / brace-balance / View.parent / untyped buildList checks
-for f in kt_files:
+# 2. Kotlin string / illegal-escape / interpolation / brace-balance / untyped buildList checks (main + test)
+VALID_KT_ESCAPES = set("tbnr'\"\\$")
+for f in all_kt_files:
     text = open(f, encoding="utf-8").read()
     lines = text.splitlines()
     in_raw = False
@@ -59,7 +62,20 @@ for f in kt_files:
                 if line[i] == '"': in_str = True; i += 1; continue
                 i += 1
             else:
-                if line[i] == "\\": i += 2; continue
+                if line[i] == "\\":
+                    if i + 1 < n:
+                        nxt = line[i + 1]
+                        if nxt == "u":
+                            hex_part = line[i + 2:i + 6]
+                            if len(hex_part) != 4 or not all(c in "0123456789abcdefABCDEF" for c in hex_part):
+                                errors.append(f"[KT-ESCAPE] Invalid unicode escape \\u{hex_part} at {f}:{idx}")
+                            i += 6; continue
+                        elif nxt not in VALID_KT_ESCAPES:
+                            errors.append(
+                                f"[KT-ESCAPE] Illegal Kotlin string escape '\\{nxt}' at {f}:{idx} "
+                                f'(use raw """...""" or double backslash \\\\{nxt})'
+                            )
+                    i += 2; continue
                 if line[i] == '"': in_str = False; i += 1; continue
                 i += 1
         if in_str:
@@ -212,4 +228,4 @@ if errors:
         print("  " + e)
     sys.exit(1)
 
-print(f"PRECHECK PASSED: {len(kt_files)} Kotlin files, {len(all_xml)} XML files, 0 issues.")
+print(f"PRECHECK PASSED: {len(all_kt_files)} Kotlin files ({len(kt_files)} main + {len(test_kt_files)} test), {len(all_xml)} XML files, 0 issues.")
