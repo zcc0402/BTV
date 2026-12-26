@@ -9,6 +9,8 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -26,7 +28,9 @@ data class ReleaseInfo(
     val notes: String,
     val apkUrl: String,
     val assetName: String,
-    val assetSizeBytes: Long = 0L
+    val assetSizeBytes: Long = 0L,
+    val verifiedRouteLabel: String = "",
+    val verifiedDownloadUrl: String = ""
 )
 
 data class DownloadProgress(
@@ -70,6 +74,17 @@ object UpdateManager {
      * Pure helper for ordered HTTPS download candidates: direct GitHub Release first,
      * followed by safe HTTPS mirrors when the URL is a github.com release asset.
      */
+    private val probeClient: OkHttpClient by lazy {
+        com.bililitetv.BiliApp.httpClient.sharedBaseClient.newBuilder()
+            .dns(Dns.SYSTEM)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .writeTimeout(6, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .followRedirects(true)
+            .build()
+    }
+
     fun buildDownloadCandidates(directUrl: String): List<Pair<String, String>> {
         val clean = directUrl.trim()
         if (!clean.startsWith("https://", ignoreCase = true)) return emptyList()
@@ -81,8 +96,77 @@ object UpdateManager {
         return list
     }
 
-    suspend fun checkLatestRelease(context: Context, githubRepo: String): ReleaseInfo? =
-        checkLatestReleaseResult(context, githubRepo).getOrNull()
+    fun orderCandidatesWithVerified(release: ReleaseInfo): List<Pair<String, String>> {
+        val base = buildDownloadCandidates(release.apkUrl)
+        if (release.verifiedDownloadUrl.isBlank()) return base
+        val verifiedPair = (release.verifiedRouteLabel.ifBlank { "已探活线路" }) to release.verifiedDownloadUrl
+        return listOf(verifiedPair) + base.filterNot { it.second == release.verifiedDownloadUrl }
+    }
+
+    /**
+     * Concurrently probes all HTTPS download candidates with a lightweight 4-byte Range GET
+     * (verifying HTTP 200/206 + ZIP/APK magic header PK\x03\x04) so auto-update only prompts
+     * when a real, reachable APK package is confirmed available.
+     */
+    suspend fun probeBestDownloadRoute(release: ReleaseInfo): Pair<String, String>? = withContext(Dispatchers.IO) {
+        val candidates = buildDownloadCandidates(release.apkUrl)
+        if (candidates.isEmpty()) return@withContext null
+        coroutineScope {
+            val jobs = candidates.map { pair ->
+                async {
+                    if (probeSingleUrl(pair.second)) pair else null
+                }
+            }
+            for (job in jobs) {
+                val ok = runCatching { job.await() }.getOrNull()
+                if (ok != null) {
+                    jobs.forEach { if (it !== job) it.cancel() }
+                    return@coroutineScope ok
+                }
+            }
+            null
+        }
+    }
+
+    private fun probeSingleUrl(url: String): Boolean {
+        return runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "BTV-Updater")
+                .header("Range", "bytes=0-3")
+                .get()
+                .build()
+            probeClient.newCall(req).execute().use { resp ->
+                if (resp.code != 200 && resp.code != 206) return@use false
+                val bytes = ByteArray(4)
+                val stream = resp.body?.byteStream() ?: return@use false
+                var filled = 0
+                while (filled < 4) {
+                    val n = stream.read(bytes, filled, 4 - filled)
+                    if (n <= 0) break
+                    filled += n
+                }
+                filled == 4 &&
+                    bytes[0] == 0x50.toByte() &&
+                    bytes[1] == 0x4B.toByte() &&
+                    bytes[2] == 0x03.toByte() &&
+                    bytes[3] == 0x04.toByte()
+            }
+        }.getOrDefault(false)
+    }
+
+    suspend fun checkLatestRelease(
+        context: Context,
+        githubRepo: String,
+        requireReachableApk: Boolean = true
+    ): ReleaseInfo? {
+        val info = checkLatestReleaseResult(context, githubRepo).getOrNull() ?: return null
+        val verified = probeBestDownloadRoute(info)
+        if (verified != null) {
+            return info.copy(verifiedRouteLabel = verified.first, verifiedDownloadUrl = verified.second)
+        }
+        return if (requireReachableApk) null else info
+    }
 
     suspend fun checkLatestReleaseResult(context: Context, githubRepo: String): Result<ReleaseInfo?> =
         withContext(Dispatchers.IO) {
@@ -167,7 +251,7 @@ object UpdateManager {
                 runCatching { it.delete() }
             }
 
-            val candidates = buildDownloadCandidates(release.apkUrl)
+            val candidates = orderCandidatesWithVerified(release)
             if (candidates.isEmpty()) {
                 return@withContext Result.failure(IllegalStateException("更新包地址无效（仅允许 HTTPS）"))
             }

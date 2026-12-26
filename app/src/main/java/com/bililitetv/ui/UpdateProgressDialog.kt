@@ -2,16 +2,16 @@ package com.bililitetv.ui
 
 import android.app.Dialog
 import android.graphics.Color
-import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.LayerDrawable
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -25,10 +25,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
- * Apple tvOS-styled in-app update dialog with live progress bar, speed readout,
- * active route/mirror badge, and cooperative download cancellation.
+ * Apple tvOS-styled in-app update dialog with a guaranteed-visible custom fixed horizontal
+ * progress bar (no ClipDrawable OEM glitches), verified route badge, live speed/size readout,
+ * optional "skip this version" action for auto-prompts, and cooperative cancellation.
  */
 object UpdateProgressDialog {
+
+    private var activeDialog: Dialog? = null
 
     private fun dp(activity: AppCompatActivity, value: Int): Int =
         (value * activity.resources.displayMetrics.density).toInt()
@@ -36,22 +39,29 @@ object UpdateProgressDialog {
     private fun formatMb(bytes: Long): String =
         if (bytes <= 0L) "--" else String.format("%.1f MB", bytes / (1024.0 * 1024.0))
 
-    fun show(activity: AppCompatActivity, release: ReleaseInfo) {
+    fun show(
+        activity: AppCompatActivity,
+        release: ReleaseInfo,
+        isAutoPrompt: Boolean = false,
+        onSkipVersion: ((String) -> Unit)? = null
+    ) {
         if (activity.isFinishing || activity.isDestroyed) return
+        if (activeDialog?.isShowing == true) return
 
         val dialog = Dialog(activity).apply {
             requestWindowFeature(Window.FEATURE_NO_TITLE)
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         }
+        activeDialog = dialog
 
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundResource(R.drawable.player_drawer_bg)
-            setPadding(dp(activity, 24), dp(activity, 22), dp(activity, 24), dp(activity, 22))
-            minimumWidth = dp(activity, 500)
+            setPadding(dp(activity, 26), dp(activity, 22), dp(activity, 26), dp(activity, 22))
+            minimumWidth = dp(activity, 540)
         }
 
-        // Header row: title + route badge
+        // Header row: title + verified route badge
         val headerRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -59,7 +69,7 @@ object UpdateProgressDialog {
         val titleCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         val titleTv = TextView(activity).apply {
             text = "发现新版本 v${release.versionName}"
-            textSize = 18f
+            textSize = 19f
             setTextColor(Color.WHITE)
             setTypeface(null, android.graphics.Typeface.BOLD)
         }
@@ -74,13 +84,14 @@ object UpdateProgressDialog {
         titleCol.addView(titleTv)
         titleCol.addView(subTv)
 
+        val hasVerified = release.verifiedRouteLabel.isNotBlank()
         val routeBadge = TextView(activity).apply {
-            text = "待下载"
+            text = if (hasVerified) "已探活 · ${release.verifiedRouteLabel}" else "待下载"
             textSize = 11.5f
-            setTextColor(Color.parseColor("#E5E5EA"))
+            setTextColor(if (hasVerified) Color.parseColor("#30D158") else Color.parseColor("#E5E5EA"))
             setPadding(dp(activity, 10), dp(activity, 4), dp(activity, 10), dp(activity, 4))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#26FFFFFF"))
+                setColor(if (hasVerified) Color.parseColor("#2A30D158") else Color.parseColor("#26FFFFFF"))
                 cornerRadius = dp(activity, 99).toFloat()
             }
         }
@@ -88,38 +99,48 @@ object UpdateProgressDialog {
         headerRow.addView(routeBadge)
         root.addView(headerRow)
 
-        // Changelog box
+        // Scrollable changelog box
+        val notesScroll = ScrollView(activity).apply {
+            isVerticalScrollBarEnabled = true
+            setBackgroundResource(R.drawable.comment_sub_box_bg)
+            setPadding(dp(activity, 14), dp(activity, 12), dp(activity, 14), dp(activity, 12))
+        }
         val notesTv = TextView(activity).apply {
             text = release.notes.ifBlank { "常规改进与问题修复" }
             textSize = 13f
-            setLineSpacing(4f, 1f)
+            setLineSpacing(5f, 1f)
             setTextColor(Color.parseColor("#D1D1D6"))
-            setBackgroundResource(R.drawable.comment_sub_box_bg)
-            setPadding(dp(activity, 14), dp(activity, 12), dp(activity, 14), dp(activity, 12))
-            maxLines = 6
         }
+        notesScroll.addView(notesTv)
         root.addView(
-            notesTv,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            notesScroll,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 136)).apply {
                 topMargin = dp(activity, 14)
             }
         )
 
-        // Progress block
+        // Fixed progress section (always rendered cleanly)
         val statusRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val statusTv = TextView(activity).apply {
-            text = "支持 30s 连接 / 120s 读取超时与多镜像自动回退"
+            text = if (hasVerified) {
+                "更新包已探测可用，点击「立即下载更新」开始下载"
+            } else {
+                "支持多线路自动切换与 APK 完整性校验"
+            }
             textSize = 12.5f
             setTextColor(Color.parseColor("#D1D1D6"))
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
         }
         val percentTv = TextView(activity).apply {
             text = "0%"
-            textSize = 13f
+            textSize = 15f
             setTextColor(Color.WHITE)
             setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD)
+            setPadding(dp(activity, 10), 0, 0, 0)
         }
         statusRow.addView(statusTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         statusRow.addView(percentTv)
@@ -130,30 +151,47 @@ object UpdateProgressDialog {
             }
         )
 
-        val trackBg = GradientDrawable().apply {
-            setColor(Color.parseColor("#22FFFFFF"))
-            cornerRadius = dp(activity, 4).toFloat()
-        }
-        val fillFg = GradientDrawable().apply {
-            setColor(Color.WHITE)
-            cornerRadius = dp(activity, 4).toFloat()
-        }
-        val progressBar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progress = 0
-            progressDrawable = LayerDrawable(
-                arrayOf(trackBg, ClipDrawable(fillFg, Gravity.START, ClipDrawable.HORIZONTAL))
-            ).apply {
-                setId(0, android.R.id.background)
-                setId(1, android.R.id.progress)
+        // Custom fixed horizontal progress bar (FrameLayout track + solid gradient fill View)
+        val barHeightPx = dp(activity, 10)
+        val barRadius = dp(activity, 5).toFloat()
+        val progressTrack = FrameLayout(activity).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#2AFFFFFF"))
+                cornerRadius = barRadius
             }
         }
+        val progressFill = View(activity).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#FFFB7299"), Color.parseColor("#FFFF9DB5"))
+            ).apply {
+                cornerRadius = barRadius
+            }
+        }
+        progressTrack.addView(progressFill, FrameLayout.LayoutParams(0, barHeightPx))
         root.addView(
-            progressBar,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 8)).apply {
+            progressTrack,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, barHeightPx).apply {
                 topMargin = dp(activity, 8)
             }
         )
+
+        var lastPercent = 0
+        fun renderBarWidth(pct: Int) {
+            lastPercent = pct.coerceIn(0, 100)
+            val trackW = progressTrack.width
+            if (trackW > 0) {
+                val targetW = if (lastPercent == 0) 0 else ((trackW * lastPercent) / 100).coerceAtLeast(barHeightPx)
+                val lp = progressFill.layoutParams
+                if (lp.width != targetW) {
+                    lp.width = targetW
+                    progressFill.layoutParams = lp
+                }
+            }
+        }
+        progressTrack.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            renderBarWidth(lastPercent)
+        }
 
         val statsRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -161,14 +199,14 @@ object UpdateProgressDialog {
         }
         val bytesTv = TextView(activity).apply {
             text = if (release.assetSizeBytes > 0L) "0.0 MB / ${formatMb(release.assetSizeBytes)}" else "准备就绪"
-            textSize = 11.5f
-            setTextColor(Color.parseColor("#8E8E93"))
+            textSize = 12f
+            setTextColor(Color.parseColor("#9AA4B4"))
             typeface = android.graphics.Typeface.MONOSPACE
         }
         val speedTv = TextView(activity).apply {
-            text = "-- MB/s"
-            textSize = 11.5f
-            setTextColor(Color.parseColor("#8E8E93"))
+            text = if (hasVerified) "线路已就绪" else "-- MB/s"
+            textSize = 12f
+            setTextColor(Color.parseColor("#9AA4B4"))
             typeface = android.graphics.Typeface.MONOSPACE
         }
         statsRow.addView(bytesTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -176,7 +214,7 @@ object UpdateProgressDialog {
         root.addView(
             statsRow,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(activity, 6)
+                topMargin = dp(activity, 7)
             }
         )
 
@@ -194,8 +232,19 @@ object UpdateProgressDialog {
             setPadding(dp(activity, 20), 0, dp(activity, 20), 0)
             isFocusable = true
         }
+        val btnSkip = if (isAutoPrompt && onSkipVersion != null) {
+            Button(activity).apply {
+                text = "跳过此版本"
+                isAllCaps = false
+                textSize = 13.5f
+                setTextColor(ContextCompat.getColorStateList(activity, R.color.pill_text_color))
+                setBackgroundResource(R.drawable.btn_focus_bg)
+                setPadding(dp(activity, 16), 0, dp(activity, 16), 0)
+                isFocusable = true
+            }
+        } else null
         val btnCancel = Button(activity).apply {
-            text = "稍后再说"
+            text = if (isAutoPrompt) "稍后提醒" else "稍后再说"
             isAllCaps = false
             textSize = 13.5f
             setTextColor(ContextCompat.getColorStateList(activity, R.color.pill_text_color))
@@ -207,6 +256,14 @@ object UpdateProgressDialog {
             btnPrimary,
             LinearLayout.LayoutParams(0, dp(activity, 42), 1f).apply { marginEnd = dp(activity, 10) }
         )
+        if (btnSkip != null) {
+            btnRow.addView(
+                btnSkip,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 42)).apply {
+                    marginEnd = dp(activity, 10)
+                }
+            )
+        }
         btnRow.addView(btnCancel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(activity, 42)))
         root.addView(
             btnRow,
@@ -216,15 +273,18 @@ object UpdateProgressDialog {
         )
 
         var downloadJob: Job? = null
-        dialog.setOnDismissListener { downloadJob?.cancel() }
+        dialog.setOnDismissListener {
+            downloadJob?.cancel()
+            if (activeDialog === dialog) activeDialog = null
+        }
 
         fun applyProgress(p: DownloadProgress) {
             if (!dialog.isShowing) return
-            progressBar.progress = p.percent.coerceIn(0, 100)
+            renderBarWidth(p.percent)
             percentTv.text = "${p.percent}%"
             statusTv.text = p.statusMessage
             routeBadge.text = p.routeLabel
-            if (p.routeLabel.contains("镜像") || p.routeLabel == "校验通过") {
+            if (p.routeLabel.contains("镜像") || p.routeLabel == "校验通过" || p.routeLabel.contains("直连")) {
                 routeBadge.setTextColor(Color.parseColor("#30D158"))
                 (routeBadge.background as? GradientDrawable)?.setColor(Color.parseColor("#2A30D158"))
             }
@@ -244,9 +304,12 @@ object UpdateProgressDialog {
 
         btnPrimary.setOnClickListener {
             if (downloadJob?.isActive == true) return@setOnClickListener
+            dialog.setCancelable(false)
             btnPrimary.isEnabled = false
             btnPrimary.text = "下载中…"
+            btnSkip?.visibility = View.GONE
             btnCancel.text = "取消下载"
+            btnCancel.requestFocus()
             downloadJob = activity.lifecycleScope.launch {
                 try {
                     val res = UpdateManager.downloadAndInstall(activity, release) { p ->
@@ -254,24 +317,34 @@ object UpdateProgressDialog {
                     }
                     if (!dialog.isShowing) return@launch
                     res.onSuccess {
+                        dialog.setCancelable(true)
                         dialog.dismiss()
                     }.onFailure { err ->
+                        dialog.setCancelable(true)
                         btnPrimary.isEnabled = true
                         btnPrimary.text = "重试下载"
                         btnCancel.text = "关闭"
                         statusTv.text = err.message ?: "下载失败"
                         routeBadge.text = "下载失败"
                         routeBadge.setTextColor(Color.parseColor("#FF453A"))
-                        TvToast.show(activity, err.message ?: "更新下载失败", 3200L)
+                        (routeBadge.background as? GradientDrawable)?.setColor(Color.parseColor("#2AFF453A"))
+                        btnPrimary.requestFocus()
                     }
                 } catch (_: CancellationException) {
-                    // User cancelled
+                    dialog.setCancelable(true)
                 }
             }
         }
 
+        btnSkip?.setOnClickListener {
+            onSkipVersion?.invoke(release.versionName)
+            TvToast.show(activity, "已跳过 v${release.versionName}，后续仍可在设置中手动更新")
+            dialog.dismiss()
+        }
+
         btnCancel.setOnClickListener {
             downloadJob?.cancel()
+            dialog.setCancelable(true)
             dialog.dismiss()
         }
 

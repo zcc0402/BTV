@@ -121,6 +121,14 @@ class AuthStorage(context: Context) {
         get() = prefs.getString("github_repo", "zcc0402/BTV").orEmpty()
         set(value) = prefs.edit().putString("github_repo", value.trim()).apply()
 
+    var autoCheckUpdateEnabled: Boolean
+        get() = prefs.getBoolean("auto_check_update_enabled", true)
+        set(value) = prefs.edit().putBoolean("auto_check_update_enabled", value).apply()
+
+    var skippedUpdateVersion: String
+        get() = prefs.getString("skipped_update_version", "").orEmpty()
+        set(value) = prefs.edit().putString("skipped_update_version", value.trim()).apply()
+
     var preferDolbyAudio: Boolean
         get() = prefs.getBoolean("prefer_dolby_audio", true)
         set(value) = prefs.edit().putBoolean("prefer_dolby_audio", value).apply()

@@ -150,7 +150,7 @@ class MainActivity : AppCompatActivity() {
                 selectSection(Section.RECOMMEND)
             }
         }
-        checkForUpdatesSilently()
+        checkForUpdatesSilently(force = true)
         checkCookieHealthSilently()
     }
 
@@ -164,13 +164,30 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun checkForUpdatesSilently() {
+    private var lastAutoUpdateCheckMs: Long = 0L
+
+    private fun checkForUpdatesSilently(force: Boolean = false) {
+        if (!authStorage.autoCheckUpdateEnabled) return
         if (authStorage.githubRepo.isBlank()) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && lastAutoUpdateCheckMs > 0L && now - lastAutoUpdateCheckMs < 15L * 60_000L) return
+        lastAutoUpdateCheckMs = now
         lifecycleScope.launch {
             val info = runCatching {
-                UpdateManager.checkLatestRelease(this@MainActivity, authStorage.githubRepo)
+                UpdateManager.checkLatestRelease(
+                    context = this@MainActivity,
+                    githubRepo = authStorage.githubRepo,
+                    requireReachableApk = true
+                )
             }.getOrNull() ?: return@launch
-            UpdateProgressDialog.show(this@MainActivity, info)
+            if (info.versionName == authStorage.skippedUpdateVersion) return@launch
+            if (isFinishing || isDestroyed) return@launch
+            UpdateProgressDialog.show(
+                activity = this@MainActivity,
+                release = info,
+                isAutoPrompt = true,
+                onSkipVersion = { skippedVer -> authStorage.skippedUpdateVersion = skippedVer }
+            )
         }
     }
 
@@ -999,6 +1016,7 @@ class MainActivity : AppCompatActivity() {
             adapter.notifyDataSetChanged()
         }
         adapter.syncWatchProgress()
+        checkForUpdatesSilently(force = false)
         if (needsHistoryRefreshOnResume && currentSection == Section.LIBRARY && librarySubIndex == 0) {
             needsHistoryRefreshOnResume = false
             suppressCacheOnNextReload = true

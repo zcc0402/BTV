@@ -641,10 +641,19 @@ class SettingsActivity : AppCompatActivity() {
                 }
 
                 addSection("软件更新") {
+                    addToggleRow(
+                        "auto_update",
+                        "启动时自动探测新版本",
+                        subtitle = "后台探测更新包可用后自动弹窗确认（默认开启）",
+                        checked = authStorage.autoCheckUpdateEnabled
+                    ) {
+                        authStorage.autoCheckUpdateEnabled = !authStorage.autoCheckUpdateEnabled
+                        if (authStorage.autoCheckUpdateEnabled) authStorage.skippedUpdateVersion = ""
+                    }
                     addValueRow(
                         "update",
-                        "检查软件更新",
-                        subtitle = "30s/120s 长超时 + 多镜像自动回退 + 进度条",
+                        "立即检查更新",
+                        subtitle = "并发探活最优线路 + 固定进度条 + APK 校验",
                         valueText = "v${UpdateManager.getCurrentVersionName(this@SettingsActivity)}"
                     ) {
                         checkForUpdateInteractive()
@@ -793,7 +802,14 @@ class SettingsActivity : AppCompatActivity() {
                         "当前已是最新版本 v${UpdateManager.getCurrentVersionName(this@SettingsActivity)}"
                     )
                 } else {
-                    UpdateProgressDialog.show(this@SettingsActivity, info)
+                    TvToast.show(this@SettingsActivity, "发现 v${info.versionName}，正在探测最优下载线路…")
+                    val verified = UpdateManager.probeBestDownloadRoute(info)
+                    val readyInfo = if (verified != null) {
+                        info.copy(verifiedRouteLabel = verified.first, verifiedDownloadUrl = verified.second)
+                    } else {
+                        info
+                    }
+                    UpdateProgressDialog.show(this@SettingsActivity, readyInfo, isAutoPrompt = false)
                 }
             }.onFailure { err ->
                 val msg = if (err is java.net.SocketTimeoutException) {

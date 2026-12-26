@@ -359,4 +359,23 @@ class BtvCoreUnitTest {
         val folder = com.bililitetv.model.FavFolder(id = 100L, title = "默认收藏夹", mediaCount = 5, containsVideo = true)
         assertTrue(folder.containsVideo)
     }
+
+    @Test
+    fun updateManagerPrioritizesVerifiedRouteWithoutDuplicates() {
+        val direct = "https://github.com/zcc0402/BTV/releases/download/v5.32.0/app-release.apk"
+        val mirror1 = "https://gh-proxy.com/$direct"
+        val info = com.bililitetv.util.ReleaseInfo(
+            versionName = "5.32.0",
+            notes = "test",
+            apkUrl = direct,
+            assetName = "app-release.apk",
+            verifiedRouteLabel = "加速镜像 1",
+            verifiedDownloadUrl = mirror1
+        )
+        val ordered = com.bililitetv.util.UpdateManager.orderCandidatesWithVerified(info)
+        assertEquals(3, ordered.size)
+        assertEquals(mirror1, ordered[0].second)
+        assertEquals("加速镜像 1", ordered[0].first)
+        assertEquals(direct, ordered[1].second)
+    }
 }
