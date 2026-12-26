@@ -388,10 +388,11 @@ class SpaceActivity : AppCompatActivity() {
 
         val tabSnapshot = currentTab
         val cacheKeySnapshot = currentCacheKey()
+        val sortKeySnapshot = sortOptions[sortIndex].first
         spaceLoadJob = lifecycleScope.launch {
             runCatching {
                 when (tabSnapshot) {
-                    SpaceTab.VIDEOS -> biliApi.fetchUpSpaceVideos(mid, page, sortOptions[sortIndex].first)
+                    SpaceTab.VIDEOS -> biliApi.fetchUpSpaceVideos(mid, page, sortKeySnapshot)
                     SpaceTab.ARTICLES -> biliApi.fetchUpSpaceArticles(mid, page)
                     SpaceTab.DYNAMICS -> {
                         val res = biliApi.fetchUpSpaceDynamics(mid, dynamicOffset)

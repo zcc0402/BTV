@@ -284,7 +284,10 @@ object UpdateProgressDialog {
             percentTv.text = "${p.percent}%"
             statusTv.text = p.statusMessage
             routeBadge.text = p.routeLabel
-            if (p.routeLabel.contains("镜像") || p.routeLabel == "校验通过" || p.routeLabel.contains("直连")) {
+            if (p.routeLabel.contains("镜像") || p.routeLabel == "校验通过" ||
+                p.routeLabel.contains("直连") || p.routeLabel.contains("已探活") ||
+                p.routeLabel.contains("线程") || p.downloadedBytes > 0L
+            ) {
                 routeBadge.setTextColor(Color.parseColor("#30D158"))
                 (routeBadge.background as? GradientDrawable)?.setColor(Color.parseColor("#2A30D158"))
             }
@@ -293,8 +296,10 @@ object UpdateProgressDialog {
             } else if (p.downloadedBytes > 0L) {
                 bytesTv.text = formatMb(p.downloadedBytes)
             }
-            speedTv.text = if (p.speedBytesPerSec > 0L) {
+            speedTv.text = if (p.speedBytesPerSec >= 1024L * 100L) {
                 String.format("%.1f MB/s", p.speedBytesPerSec / (1024.0 * 1024.0))
+            } else if (p.speedBytesPerSec > 0L) {
+                "${(p.speedBytesPerSec / 1024L).coerceAtLeast(1L)} KB/s"
             } else if (p.percent >= 100) {
                 "校验完成"
             } else {

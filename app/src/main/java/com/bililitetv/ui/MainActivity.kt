@@ -559,10 +559,11 @@ class MainActivity : AppCompatActivity() {
             if (authStorage.userFace.isNotBlank()) {
                 binding.ivMainUserAvatar.visibility = View.VISIBLE
                 binding.ivMainAccountIcon.visibility = View.GONE
+                applyOvalAvatarOutline(binding.ivMainUserAvatar)
                 binding.ivMainUserAvatar.load(ImageUrlOptimizer.forAvatar(authStorage.userFace)) {
                     size(96, 96)
                     crossfade(false)
-                    transformations(CircleCropTransformation())
+                    allowRgb565(true)
                 }
             } else {
                 binding.ivMainUserAvatar.visibility = View.GONE
@@ -572,10 +573,11 @@ class MainActivity : AppCompatActivity() {
                     if (authStorage.userFace.isNotBlank() && !isFinishing && !isDestroyed) {
                         binding.ivMainUserAvatar.visibility = View.VISIBLE
                         binding.ivMainAccountIcon.visibility = View.GONE
+                        applyOvalAvatarOutline(binding.ivMainUserAvatar)
                         binding.ivMainUserAvatar.load(ImageUrlOptimizer.forAvatar(authStorage.userFace)) {
                             size(96, 96)
                             crossfade(false)
-                            transformations(CircleCropTransformation())
+                            allowRgb565(true)
                         }
                     }
                 }
@@ -584,6 +586,16 @@ class MainActivity : AppCompatActivity() {
             binding.ivMainUserAvatar.visibility = View.GONE
             binding.ivMainAccountIcon.visibility = View.VISIBLE
         }
+    }
+
+    private fun applyOvalAvatarOutline(view: View) {
+        if (view.clipToOutline) return
+        view.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(v: View, outline: android.graphics.Outline) {
+                outline.setOval(0, 0, v.width, v.height)
+            }
+        }
+        view.clipToOutline = true
     }
 
     private fun getActiveNavView(): View = when (currentSection) {
@@ -1496,7 +1508,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
 
-                    if (focused === binding.btnMainRetry || focused === binding.btnUndoRefresh) {
+                    if (focused === binding.btnMainRetry) {
                         val delta = if (isLeft) -1 else 1
                         if (event.repeatCount == 0) switchSectionByDelta(delta)
                         return true

@@ -14,6 +14,7 @@ import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import coil.dispose
 import coil.imageLoader
 import coil.load
 import coil.request.ImageRequest
@@ -150,6 +151,7 @@ object ImagePreviewDialog {
         }
 
         dialog.setOnDismissListener {
+            imageView.dispose()
             imageView.setImageDrawable(null)
         }
 

@@ -55,7 +55,8 @@ object TvDarkModal {
                 setPadding(dp(context, 18), dp(context, 12), dp(context, 18), dp(context, 12))
                 isFocusable = true
                 setOnFocusChangeListener { v, hasFocus ->
-                    v.animate().scaleX(if (hasFocus) 1.02f else 1f).scaleY(if (hasFocus) 1.02f else 1f).setDuration(120L).start()
+                    v.animate().cancel()
+                    v.animate().scaleX(if (hasFocus) 1.02f else 1f).scaleY(if (hasFocus) 1.02f else 1f).setDuration(100L).start()
                 }
                 setOnClickListener {
                     dialog.dismiss()
@@ -406,10 +407,11 @@ object TvDarkModal {
                 setPadding(dp(context, 18), 0, dp(context, 18), 0)
                 isFocusable = true
                 setOnFocusChangeListener { v, hasFocus ->
+                    v.animate().cancel()
                     v.animate()
                         .scaleX(if (hasFocus) 1.06f else 1f)
                         .scaleY(if (hasFocus) 1.06f else 1f)
-                        .setDuration(if (hasFocus) 180L else 140L)
+                        .setDuration(if (hasFocus) 110L else 90L)
                         .setInterpolator(
                             if (hasFocus) android.view.animation.OvershootInterpolator(1.15f)
                             else android.view.animation.DecelerateInterpolator()
@@ -516,6 +518,7 @@ object TvDarkModal {
         var targetBtn: Button? = null
         items.forEachIndexed { idx, label ->
             val btn = Button(context).apply {
+                id = android.view.View.generateViewId()
                 text = label
                 isAllCaps = false
                 textSize = 13.5f
@@ -547,6 +550,8 @@ object TvDarkModal {
                     }
                 }
             }
+            if (idx == 0) btn.nextFocusUpId = btn.id
+            if (idx == items.lastIndex) btn.nextFocusDownId = btn.id
             if (idx == targetIdx) targetBtn = btn
             listLayout.addView(
                 btn,
@@ -645,8 +650,9 @@ object TvDarkModal {
                 setPadding(dp(context, 13), 0, dp(context, 13), 0)
                 isFocusable = true
                 setOnFocusChangeListener { v, hasFocus ->
+                    v.animate().cancel()
                     val sc = if (hasFocus) 1.06f else 1.0f
-                    v.animate().scaleX(sc).scaleY(sc).setDuration(130L).start()
+                    v.animate().scaleX(sc).scaleY(sc).setDuration(100L).start()
                     if (hasFocus) {
                         val targetScroll = (v.left - hsv.width / 2 + v.width / 2).coerceAtLeast(0)
                         hsv.smoothScrollTo(targetScroll, 0)

@@ -9,7 +9,8 @@ import android.view.animation.OvershootInterpolator
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
-import coil.transform.CircleCropTransformation
+import android.graphics.Outline
+import android.view.ViewOutlineProvider
 import com.bililitetv.databinding.ItemCommentBinding
 import com.bililitetv.model.CommentItem
 import com.bililitetv.util.CommentEmoteRenderer
@@ -66,6 +67,12 @@ class CommentAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CommentHolder {
         val binding = ItemCommentBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+        binding.ivCommentAvatar.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setOval(0, 0, view.width, view.height)
+            }
+        }
+        binding.ivCommentAvatar.clipToOutline = true
         return CommentHolder(binding)
     }
 
@@ -77,8 +84,8 @@ class CommentAdapter(
             holder.binding.ivCommentAvatar.visibility = View.VISIBLE
             holder.binding.ivCommentAvatar.load(ImageUrlOptimizer.forAvatar(item.avatar)) {
                 size(120, 120)
-                crossfade(true)
-                transformations(CircleCropTransformation())
+                crossfade(false)
+                allowRgb565(true)
             }
         } else {
             holder.binding.ivCommentAvatar.setImageDrawable(null)
@@ -86,10 +93,11 @@ class CommentAdapter(
         }
 
         holder.binding.layoutCommentAvatar.setOnFocusChangeListener { v, hasFocus ->
+            v.animate().cancel()
             v.animate()
-                .scaleX(if (hasFocus) 1.18f else 1f)
-                .scaleY(if (hasFocus) 1.18f else 1f)
-                .setDuration(if (hasFocus) 180L else 140L)
+                .scaleX(if (hasFocus) 1.16f else 1f)
+                .scaleY(if (hasFocus) 1.16f else 1f)
+                .setDuration(if (hasFocus) 110L else 90L)
                 .setInterpolator(if (hasFocus) AVATAR_FOCUS_INTERP else AVATAR_BLUR_INTERP)
                 .start()
         }

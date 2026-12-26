@@ -61,10 +61,11 @@ object UpdateManager {
 
     private const val MIN_VALID_APK_BYTES = 100_000L
     private const val MAX_VALID_APK_BYTES = 150L * 1024L * 1024L
-    private const val MIN_MULTITHREAD_BYTES = 512L * 1024L
-    private const val PROBE_SAMPLE_BYTES = 64 * 1024 // 64 KB real throughput probe
-    private const val CHUNK_WORKER_COUNT = 4
-    private const val TARGET_CHUNK_COUNT = 6
+    private const val MIN_MULTITHREAD_BYTES = 4L * 1024L * 1024L
+    private const val PROBE_SAMPLE_BYTES = 32 * 1024 // 32 KB fast throughput probe
+    private const val CHUNK_WORKER_COUNT = 3
+    private const val TARGET_CHUNK_COUNT = 4
+    private const val FAST_START_MAX_BYTES = 4L * 1024L * 1024L
     private const val GITHUB_PREFIX = "https://github.com/"
 
     private data class RouteProbeResult(
@@ -83,31 +84,34 @@ object UpdateManager {
         var attempts: Int = 0
     )
 
+    private val sharedPool: ConnectionPool by lazy {
+        ConnectionPool(16, 2, TimeUnit.MINUTES)
+    }
+
+    private val sharedDispatcher: Dispatcher by lazy {
+        Dispatcher().apply {
+            maxRequests = 32
+            maxRequestsPerHost = 16
+        }
+    }
+
     private val client: OkHttpClient by lazy {
-        com.bililitetv.BiliApp.httpClient.sharedBaseClient.newBuilder()
+        OkHttpClient.Builder()
             .dns(Dns.SYSTEM)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
+            .dispatcher(sharedDispatcher)
+            .connectionPool(sharedPool)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .followRedirects(true)
             .build()
     }
 
     private val chunkClient: OkHttpClient by lazy {
-        val dispatcher = Dispatcher().apply {
-            maxRequests = 32
-            maxRequestsPerHost = 16
-        }
-        OkHttpClient.Builder()
-            .dns(Dns.SYSTEM)
-            .dispatcher(dispatcher)
-            .connectionPool(ConnectionPool(16, 2, TimeUnit.MINUTES))
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true)
-            .followRedirects(true)
+        client.newBuilder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
             .build()
     }
 
@@ -171,18 +175,11 @@ object UpdateManager {
     }
 
     private val probeClient: OkHttpClient by lazy {
-        val dispatcher = Dispatcher().apply {
-            maxRequests = 16
-            maxRequestsPerHost = 8
-        }
-        OkHttpClient.Builder()
-            .dns(Dns.SYSTEM)
-            .dispatcher(dispatcher)
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
-            .writeTimeout(5, TimeUnit.SECONDS)
+        client.newBuilder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .writeTimeout(4, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false)
-            .followRedirects(true)
             .build()
     }
 
@@ -269,8 +266,8 @@ object UpdateManager {
                     if (next != null) {
                         valid.add(next)
                         if (valid.size == 1) {
-                            // Got our first fast route; give other mirrors 900ms to join the swarm
-                            extraWindowDeadline = SystemClock.elapsedRealtime() + 900L
+                            // Got our first fast route; give other mirrors 250ms to join
+                            extraWindowDeadline = SystemClock.elapsedRealtime() + 250L
                         }
                     }
                 }
@@ -453,22 +450,44 @@ object UpdateManager {
                 return@withContext Result.failure(IllegalStateException("更新包地址无效（仅允许 HTTPS）"))
             }
 
-            withContext(Dispatchers.Main) {
-                onProgress(
-                    DownloadProgress(
-                        percent = 0,
-                        downloadedBytes = 0L,
-                        totalBytes = release.assetSizeBytes,
-                        speedBytesPerSec = 0L,
-                        routeLabel = "智能测速中",
-                        statusMessage = "正在并发测速 ${baseCandidates.size} 条下载线路…"
-                    )
-                )
-            }
+            val hasWarmVerified = release.verifiedDownloadUrl.isNotBlank() &&
+                (release.assetSizeBytes <= 0L || release.assetSizeBytes <= FAST_START_MAX_BYTES)
 
-            val rankedRoutes = probeAndRankRoutes(baseCandidates)
-            val resolvedTotalBytes = rankedRoutes.firstOrNull { it.totalBytes > 0L }?.totalBytes
-                ?: release.assetSizeBytes
+            val rankedRoutes: List<RouteProbeResult>
+            val resolvedTotalBytes: Long
+            if (hasWarmVerified) {
+                val warmLabel = release.verifiedRouteLabel.ifBlank { "已探活线路" }
+                withContext(Dispatchers.Main) {
+                    onProgress(
+                        DownloadProgress(
+                            percent = 0,
+                            downloadedBytes = 0L,
+                            totalBytes = release.assetSizeBytes,
+                            speedBytesPerSec = 0L,
+                            routeLabel = warmLabel,
+                            statusMessage = "已复用最优线路 $warmLabel，正在极速下载…"
+                        )
+                    )
+                }
+                rankedRoutes = emptyList()
+                resolvedTotalBytes = release.assetSizeBytes
+            } else {
+                withContext(Dispatchers.Main) {
+                    onProgress(
+                        DownloadProgress(
+                            percent = 0,
+                            downloadedBytes = 0L,
+                            totalBytes = release.assetSizeBytes,
+                            speedBytesPerSec = 0L,
+                            routeLabel = "智能测速中",
+                            statusMessage = "正在并发测速 ${baseCandidates.size} 条下载线路…"
+                        )
+                    )
+                }
+                rankedRoutes = probeAndRankRoutes(baseCandidates)
+                resolvedTotalBytes = rankedRoutes.firstOrNull { it.totalBytes > 0L }?.totalBytes
+                    ?: release.assetSizeBytes
+            }
             val rangeRoutes = rankedRoutes.filter { it.supportsRange }
 
             var lastError: Throwable? = null
@@ -825,11 +844,11 @@ object UpdateManager {
 
                         val nowMs = SystemClock.elapsedRealtime()
                         val elapsedMs = nowMs - startMs
-                        // Stall guard: switch route if single stream crawls under 20 KB/s for > 8s
-                        if (elapsedMs > 8000L) {
+                        // Fast stall guard: switch route if single stream crawls under 40 KB/s after 2.5s
+                        if (elapsedMs > 2500L) {
                             val avgSpeed = (readTotal * 1000L) / elapsedMs
-                            if (avgSpeed < 20 * 1024L && (total <= 0L || readTotal < total * 85 / 100)) {
-                                throw IOException("当前线路速率过低 (${avgSpeed / 1024}KB/s)，切换备用线路")
+                            if (avgSpeed < 40 * 1024L && (total <= 0L || readTotal < total * 85 / 100)) {
+                                throw IOException("当前线路速率过低 (${avgSpeed / 1024}KB/s)，秒切备用线路")
                             }
                         }
 
