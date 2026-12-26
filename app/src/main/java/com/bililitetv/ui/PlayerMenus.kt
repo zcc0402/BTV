@@ -71,6 +71,10 @@ internal fun PlayerActivity.showQualityPicker() {
         if (targetQn != currentQn) {
             switchQualityInPlace(targetQn)
         }
+        binding.layoutCustomController.removeCallbacks(hideQuickBarIdleRunnable)
+        if (player?.isPlaying == true) {
+            binding.layoutCustomController.postDelayed(hideQuickBarIdleRunnable, 2800L)
+        }
     }
 }
 

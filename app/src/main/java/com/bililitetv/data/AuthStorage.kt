@@ -139,7 +139,7 @@ class AuthStorage(context: Context) {
 
 
     var subtitleEnabled: Boolean
-        get() = prefs.getBoolean("subtitle_enabled", true)
+        get() = prefs.getBoolean("subtitle_enabled", false)
         set(value) = prefs.edit().putBoolean("subtitle_enabled", value).apply()
 
     // 0 = 智能开启(人工CC优先, 外语自动开AI中字, 普通中文不叠AI字), 1 = 总是开启(含AI), 2 = 仅人工CC, 3 = 默认关闭

@@ -417,7 +417,7 @@ class DetailActivity : AppCompatActivity() {
         val tintColor = when {
             hasFocus && btn.isSelected -> 0xFFE03E6F.toInt() // Deep pink on white focused pill
             hasFocus -> 0xFF111114.toInt()                   // High-contrast charcoal on white focused pill
-            btn.isSelected -> 0xFFFB7299.toInt()             // Bilibili pink when selected
+            btn.isSelected -> 0xFF22D3EE.toInt()             // Bilibili pink when selected
             else -> 0xFFE5E5EA.toInt()                       // Light silver on dark translucent pill
         }
         ImageViewCompat.setImageTintList(btn, ColorStateList.valueOf(tintColor))

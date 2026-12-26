@@ -88,10 +88,10 @@ object UpdateProgressDialog {
         val routeBadge = TextView(activity).apply {
             text = if (hasVerified) "已探活 · ${release.verifiedRouteLabel}" else "待下载"
             textSize = 11.5f
-            setTextColor(if (hasVerified) Color.parseColor("#30D158") else Color.parseColor("#E5E5EA"))
+            setTextColor(if (hasVerified) Color.parseColor("#22D3EE") else Color.parseColor("#E5E5EA"))
             setPadding(dp(activity, 10), dp(activity, 4), dp(activity, 10), dp(activity, 4))
             background = GradientDrawable().apply {
-                setColor(if (hasVerified) Color.parseColor("#2A30D158") else Color.parseColor("#26FFFFFF"))
+                setColor(if (hasVerified) Color.parseColor("#2A22D3EE") else Color.parseColor("#26FFFFFF"))
                 cornerRadius = dp(activity, 99).toFloat()
             }
         }
@@ -163,7 +163,7 @@ object UpdateProgressDialog {
         val progressFill = View(activity).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#FFFB7299"), Color.parseColor("#FFFF9DB5"))
+                intArrayOf(Color.parseColor("#FF22D3EE"), Color.parseColor("#FF67E8F9"))
             ).apply {
                 cornerRadius = barRadius
             }
@@ -288,8 +288,8 @@ object UpdateProgressDialog {
                 p.routeLabel.contains("直连") || p.routeLabel.contains("已探活") ||
                 p.routeLabel.contains("线程") || p.downloadedBytes > 0L
             ) {
-                routeBadge.setTextColor(Color.parseColor("#30D158"))
-                (routeBadge.background as? GradientDrawable)?.setColor(Color.parseColor("#2A30D158"))
+                routeBadge.setTextColor(Color.parseColor("#22D3EE"))
+                (routeBadge.background as? GradientDrawable)?.setColor(Color.parseColor("#2A22D3EE"))
             }
             if (p.totalBytes > 0L) {
                 bytesTv.text = "${formatMb(p.downloadedBytes)} / ${formatMb(p.totalBytes)}"

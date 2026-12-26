@@ -161,13 +161,13 @@ h1{margin:0;font-size:19px;font-weight:700}
 .meta{font-size:12px;color:#9aa3b2}
 .btns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
 .btn{appearance:none;border:0;border-radius:12px;padding:13px 12px;font-size:15px;font-weight:600;cursor:pointer;text-align:center;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
-.btn-primary{grid-column:1 / -1;background:#fb7299;color:#fff}
+.btn-primary{grid-column:1 / -1;background:#22D3EE;color:#000}
 .btn-primary:active{background:#e05a82}
 .btn-sec{background:#1f2430;color:#eef1f6;border:1px solid #303748}
 .btn-danger{background:#261a1e;color:#ff8ea8;border:1px solid #5a2a38}
 .tabs{display:flex;gap:8px;margin-bottom:10px}
 .tab{flex:1;padding:9px;border-radius:10px;border:1px solid #2b3242;background:#161a22;color:#9aa3b2;font-size:14px;font-weight:600;cursor:pointer}
-.tab.active{background:#242b3a;color:#fff;border-color:#fb7299}
+.tab.active{background:#242b3a;color:#fff;border-color:#22D3EE}
 pre{margin:0;padding:14px;background:#161a22;border:1px solid #262c3a;border-radius:12px;font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word;overflow-x:auto;max-height:68vh;overflow-y:auto}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#232936;color:#fff;padding:10px 18px;border-radius:999px;font-size:14px;border:1px solid #3b4459;opacity:0;pointer-events:none;transition:opacity .2s}
 #toast.show{opacity:1}

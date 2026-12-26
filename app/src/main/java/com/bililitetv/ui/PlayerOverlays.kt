@@ -199,6 +199,10 @@ internal fun PlayerActivity.hideCustomController() {
     binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
     binding.layoutCustomController.removeCallbacks(hideQuickBarIdleRunnable)
     setCtrlQuickBarFocusable(false)
+    if (activeOverlay == PlayerActivity.PlayerOverlay.NONE && binding.layoutTopHud.visibility == View.VISIBLE) {
+        binding.layoutTopHud.removeCallbacks(hideHudRunnable)
+        binding.layoutTopHud.visibility = View.GONE
+    }
     binding.tvSubtitle.animate().cancel()
     binding.tvSubtitle.animate().translationY(0f).setDuration(180L).start()
     if (binding.layoutCustomController.visibility != View.VISIBLE) return

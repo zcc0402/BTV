@@ -27,7 +27,7 @@ class CommentAdapter(
     companion object {
         private val AVATAR_FOCUS_INTERP = OvershootInterpolator(1.25f)
         private val AVATAR_BLUR_INTERP = DecelerateInterpolator()
-        private val VIP_PINK = Color.parseColor("#FFFB7299")
+        private val VIP_PINK = Color.parseColor("#FF22D3EE")
         private val NORMAL_AUTHOR = Color.parseColor("#FFF5F5F7")
     }
 

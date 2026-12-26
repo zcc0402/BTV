@@ -1393,6 +1393,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     internal val hideNoticeRunnable = Runnable {
+        binding.tvSponsorNotice.animate().cancel()
         binding.tvSponsorNotice.animate()
             .alpha(0f)
             .setDuration(200L)
@@ -1402,7 +1403,7 @@ class PlayerActivity : AppCompatActivity() {
     internal val hideHudRunnable = Runnable { binding.layoutTopHud.visibility = View.GONE }
     internal val hideControllerRunnable = Runnable { if (!isFocusInCtrlQuickBar() && !isScrubbing) hideCustomController() }
     internal val hideQuickBarIdleRunnable = Runnable {
-        if (player?.isPlaying == true && !isScrubbing && isCustomControllerVisible()) {
+        if (player?.isPlaying == true && !isScrubbing && (isCustomControllerVisible() || (activeOverlay == PlayerOverlay.NONE && binding.layoutTopHud.visibility == View.VISIBLE))) {
             hideCustomController()
             binding.layoutTopHud.removeCallbacks(hideHudRunnable)
             binding.layoutTopHud.visibility = View.GONE

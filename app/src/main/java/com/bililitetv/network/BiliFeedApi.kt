@@ -134,36 +134,62 @@ class BiliFeedApi(private val core: BiliApiCore) {
             }
         }
 
-    suspend fun fetchPartitionVideos(rid: Int, page: Int = 1): List<VideoItem> = withContext(Dispatchers.IO) {
-        val url = "https://api.bilibili.com/x/web-interface/dynamic/region?rid=$rid&ps=20&pn=$page"
-        core.httpClient.get(url).use { resp ->
-            if (!resp.isSuccessful) throw IllegalStateException("分区请求失败 HTTP ${resp.code}")
-            val root = JSONObject(resp.body?.string().orEmpty())
-            val arr = root.optJSONObject("data")?.optJSONArray("archives") ?: return@use emptyList()
-            val list = mutableListOf<VideoItem>()
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val bvid = o.optString("bvid")
-                if (bvid.isBlank()) continue
-                val owner = o.optJSONObject("owner")
-                val stat = o.optJSONObject("stat")
-                list.add(
-                    VideoItem(
-                        bvid = bvid,
-                        aid = o.optLong("aid"),
-                        cid = o.optLong("cid"),
-                        title = o.optString("title"),
-                        coverUrl = core.normalizeUrl(o.optString("pic")),
-                        author = owner?.optString("name").orEmpty(),
-                        durationSec = o.optInt("duration"),
-                        viewCount = stat?.optLong("view") ?: 0L,
-                        upMid = owner?.optLong("mid") ?: 0L,
-                        avatarUrl = core.normalizeUrl(owner?.optString("face").orEmpty())
-                    )
+    private fun parseVideoListArray(arr: org.json.JSONArray?): List<VideoItem> {
+        if (arr == null) return emptyList()
+        val list = mutableListOf<VideoItem>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val bvid = o.optString("bvid")
+            if (bvid.isBlank()) continue
+            val owner = o.optJSONObject("owner")
+            val stat = o.optJSONObject("stat")
+            list.add(
+                VideoItem(
+                    bvid = bvid,
+                    aid = o.optLong("aid"),
+                    cid = o.optLong("cid"),
+                    title = core.unescapeHtml(o.optString("title")),
+                    coverUrl = core.normalizeUrl(o.optString("pic")),
+                    author = owner?.optString("name").orEmpty(),
+                    durationSec = o.optInt("duration"),
+                    viewCount = stat?.optLong("view") ?: 0L,
+                    upMid = owner?.optLong("mid") ?: 0L,
+                    avatarUrl = core.normalizeUrl(owner?.optString("face").orEmpty())
                 )
-            }
-            list
+            )
         }
+        return list
+    }
+
+    suspend fun fetchPartitionVideos(rid: Int, page: Int = 1): List<VideoItem> = withContext(Dispatchers.IO) {
+        val candidates = buildList<Pair<String, String>> {
+            if (page == 1) {
+                add("https://api.bilibili.com/x/web-interface/ranking/v2?rid=$rid&type=all" to "list")
+            }
+            add("https://api.bilibili.com/x/web-interface/dynamic/region?rid=$rid&ps=20&pn=$page" to "archives")
+            add("https://api.bilibili.com/x/web-interface/newlist?rid=$rid&type=0&pn=$page&ps=20" to "archives")
+        }
+        var lastErr: Throwable? = null
+        for ((url, arrayKey) in candidates) {
+            try {
+                val items = core.httpClient.get(url).use { resp ->
+                    if (!resp.isSuccessful) throw IllegalStateException("分区请求失败 HTTP ${resp.code}")
+                    val root = JSONObject(resp.body?.string().orEmpty())
+                    val code = root.optInt("code", -1)
+                    if (code != 0) return@use emptyList()
+                    val dataObj = root.optJSONObject("data")
+                    val arr = dataObj?.optJSONArray(arrayKey)
+                        ?: dataObj?.optJSONArray("list")
+                        ?: dataObj?.optJSONArray("archives")
+                    parseVideoListArray(arr)
+                }
+                if (items.isNotEmpty()) return@withContext items
+            } catch (t: Throwable) {
+                lastErr = t
+            }
+        }
+        if (lastErr != null) throw lastErr
+        emptyList()
     }
 
     suspend fun fetchDynamicPortalUps(): List<Pair<Long, String>> = withContext(Dispatchers.IO) {

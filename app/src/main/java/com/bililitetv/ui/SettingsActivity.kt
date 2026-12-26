@@ -619,7 +619,7 @@ class SettingsActivity : AppCompatActivity() {
                 val nameTv = TextView(this).apply {
                     text = if (authStorage.isLoggedIn()) authStorage.userName.ifBlank { "已登录账号" } else "未登录"
                     textSize = 16f
-                    setTextColor(if (authStorage.userIsVip) Color.parseColor("#FB7299") else Color.WHITE)
+                    setTextColor(if (authStorage.userIsVip) Color.parseColor("#22D3EE") else Color.WHITE)
                     setTypeface(null, android.graphics.Typeface.BOLD)
                 }
                 val subTv = TextView(this).apply {
@@ -785,7 +785,7 @@ class SettingsActivity : AppCompatActivity() {
         val track = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(46), dp(26))
             background = GradientDrawable().apply {
-                setColor(if (checked) Color.parseColor("#FF30D158") else Color.parseColor("#FF3A3A3C"))
+                setColor(if (checked) Color.parseColor("#FF22D3EE") else Color.parseColor("#FF3A3A3C"))
                 cornerRadius = dp(13).toFloat()
             }
             setPadding(dp(3), dp(3), dp(3), dp(3))
@@ -806,7 +806,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun applyIosSwitchState(track: FrameLayout, checked: Boolean) {
         (track.background as? GradientDrawable)?.setColor(
-            if (checked) Color.parseColor("#FF30D158") else Color.parseColor("#FF3A3A3C")
+            if (checked) Color.parseColor("#FF22D3EE") else Color.parseColor("#FF3A3A3C")
         )
         val thumb = track.getChildAt(0) ?: return
         val lp = thumb.layoutParams as? FrameLayout.LayoutParams ?: return

@@ -1,17 +1,15 @@
-## BTV v5.41.0 更新说明
+## BTV v5.42.0 更新说明
 
-### 1. 动态列表补全与默认展示修复
-- **默认直达「全部动态」**：动态分区子标签顺序调整为 `["全部动态", "全部视频", "图文专栏"]`，进入动态即展示全部类型更新。
-- **补齐丢失动态类型**：`BiliFeedApi` 新增解析转发动态（`orig`）、合集（`ugc_season`）、番剧更新（`pgc`）及直播开播动态（`live_rcmd`）。
-- **首屏自动补拉**：`all` / `video` / `opus` 首屏不足 12 条时自动补拉最多 2 页，告别“动态里只有几个”。
+### 1. 全局主题色统一为青色（`#22D3EE`）
+- 统一替换全项目所有粉色/绿色/蓝色强调色为高对比 OLED **青色系（主色 `#22D3EE` / 高光 `#67E8F9`）**。
+- 覆盖范围：顶部 Tab 选中态与下划线、设置页开关、视频与评论卡片高亮描边、输入框聚焦描边、播放器/迷你/卡片/更新进度条、缓冲加载环、三连高亮、大会员昵称、热搜榜前三、直播间高亮与局域网网页主按钮。
 
-### 2. 聚焦/选中按钮白底看不清全面修复
-- 为播放器控制栏全部 **10 个**快捷按钮（`btnCtrlNextChannel` / `btnCtrlQuality` / `btnCtrlSpeed` / `btnCtrlDanmaku` / `btnCtrlSubtitle` / `btnCtrlEpisodes` / `btnCtrlInteract` / `btnCtrlComments` / `btnCtrlUpSpace` / `btnCtrlMore`）、详情页 `btnUpSpace` 以及设置页左侧 **4 个**分类按钮统一补齐 `android:drawableTint`，聚焦变纯白底时图标同步切纯黑，清晰醒目。
+### 2. 顶层 Tab 切换残影修复
+- 焦点切到新分区 Tab 时同步清空旧 Tab 的 `isSelected` 状态（保留 `110ms` 内容加载防抖），彻底消除旧 Tab 上的选中下划线/文字残影。
 
-### 3. 全项目性能与动画跟手度清零优化
-- **清零 CPU 圆形裁剪**：最后两处 `CircleCropTransformation`（`CommentThreadDialog`、`SettingsActivity`）改为 GPU 硬件椭圆裁剪 + `RGB_565` + 关闭逐帧 `crossfade`。
-- **动画防叠加**：`MiniRelatedAdapter` 聚焦动画与 `PlayerOverlays` 控制栏/字幕避让动画补齐 `cancel()`，快按遥控器不再堆动画或半透明卡顿。
+### 3. 发现页其他分区空内容修复
+- `BiliFeedApi.fetchPartitionVideos()` 升级为三级接口兜底：第 1 页优先走官方分区排行 `ranking/v2`，兜底 `dynamic/region` 与 `newlist`，解决除「全站热门」外其他分区全空的问题。
 
-### 4. 热更新测速与真实速率计算优化
-- 兜底测速采样降为 `16KB`、最长等待上限从 `5.5s` 砍至 `2.5s`（已有已探活线路仍零等待直连快启）。
-- 下载速度改为从**收到首字节**开始计时（`firstByteMs`），不再把 DNS/TCP/TLS/302 握手耗时掺进分母里拉低平均速度。
+### 4. 播放器标题栏自动隐藏 & 默认关闭字幕
+- 修复在播放页底部快捷栏调完清晰度/倍速等操作后，顶部标题、作者与发布时间（`layoutTopHud`）不自动隐藏的问题。
+- 新安装默认关闭字幕（`subtitleEnabled = false`、`subtitleAutoMode = 3`），避免遮挡视频自带字幕；需要时仍可手动开启。

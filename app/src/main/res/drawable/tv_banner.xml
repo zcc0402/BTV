@@ -24,7 +24,7 @@
 
     <!-- Soft ambient glow behind icon -->
     <path
-        android:fillColor="#18FB7299"
+        android:fillColor="#1822D3EE"
         android:pathData="M104,90 m-64,0 a64,64 0 1,0 128,0 a64,64 0 1,0 -128,0" />
 
     <!-- Left emblem: antennas -->

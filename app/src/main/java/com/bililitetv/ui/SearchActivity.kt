@@ -822,7 +822,7 @@ class SearchActivity : AppCompatActivity() {
             val rank = position + 1
             holder.tvRank.text = rank.toString()
             holder.tvRank.setTextColor(
-                if (rank <= 3) Color.parseColor("#FB7299") else Color.parseColor("#8E96A4")
+                if (rank <= 3) Color.parseColor("#22D3EE") else Color.parseColor("#8E96A4")
             )
             holder.tvWord.text = word
             holder.itemView.setOnClickListener { onClick(word) }

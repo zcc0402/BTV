@@ -444,10 +444,10 @@ class LivePlayerActivity : AppCompatActivity() {
         val qnBadge = android.widget.TextView(this).apply {
             text = liveQnLabel(currentLiveQn)
             textSize = 11.5f
-            setTextColor(android.graphics.Color.parseColor("#FFFB7299"))
+            setTextColor(android.graphics.Color.parseColor("#FF22D3EE"))
             setPadding(dpLive(8), dpLive(3), dpLive(8), dpLive(3))
             background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(android.graphics.Color.parseColor("#26FB7299"))
+                setColor(android.graphics.Color.parseColor("#2622D3EE"))
                 cornerRadius = dpLive(6).toFloat()
             }
         }
@@ -510,12 +510,12 @@ class LivePlayerActivity : AppCompatActivity() {
                 valTv.text = valueProvider()
                 val accented = accentProvider()
                 valTv.setTextColor(
-                    if (accented) android.graphics.Color.parseColor("#FFFB7299")
+                    if (accented) android.graphics.Color.parseColor("#FF22D3EE")
                     else android.graphics.Color.parseColor("#D1D6E0")
                 )
                 valTv.background = android.graphics.drawable.GradientDrawable().apply {
                     setColor(
-                        if (accented) android.graphics.Color.parseColor("#28FB7299")
+                        if (accented) android.graphics.Color.parseColor("#2822D3EE")
                         else android.graphics.Color.parseColor("#1AFFFFFF")
                     )
                     cornerRadius = dpLive(8).toFloat()
@@ -680,12 +680,12 @@ class LivePlayerActivity : AppCompatActivity() {
             val valView = (followRow as? android.widget.LinearLayout)?.getChildAt(1) as? android.widget.TextView
             valView?.text = if (isFollowingAnchor) "已关注" else "+ 关注"
             valView?.setTextColor(
-                if (isFollowingAnchor) android.graphics.Color.parseColor("#FFFB7299")
+                if (isFollowingAnchor) android.graphics.Color.parseColor("#FF22D3EE")
                 else android.graphics.Color.parseColor("#D1D6E0")
             )
             valView?.background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(
-                    if (isFollowingAnchor) android.graphics.Color.parseColor("#28FB7299")
+                    if (isFollowingAnchor) android.graphics.Color.parseColor("#2822D3EE")
                     else android.graphics.Color.parseColor("#1AFFFFFF")
                 )
                 cornerRadius = dpLive(8).toFloat()

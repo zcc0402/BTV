@@ -520,15 +520,26 @@ class MainActivity : AppCompatActivity() {
                     pendingFocusContentAfterLoad = false
                 }
                 val targetSection = topSectionTabMap[v]
-                if (hasFocus && targetSection != null && currentSection != targetSection) {
-                    val runnable = Runnable {
-                        if (v.hasFocus() && currentSection != targetSection) {
-                            pendingFocusContentAfterLoad = false
-                            selectSection(targetSection)
+                if (hasFocus && targetSection != null) {
+                    // Immediately sync visual selected state so the previous tab never shows a pink ghost underline/text during the 110ms debounce
+                    topSectionTabMap.keys.forEach { tab -> tab.isSelected = (tab === v) }
+                    if (currentSection != targetSection) {
+                        val runnable = Runnable {
+                            if (v.hasFocus() && currentSection != targetSection) {
+                                pendingFocusContentAfterLoad = false
+                                selectSection(targetSection)
+                            }
+                        }
+                        pendingTopTabRunnable = runnable
+                        binding.root.postDelayed(runnable, 110L)
+                    }
+                } else if (!hasFocus && targetSection != null) {
+                    // When focus leaves a top tab to content/utility buttons, restore selected state strictly to currentSection
+                    v.post {
+                        if (topSectionTabMap.keys.none { it.hasFocus() }) {
+                            topSectionTabMap.forEach { (tab, sec) -> tab.isSelected = (sec == currentSection) }
                         }
                     }
-                    pendingTopTabRunnable = runnable
-                    binding.root.postDelayed(runnable, 110L)
                 }
             }
         }

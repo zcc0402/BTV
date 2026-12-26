@@ -17,7 +17,7 @@
             <item android:gravity="bottom|center_horizontal" android:bottom="2dp">
                 <shape android:shape="rectangle">
                     <size android:width="20dp" android:height="2.5dp" />
-                    <solid android:color="#FB7299" />
+                    <solid android:color="#22D3EE" />
                     <corners android:radius="2dp" />
                 </shape>
             </item>

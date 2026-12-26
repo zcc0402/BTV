@@ -132,9 +132,9 @@ body{margin:0;background:#000000;color:#F5F5F7;font-family:-apple-system,BlinkMa
 .card{width:100%;max-width:420px;background:#1C1C1E;border-radius:20px;padding:24px;box-shadow:0 16px 40px rgba(0,0,0,.65)}
 h2{margin:0 0 8px;font-size:20px;font-weight:600}p{margin:0 0 18px;color:#8E8E93;font-size:13px}
 input{width:100%;box-sizing:border-box;padding:14px 16px;border-radius:12px;border:1px solid #3A3A3C;background:#2C2C2E;color:#fff;font-size:16px;outline:none}
-input:focus{border-color:#FB7299}
-button{width:100%;margin-top:14px;padding:14px;border:none;border-radius:12px;background:#FB7299;color:#fff;font-size:16px;font-weight:600;cursor:pointer}
-.tip{margin-top:12px;text-align:center;font-size:13px;color:#30D158;min-height:18px}
+input:focus{border-color:#22D3EE}
+button{width:100%;margin-top:14px;padding:14px;border:none;border-radius:12px;background:#22D3EE;color:#000;font-size:16px;font-weight:600;cursor:pointer}
+.tip{margin-top:12px;text-align:center;font-size:13px;color:#22D3EE;min-height:18px}
 </style></head><body><div class="card">
 <h2>BTV 手机搜片 / 推片</h2><p>直接粘贴 B站 App 分享链接、BV 号或直播间链接即可秒推电视播放，也可输入关键词搜片</p>
 <form onsubmit="go(event)"><input id="q" placeholder="粘贴 B站分享链接 / BV 号 / 直播间号 / 搜索词…" autofocus required>

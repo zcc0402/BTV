@@ -66,7 +66,7 @@ class ChapterProgressBar @JvmOverloads constructor(
     private var abLoopStartFrac: Float = -1f
     private var abLoopEndFrac: Float = -1f
     private val abLoopPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#D938BDF8")
+        color = Color.parseColor("#D922D3EE")
     }
 
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -76,11 +76,11 @@ class ChapterProgressBar @JvmOverloads constructor(
         color = Color.parseColor("#66DCE4F0")
     }
     private val progressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#F5F8FC")
+        color = Color.parseColor("#22D3EE")
     }
     private val segmentPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val chapterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#FB7299")
+        color = Color.parseColor("#22D3EE")
     }
     private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
@@ -130,7 +130,7 @@ class ChapterProgressBar @JvmOverloads constructor(
             if (e <= s) null else {
                 val c = when (seg.category) {
                     "sponsor" -> Color.parseColor("#E6F59E0B")
-                    "selfpromo" -> Color.parseColor("#CC38BDF8")
+                    "selfpromo" -> Color.parseColor("#CC67E8F9")
                     else -> Color.parseColor("#CC34D399")
                 }
                 SegmentSpan(s, e, c)

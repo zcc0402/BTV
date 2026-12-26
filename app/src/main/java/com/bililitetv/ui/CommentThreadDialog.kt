@@ -207,7 +207,7 @@ object CommentThreadDialog {
         companion object {
             private const val TYPE_ROOT = 0
             private const val TYPE_REPLY = 1
-            private val VIP_PINK = Color.parseColor("#FFFB7299")
+            private val VIP_PINK = Color.parseColor("#FF22D3EE")
             private val NORMAL_AUTHOR = Color.parseColor("#FFF5F5F7")
         }
 
