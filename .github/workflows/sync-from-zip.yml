@@ -1,0 +1,90 @@
+name: Sync Zip & Release BTV
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'BTV-v*-sync.b64.txt'
+      - 'BTV-v*-sync.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Unpack sync bundle and verify
+        id: unpack
+        run: |
+          B64_FILE="$(ls -1 BTV-v*-sync.b64.txt 2>/dev/null | sort -V | tail -n 1 || true)"
+          ZIP_FILE="$(ls -1 BTV-v*-sync.zip 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$B64_FILE" ]; then
+            base64 -d "$B64_FILE" > /tmp/btv_sync.zip
+            TARGET_ZIP="/tmp/btv_sync.zip"
+          elif [ -n "$ZIP_FILE" ]; then
+            TARGET_ZIP="$ZIP_FILE"
+          else
+            echo "No sync bundle found."
+            exit 1
+          fi
+          rm -rf app/src
+          unzip -o "$TARGET_ZIP" -d . >/dev/null
+          rm -f BTV-v*-sync.b64.txt BTV-v*-sync.zip /tmp/btv_sync.zip
+          chmod +x sync_btv.sh scripts/precheck.py 2>/dev/null || true
+          python3 scripts/precheck.py
+          APP_VER="$(sed -n 's/.*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          echo "version=$APP_VER" >> "$GITHUB_OUTPUT"
+
+      - name: Commit & tag synced source
+        run: |
+          VER="${{ steps.unpack.outputs.version }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: sync BTV v${VER}"
+            git push origin main
+          fi
+          git tag -f "v${VER}"
+          git push -f origin "v${VER}"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Decode Release Keystore
+        if: env.KEYSTORE_BASE64 != ''
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Test & Build APKs
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle testDebugUnitTest assembleDebug assembleRelease --stacktrace
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.unpack.outputs.version }}
+          generate_release_notes: true
+          files: app/build/outputs/apk/release/app-release.apk
