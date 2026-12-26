@@ -577,6 +577,8 @@ object TvDarkModal {
         context: Context,
         speeds: List<Float>,
         initialSelectedIndex: Int = 2,
+        anchorView: View? = null,
+        onDismiss: (() -> Unit)? = null,
         onSelect: (Int) -> Unit
     ) {
         if (speeds.isEmpty()) return
@@ -637,11 +639,33 @@ object TvDarkModal {
         }
 
         dialog.setContentView(root)
+        if (onDismiss != null) {
+            dialog.setOnDismissListener { onDismiss() }
+        }
         dialog.window?.let { win ->
             win.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             val params = win.attributes
-            params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            params.y = dp(context, 96)
+            if (anchorView != null && anchorView.isAttachedToWindow && anchorView.width > 0) {
+                val loc = IntArray(2)
+                anchorView.getLocationOnScreen(loc)
+                root.measure(
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                )
+                val popW = root.measuredWidth
+                val popH = root.measuredHeight
+                val screenW = context.resources.displayMetrics.widthPixels
+                val margin = dp(context, 16)
+                val anchorCenterX = loc[0] + anchorView.width / 2
+                val targetX = (anchorCenterX - popW / 2).coerceIn(margin, (screenW - popW - margin).coerceAtLeast(margin))
+                val targetY = (loc[1] - popH - dp(context, 10)).coerceAtLeast(margin)
+                params.gravity = Gravity.TOP or Gravity.START
+                params.x = targetX
+                params.y = targetY
+            } else {
+                params.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                params.y = dp(context, 96)
+            }
             win.attributes = params
         }
         safeShow(context, dialog)

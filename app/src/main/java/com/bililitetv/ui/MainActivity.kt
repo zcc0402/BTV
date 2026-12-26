@@ -472,8 +472,11 @@ class MainActivity : AppCompatActivity() {
             adapter.submitNewList(cachedRecommendItems)
             val targetPos = recommendLastFocusedPos.coerceIn(0, (cachedRecommendItems.size - 1).coerceAtLeast(0))
             binding.rvVideos.scrollToPosition(targetPos)
-            binding.rvVideos.post {
-                binding.rvVideos.findViewHolderForAdapterPosition(targetPos)?.itemView?.requestFocus()
+            if (pendingFocusContentAfterLoad || !isFocusInTopBar()) {
+                pendingFocusContentAfterLoad = false
+                binding.rvVideos.post {
+                    binding.rvVideos.findViewHolderForAdapterPosition(targetPos)?.itemView?.requestFocus()
+                }
             }
             return
         }
@@ -481,9 +484,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshLibraryChips() {
-        val chips = listOf("历史记录", "稍后再看", "我的关注") + favFolders.map { (if (it.isCollected) "" else "") + "${it.title} (${it.mediaCount})" }
+        val wasFocusedInSubTabs = currentFocus != null && isDescendantOf(currentFocus!!, binding.rvFavFolders)
+        val chips = listOf("历史记录", "稍后再看", "我的关注") + favFolders.map { "${it.title} (${it.mediaCount})" }
         librarySubIndex = librarySubIndex.coerceIn(0, chips.lastIndex)
         subTabAdapter.submit(chips, librarySubIndex)
+        if (wasFocusedInSubTabs) {
+            binding.rvFavFolders.post {
+                binding.rvFavFolders.findViewHolderForAdapterPosition(librarySubIndex)?.itemView?.requestFocus()
+            }
+        }
+    }
+
+    private fun isDescendantOf(child: View, ancestor: View): Boolean {
+        var cur: View? = child
+        while (cur != null) {
+            if (cur === ancestor) return true
+            cur = cur.parent as? View
+        }
+        return false
     }
 
     private fun reloadCurrentSection() {

@@ -166,6 +166,8 @@ class PlayerActivity : AppCompatActivity() {
     )
     internal val quickSpeedPresets = floatArrayOf(1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f, 4.0f)
     internal var speedIndex = 2
+    internal var lastFocusedCtrlBtnId: Int = View.NO_ID
+    internal var lastShelfRenderKey: String = ""
     internal var loudnessEnhancer: LoudnessEnhancer? = null
     internal var boostLevelIndex = 0
     internal val boostGainMb = intArrayOf(0, 600, 1200)
@@ -289,7 +291,7 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }
         )
-        binding.rvPlayerRelated.layoutManager = TvGridLayoutManager(this, 4, trapHorizontalEdges = true)
+        binding.rvPlayerRelated.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         binding.rvPlayerRelated.adapter = miniRelatedAdapter
         (binding.rvPlayerRelated.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
         val switchShelfTab: (Int) -> Unit = { mode ->
@@ -385,7 +387,6 @@ class PlayerActivity : AppCompatActivity() {
             showQualityPicker()
         }
         binding.btnCtrlSpeed.setOnClickListener {
-            hideCustomController()
             showSpeedPicker()
         }
         binding.btnCtrlEpisodes.setOnClickListener {
@@ -429,25 +430,38 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         val quickHints = listOf(
+            binding.btnCtrlNextChannel to "下一条",
             binding.btnCtrlQuality to "切换画质",
             binding.btnCtrlSpeed to "播放倍速",
             binding.btnCtrlDanmaku to "弹幕开关",
-            binding.btnCtrlSubtitle to "CC / AI 字幕",
-            binding.btnCtrlEpisodes to "分P / 待播队列",
-            binding.btnCtrlInteract to "点赞 · 投币 · 三连",
+            binding.btnCtrlSubtitle to "字幕",
+            binding.btnCtrlEpisodes to "选集 / 待播",
+            binding.btnCtrlInteract to "点赞 · 三连",
             binding.btnCtrlComments to "评论区",
             binding.btnCtrlUpSpace to "UP 主空间",
-            binding.btnCtrlMore to "播放与弹幕设置"
+            binding.btnCtrlMore to "更多设置"
         )
         quickHints.forEach { (btn, label) ->
-            btn.setOnFocusChangeListener { _, hasFocus ->
+            btn.setOnFocusChangeListener { v, hasFocus ->
                 if (hasFocus) {
+                    lastFocusedCtrlBtnId = v.id
                     binding.tvCtrlFocusHint.text = label
                     binding.tvCtrlFocusHint.visibility = View.VISIBLE
-                    binding.tvCtrlOnline.visibility = View.GONE
-                    binding.tvCtrlChapter.visibility = View.GONE
+                    binding.tvCtrlFocusHint.post {
+                        val anchorParent = binding.layoutCtrlHintAnchor
+                        if (anchorParent.width > 0 && v.width > 0) {
+                            val parentLoc = IntArray(2)
+                            val btnLoc = IntArray(2)
+                            anchorParent.getLocationInWindow(parentLoc)
+                            v.getLocationInWindow(btnLoc)
+                            val centerX = (btnLoc[0] - parentLoc[0]) + v.width / 2f
+                            val hintW = binding.tvCtrlFocusHint.width.toFloat()
+                            val maxX = (anchorParent.width - hintW).coerceAtLeast(0f)
+                            binding.tvCtrlFocusHint.translationX = (centerX - hintW / 2f).coerceIn(0f, maxX)
+                        }
+                    }
                 } else if (!isFocusInCtrlQuickBar()) {
-                    binding.tvCtrlFocusHint.visibility = View.GONE
+                    binding.tvCtrlFocusHint.visibility = View.INVISIBLE
                 }
             }
         }
@@ -610,7 +624,9 @@ class PlayerActivity : AppCompatActivity() {
             override fun onPlayerError(error: PlaybackException) {
                 binding.layoutPlayerLoading.visibility = View.GONE
                 val info = currentStreamInfo
-                CrashLogger.logError("PLAYER", "Error bvid=$bvid qn=$currentQn cdn=$cdnIndex: ${error.errorCodeName}", error)
+                val shouldAutoPlay = (player?.playWhenReady == true) &&
+                    lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+                CrashLogger.logError("PLAYER", "Error bvid=$bvid qn=$currentQn cdn=$cdnIndex playing=$shouldAutoPlay: ${error.errorCodeName}", error)
                 val isDecodeError = error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED
@@ -621,8 +637,8 @@ class PlayerActivity : AppCompatActivity() {
                     if (decodeFallbackCount == 1) {
                         binding.layoutPlayerLoading.visibility = View.VISIBLE
                         binding.tvPlayerStatus.text = "硬解异常，正在切换备用编码…"
-                        showNotice("当前编码硬解异常，已自动切换备用编码（AV1 / H.264）")
-                        loadPart(currentPartIndex, resumeSec = posSec, keepDecodeFallback = true)
+                        if (shouldAutoPlay) showNotice("当前编码硬解异常，已自动切换备用编码（AV1 / H.264）")
+                        loadPart(currentPartIndex, resumeSec = posSec, keepDecodeFallback = true, autoPlay = shouldAutoPlay)
                         return
                     } else if (decodeFallbackCount == 2) {
                         val lowerQn = info.availableQns.firstOrNull { it < currentQn } ?: if (currentQn > 80) 80 else 0
@@ -630,35 +646,35 @@ class PlayerActivity : AppCompatActivity() {
                             currentQn = lowerQn
                             binding.layoutPlayerLoading.visibility = View.VISIBLE
                             binding.tvPlayerStatus.text = "正在降级至 ${AuthStorage.qnToLabel(lowerQn)} 续播…"
-                            showNotice("高规格硬解异常，已自动切换 ${AuthStorage.qnToLabel(lowerQn)}")
-                            loadPart(currentPartIndex, resumeSec = posSec, keepDecodeFallback = true)
+                            if (shouldAutoPlay) showNotice("高规格硬解异常，已自动切换 ${AuthStorage.qnToLabel(lowerQn)}")
+                            loadPart(currentPartIndex, resumeSec = posSec, keepDecodeFallback = true, autoPlay = shouldAutoPlay)
                             return
                         }
                     }
-                    TvToast.show(this@PlayerActivity, "视频硬解异常，请按菜单键切换清晰度或编码", 3200L)
+                    if (shouldAutoPlay) TvToast.show(this@PlayerActivity, "视频硬解异常，请按菜单键切换清晰度或编码", 3200L)
                     return
                 }
                 if (info != null && !usingFallbackAudio && info.fallbackAudioUrls.isNotEmpty()) {
                     usingFallbackAudio = true
                     binding.layoutPlayerLoading.visibility = View.VISIBLE
                     binding.tvPlayerStatus.text = "正在切换标准 AAC 音轨…"
-                    showNotice("当前音轨不兼容，已自动切换标准 AAC")
-                    startExoPlayback(info, ((player?.currentPosition ?: 0L) / 1000L).toInt())
+                    if (shouldAutoPlay) showNotice("当前音轨不兼容，已自动切换标准 AAC")
+                    startExoPlayback(info, ((player?.currentPosition ?: 0L) / 1000L).toInt(), autoPlay = shouldAutoPlay)
                 } else if (info != null && cdnIndex + 1 < info.videoUrls.size) {
                     cdnIndex += 1
                     binding.layoutPlayerLoading.visibility = View.VISIBLE
                     binding.tvPlayerStatus.text = "正在切换备用线路 ${cdnIndex + 1}…"
-                    showNotice("当前线路异常，自动切换备用 CDN 线路 ${cdnIndex + 1}")
-                    startExoPlayback(info, ((player?.currentPosition ?: 0L) / 1000L).toInt())
+                    if (shouldAutoPlay) showNotice("当前线路异常，自动切换备用 CDN 线路 ${cdnIndex + 1}")
+                    startExoPlayback(info, ((player?.currentPosition ?: 0L) / 1000L).toInt(), autoPlay = shouldAutoPlay)
                 } else if (!hasRefreshedExpiredStream) {
                     hasRefreshedExpiredStream = true
                     val posSec = ((player?.currentPosition ?: 0L) / 1000L).toInt()
                     binding.layoutPlayerLoading.visibility = View.VISIBLE
                     binding.tvPlayerStatus.text = "正在刷新视频流地址…"
-                    showNotice("流地址可能已过期，正在自动刷新续播…")
-                    loadPart(currentPartIndex, resumeSec = posSec)
+                    if (shouldAutoPlay) showNotice("流地址可能已过期，正在自动刷新续播…")
+                    loadPart(currentPartIndex, resumeSec = posSec, autoPlay = shouldAutoPlay)
                 } else {
-                    TvToast.show(this@PlayerActivity, "播放出错: ${error.message}", 3200L)
+                    if (shouldAutoPlay) TvToast.show(this@PlayerActivity, "播放出错: ${error.message}", 3200L)
                 }
             }
         })
@@ -717,7 +733,7 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    internal fun loadPart(partIdx: Int, resumeSec: Int, keepDecodeFallback: Boolean = false) {
+    internal fun loadPart(partIdx: Int, resumeSec: Int, keepDecodeFallback: Boolean = false, autoPlay: Boolean = true) {
         if (!keepDecodeFallback) {
             failedCodecIdsForCurrent.clear()
             decodeFallbackCount = 0
@@ -891,7 +907,7 @@ class PlayerActivity : AppCompatActivity() {
                 currentQualityLabel = streamInfo.qualityLabel
                 if (streamInfo.availableQns.isNotEmpty()) availableQns = streamInfo.availableQns
                 updateMenuLabels()
-                startExoPlayback(streamInfo, resumeSec)
+                startExoPlayback(streamInfo, resumeSec, autoPlay = autoPlay)
                 if (isTvChannelMode) {
                     lifecycleScope.launch { BiliApp.tvChannelFeed.ensureBufferAndPrefetch(biliApi, currentQn) }
                 }
@@ -1004,8 +1020,9 @@ class PlayerActivity : AppCompatActivity() {
             pendingSkipIntroSec = authStorage.skipIntroSec
         }
         applyPlaybackSpeed(speedSteps[speedIndex])
-        if (autoPlay) fadeInPlayerAudio()
-        exo.playWhenReady = autoPlay
+        val effectiveAutoPlay = autoPlay && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+        if (effectiveAutoPlay) fadeInPlayerAudio()
+        exo.playWhenReady = effectiveAutoPlay
     }
 
     internal fun startMainLoop() {
@@ -1133,25 +1150,27 @@ class PlayerActivity : AppCompatActivity() {
             parts.add("发布于 " + java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date(pubDateSec * 1000L)))
         }
         if (partLabel.isNotBlank()) parts.add(partLabel)
-        if (currentQualityLabel.isNotBlank()) parts.add(currentQualityLabel)
         binding.tvPlayerMeta.text = parts.joinToString("  ·  ")
         updatePlayerEndTime()
 
         val qLabel = currentQualityLabel.ifBlank { AuthStorage.qnToLabel(currentQn) }
 
-        // Direct-adjust rows in streamlined right drawer
-        binding.btnQuickResize.text = "画面比例   ‹ ${resizeModeLabel()} ›"
+        // Direct-adjust rows in streamlined right drawer (concise labels)
+        val shortResize = resizeModeLabel().replace("原始比例", "原始").replace("充满画面", "铺满").replace("拉伸填满", "拉伸")
+        binding.btnQuickResize.text = "画面  ‹ $shortResize ›"
         val boostText = when (boostLevelIndex) {
             1 -> "+6dB"
             2 -> "+12dB"
             else -> "关"
         }
-        binding.btnQuickBoost.text = "音量增强   ‹ $boostText ›"
-        binding.btnQuickPlayEnd.text = "播完行为   ‹ ${authStorage.playEndModeLabel()} ›"
-        binding.btnQuickSleep.text = "睡眠定时   ‹ ${sleepTimerLabel()} ›"
-        binding.btnQuickDmSize.text = "弹幕字号   ‹ ${authStorage.danmakuTextSizeSp.toInt()}sp ›"
-        binding.btnQuickDmAlpha.text = "不透明度   ‹ ${(authStorage.danmakuAlpha * 100).toInt()}% ›"
-        binding.btnQuickDmArea.text = "显示区域   ‹ ${(authStorage.danmakuAreaRatio * 100).toInt()}% ›"
+        binding.btnQuickBoost.text = "音量  ‹ $boostText ›"
+        val shortEnd = authStorage.playEndModeLabel().replace("自动连播", "连播").replace("单集循环", "循环").replace("播完暂停", "暂停")
+        binding.btnQuickPlayEnd.text = "播完  ‹ $shortEnd ›"
+        val shortSleep = sleepTimerLabel().replace("关闭", "关").replace("播完本集", "本集后")
+        binding.btnQuickSleep.text = "定时  ‹ $shortSleep ›"
+        binding.btnQuickDmSize.text = "字号  ‹ ${authStorage.danmakuTextSizeSp.toInt()}sp ›"
+        binding.btnQuickDmAlpha.text = "透明  ‹ ${(authStorage.danmakuAlpha * 100).toInt()}% ›"
+        binding.btnQuickDmArea.text = "区域  ‹ ${(authStorage.danmakuAreaRatio * 100).toInt()}% ›"
 
         val tracks = currentStreamInfo?.audioTracks.orEmpty()
         if (tracks.size > 1) {
@@ -1163,7 +1182,7 @@ class PlayerActivity : AppCompatActivity() {
             binding.btnPlayerAudioTrack.visibility = View.VISIBLE
         }
         binding.btnPlayerChapter.visibility = if (chapters.isNotEmpty()) View.VISIBLE else View.GONE
-        if (chapters.isNotEmpty()) binding.btnPlayerChapter.text = "视频章节跳转 (${chapters.size}节)"
+        if (chapters.isNotEmpty()) binding.btnPlayerChapter.text = "章节 (${chapters.size})"
 
         // Sync bottom progress-bar icon-first quick pills
         val shortQuality = when {
@@ -1574,10 +1593,14 @@ class PlayerActivity : AppCompatActivity() {
                     } else {
                         binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
                         setCtrlQuickBarFocusable(true)
-                        if (isTvChannelMode && binding.btnCtrlNextChannel.visibility == View.VISIBLE) {
-                            binding.btnCtrlNextChannel.requestFocus()
-                        } else {
-                            binding.btnCtrlQuality.requestFocus()
+                        val remembered = if (lastFocusedCtrlBtnId != View.NO_ID) {
+                            binding.layoutCtrlQuickBar.findViewById<View>(lastFocusedCtrlBtnId)
+                                ?.takeIf { it.visibility == View.VISIBLE }
+                        } else null
+                        when {
+                            remembered != null -> remembered.requestFocus()
+                            isTvChannelMode && binding.btnCtrlNextChannel.visibility == View.VISIBLE -> binding.btnCtrlNextChannel.requestFocus()
+                            else -> binding.btnCtrlQuality.requestFocus()
                         }
                     }
                 } else {

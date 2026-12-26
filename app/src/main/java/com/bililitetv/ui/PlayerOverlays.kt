@@ -7,6 +7,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import coil.load
+import com.bililitetv.BiliApp
 import com.bililitetv.R
 import com.bililitetv.model.CommentItem
 import com.bililitetv.model.VideoItem
@@ -165,7 +166,7 @@ internal fun PlayerActivity.setCtrlQuickBarFocusable(focusable: Boolean) {
         if (isFocusInCtrlQuickBar()) {
             currentFocus?.clearFocus()
         }
-        binding.tvCtrlFocusHint.visibility = View.GONE
+        binding.tvCtrlFocusHint.visibility = View.INVISIBLE
         binding.layoutCtrlQuickBar.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
     }
 }
@@ -398,10 +399,10 @@ internal fun PlayerActivity.refreshRelatedShelfContent() {
     binding.btnShelfTabRelated.isSelected = shelfTabMode == 0
     binding.btnShelfTabEpisodes.isSelected = shelfTabMode == 1
     binding.btnShelfTabUpVideos.isSelected = shelfTabMode == 2
-    when {
+    val targetList: List<VideoItem> = when {
         shelfTabMode == 1 && cids.size > 1 -> {
             val cover = currentCoverUrl
-            val epItems = cids.mapIndexed { idx, cidVal ->
+            cids.mapIndexed { idx, cidVal ->
                 val prefix = if (idx == currentPartIndex) "播放中 · " else "P${idx + 1} · "
                 VideoItem(
                     bvid = bvids.getOrNull(idx) ?: bvid,
@@ -414,23 +415,26 @@ internal fun PlayerActivity.refreshRelatedShelfContent() {
                     viewCount = 0L
                 )
             }
-            miniRelatedAdapter.submit(epItems)
         }
-        shelfTabMode == 2 -> {
-            miniRelatedAdapter.submit(upMoreVideos)
-        }
+        shelfTabMode == 2 -> upMoreVideos
         else -> {
             if (isTvChannelMode) {
                 val (win, curIdx) = BiliApp.tvChannelFeed.snapshotWindow()
                 val tagged = win.mapIndexed { idx, item ->
                     if (idx == curIdx) item.copy(title = "播放中 · ${item.title}") else item
                 }
-                miniRelatedAdapter.submit(tagged.ifEmpty { relatedVideos })
+                tagged.ifEmpty { relatedVideos }
             } else {
-                miniRelatedAdapter.submit(relatedVideos)
+                relatedVideos
             }
         }
     }
+    val renderKey = "$bvid|$shelfTabMode|$currentPartIndex|${targetList.size}|${targetList.firstOrNull()?.bvid.orEmpty()}"
+    if (renderKey == lastShelfRenderKey && miniRelatedAdapter.itemCount == targetList.size) {
+        return
+    }
+    lastShelfRenderKey = renderKey
+    miniRelatedAdapter.submit(targetList)
 }
 
 @OptIn(UnstableApi::class)

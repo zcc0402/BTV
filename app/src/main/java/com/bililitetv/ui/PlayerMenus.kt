@@ -113,10 +113,22 @@ internal fun PlayerActivity.switchQualityInPlace(targetQn: Int) {
 }
 
 internal fun PlayerActivity.showSpeedPicker() {
+    val anchor = if (isCustomControllerVisible() && binding.btnCtrlSpeed.visibility == View.VISIBLE) {
+        binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
+        binding.btnCtrlSpeed
+    } else null
     TvDarkModal.showSpeedCapsule(
         context = this,
         speeds = speedSteps.toList(),
-        initialSelectedIndex = speedIndex
+        initialSelectedIndex = speedIndex,
+        anchorView = anchor,
+        onDismiss = {
+            if (anchor != null && isCustomControllerVisible()) {
+                setCtrlQuickBarFocusable(true)
+                binding.btnCtrlSpeed.requestFocus()
+                showCustomController()
+            }
+        }
     ) { which ->
         speedIndex = which
         val speed = speedSteps[speedIndex]

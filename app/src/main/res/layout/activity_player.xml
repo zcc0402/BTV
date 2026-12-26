@@ -100,7 +100,11 @@
             android:ellipsize="end"
             android:maxEms="26"
             android:maxLines="1"
-            android:textColor="@color/tv_text_primary"
+            android:shadowColor="#E6000000"
+            android:shadowDx="0"
+            android:shadowDy="1.5"
+            android:shadowRadius="4"
+            android:textColor="#FFFFFFFF"
             android:textSize="17sp"
             android:textStyle="bold" />
 
@@ -115,8 +119,12 @@
                 android:id="@+id/tvPlayerMeta"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:textColor="@color/tv_text_secondary"
-                android:textSize="12sp" />
+                android:shadowColor="#E6000000"
+                android:shadowDx="0"
+                android:shadowDy="1.5"
+                android:shadowRadius="4"
+                android:textColor="#EBFFFFFF"
+                android:textSize="12.5sp" />
 
             <TextClock
                 android:id="@+id/tvPlayerClock"
@@ -126,8 +134,12 @@
                 android:fontFamily="monospace"
                 android:format12Hour="HH:mm"
                 android:format24Hour="HH:mm"
-                android:textColor="@color/tv_text_primary"
-                android:textSize="12sp"
+                android:shadowColor="#E6000000"
+                android:shadowDx="0"
+                android:shadowDy="1.5"
+                android:shadowRadius="4"
+                android:textColor="#FFFFFFFF"
+                android:textSize="12.5sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -136,8 +148,12 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
                 android:fontFamily="monospace"
-                android:textColor="@color/tv_text_secondary"
-                android:textSize="12sp"
+                android:shadowColor="#E6000000"
+                android:shadowDx="0"
+                android:shadowDy="1.5"
+                android:shadowRadius="4"
+                android:textColor="#EBFFFFFF"
+                android:textSize="12.5sp"
                 android:visibility="gone" />
         </LinearLayout>
     </LinearLayout>
@@ -271,22 +287,35 @@
                 android:textSize="13sp" />
         </LinearLayout>
 
-        <LinearLayout
+        <FrameLayout
+            android:id="@+id/layoutCtrlHintAnchor"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:layout_height="24dp"
+            android:layout_marginTop="4dp"
+            android:clipChildren="false">
 
             <TextView
                 android:id="@+id/tvCtrlFocusHint"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="12dp"
-                android:textColor="@color/tv_pink"
-                android:textSize="12sp"
+                android:layout_gravity="bottom|start"
+                android:background="@drawable/toast_pill_bg"
+                android:paddingStart="10dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="2dp"
+                android:textColor="@color/tv_text_primary"
+                android:textSize="11.5sp"
                 android:textStyle="bold"
-                android:visibility="gone" />
+                android:visibility="invisible" />
+        </FrameLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
             <TextView
                 android:id="@+id/tvCtrlOnline"
@@ -559,7 +588,7 @@
     <!-- Streamlined Single-Layer Right-Side Settings Drawer (Direct Left/Right Adjustment) -->
     <LinearLayout
         android:id="@+id/layoutQuickMenu"
-        android:layout_width="360dp"
+        android:layout_width="304dp"
         android:layout_height="match_parent"
         android:layout_gravity="end"
         android:layout_marginTop="16dp"
@@ -624,7 +653,7 @@
                     android:gravity="center_vertical|start"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
-                    android:text="画面比例  ‹ 原始比例 ›"
+                    android:text="画面  ‹ 原始 ›"
                     android:textAllCaps="false"
                     android:textColor="@color/setting_row_text_color"
                     android:textSize="13sp" />
@@ -639,7 +668,7 @@
                     android:gravity="center_vertical|start"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
-                    android:text="音量增强  ‹ 关 ›"
+                    android:text="音量  ‹ 关 ›"
                     android:textAllCaps="false"
                     android:textColor="@color/setting_row_text_color"
                     android:textSize="13sp" />
@@ -654,7 +683,7 @@
                     android:gravity="center_vertical|start"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
-                    android:text="播完行为  ‹ 自动连播 ›"
+                    android:text="播完  ‹ 连播 ›"
                     android:textAllCaps="false"
                     android:textColor="@color/setting_row_text_color"
                     android:textSize="13sp" />
@@ -669,7 +698,7 @@
                     android:gravity="center_vertical|start"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
-                    android:text="睡眠定时  ‹ 关闭 ›"
+                    android:text="定时  ‹ 关 ›"
                     android:textAllCaps="false"
                     android:textColor="@color/setting_row_text_color"
                     android:textSize="13sp" />
@@ -693,7 +722,7 @@
                     android:gravity="center_vertical|start"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
-                    android:text="弹幕字号  ‹ 20sp ›"
+                    android:text="字号  ‹ 20sp ›"
                     android:textAllCaps="false"
                     android:textColor="@color/setting_row_text_color"
                     android:textSize="13sp" />
@@ -708,7 +737,7 @@
                     android:gravity="center_vertical|start"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
-                    android:text="不透明度  ‹ 85% ›"
+                    android:text="透明  ‹ 85% ›"
                     android:textAllCaps="false"
                     android:textColor="@color/setting_row_text_color"
                     android:textSize="13sp" />
@@ -723,7 +752,7 @@
                     android:gravity="center_vertical|start"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
-                    android:text="显示区域  ‹ 50% ›"
+                    android:text="区域  ‹ 50% ›"
                     android:textAllCaps="false"
                     android:textColor="@color/setting_row_text_color"
                     android:textSize="13sp" />
@@ -738,7 +767,7 @@
                     android:gravity="center_vertical|start"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
-                    android:text="更多弹幕与屏蔽设置…"
+                    android:text="弹幕屏蔽…"
                     android:textAllCaps="false"
                     android:textColor="@color/setting_row_text_color"
                     android:textSize="12.5sp" />
@@ -777,7 +806,7 @@
                     android:gravity="center_vertical|start"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
-                    android:text="视频章节跳转"
+                    android:text="视频章节"
                     android:textAllCaps="false"
                     android:textColor="@color/setting_row_text_color"
                     android:textSize="13sp"
@@ -840,7 +869,7 @@
                         android:maxLines="1"
                         android:paddingStart="10dp"
                         android:paddingEnd="10dp"
-                        android:text="线路与参数"
+                        android:text="线路/参数"
                         android:textAllCaps="false"
                         android:textColor="@color/setting_row_text_color"
                         android:textSize="13sp" />
@@ -936,7 +965,7 @@
     <LinearLayout
         android:id="@+id/layoutRelatedShelf"
         android:layout_width="match_parent"
-        android:layout_height="390dp"
+        android:layout_height="256dp"
         android:layout_gravity="bottom"
         android:background="@drawable/hero_scrim_bottom"
         android:orientation="vertical"
