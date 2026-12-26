@@ -1,50 +1,18 @@
 package com.bililitetv.network
 
-import com.bililitetv.data.AuthStorage
-import com.bililitetv.util.CodecHelper
-import com.bililitetv.model.AuthExpiredException
-import com.bililitetv.model.BangumiEpisode
 import com.bililitetv.model.LiveAreaTab
 import com.bililitetv.model.LiveDanmuInfo
-import com.bililitetv.model.VideoshotMeta
-import com.bililitetv.model.CommentImage
-import com.bililitetv.model.ArticleBlock
-import com.bililitetv.model.ArticleDetail
-import com.bililitetv.model.BiliRiskControlException
-import com.bililitetv.model.CookieHealthStatus
-import com.bililitetv.model.UpLiveStatus
-import com.bililitetv.model.VideoInteractState
-import com.bililitetv.model.CommentItem
-import com.bililitetv.model.CommentPageResult
-import com.bililitetv.model.DanmakuItem
-import com.bililitetv.model.DynamicFeedResult
-import com.bililitetv.model.FavFolder
-import com.bililitetv.model.HistoryFeedResult
-import com.bililitetv.model.PlayStreamInfo
-import com.bililitetv.model.QrCodeData
-import com.bililitetv.model.QrPollResult
-import com.bililitetv.model.QrPollState
-import com.bililitetv.model.SavedAccount
-import com.bililitetv.model.VideoDetail
-import com.bililitetv.model.VideoItem
-import com.bililitetv.model.VideoPage
 import com.bililitetv.model.LiveStreamInfo
-import com.bililitetv.model.PlayerMeta
-import com.bililitetv.model.VideoChapter
-import com.bililitetv.model.SubtitleTrack
+import com.bililitetv.model.UpLiveStatus
+import com.bililitetv.model.VideoItem
+import com.bililitetv.util.CrashLogger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
-import org.xmlpull.v1.XmlPullParser
-import org.xmlpull.v1.XmlPullParserFactory
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.io.StringReader
-import java.net.URLDecoder
-import java.net.URLEncoder
-import java.util.zip.GZIPInputStream
-import java.util.zip.Inflater
-
 
 /**
  * Live room discovery, play info, offline detection, and live danmaku info APIs.
@@ -55,7 +23,7 @@ class BiliLiveApi(private val core: BiliApiCore) {
         val DEFAULT_AREA_TABS: List<LiveAreaTab> = listOf(
             LiveAreaTab(parentAreaId = 0, name = "热门直播", followedOnly = false, sortType = "online"),
             LiveAreaTab(parentAreaId = -1, name = "关注直播", followedOnly = true, sortType = "online"),
-            LiveAreaTab(parentAreaId = 0, name = "全部直播", followedOnly = false, sortType = "live_time"),
+            LiveAreaTab(parentAreaId = 0, name = "全部直播", followedOnly = false, sortType = "livetime"),
             LiveAreaTab(parentAreaId = 2, name = "网游"),
             LiveAreaTab(parentAreaId = 3, name = "手游"),
             LiveAreaTab(parentAreaId = 6, name = "单机游戏"),
@@ -72,7 +40,7 @@ class BiliLiveApi(private val core: BiliApiCore) {
         val base = listOf(
             LiveAreaTab(parentAreaId = 0, name = "热门直播", followedOnly = false, sortType = "online"),
             LiveAreaTab(parentAreaId = -1, name = "关注直播", followedOnly = true, sortType = "online"),
-            LiveAreaTab(parentAreaId = 0, name = "全部直播", followedOnly = false, sortType = "live_time")
+            LiveAreaTab(parentAreaId = 0, name = "全部直播", followedOnly = false, sortType = "livetime")
         )
         runCatching {
             val url = "https://api.live.bilibili.com/xlive/web-interface/v1/index/getWebAreaList?source_id=2"
@@ -105,72 +73,206 @@ class BiliLiveApi(private val core: BiliApiCore) {
                 return@withContext parseLiveListUrl(url, followedOnly = true)
             }
             val safeAreaId = parentAreaId.coerceAtLeast(0)
-            val safeSort = sortType.ifBlank { "online" }
-            val signedQuery = runCatching {
+            // Bilibili room/v3/Area/getRoomList uses "online" or "livetime" (without underscore)
+            val normalizedSort = when (sortType.lowercase()) {
+                "live_time", "livetime" -> "livetime"
+                "online" -> "online"
+                else -> "online"
+            }
+
+            // Tier 1: Classic room/v3/Area/getRoomList (no WBI required, supports parent_area_id=0 & all areas)
+            val v3Candidates = buildList<String> {
+                add(
+                    "https://api.live.bilibili.com/room/v3/Area/getRoomList" +
+                        "?platform=web&parent_area_id=$safeAreaId&cate_id=0&area_id=0" +
+                        "&sort_type=$normalizedSort&page=$page&page_size=24"
+                )
+                if (normalizedSort == "livetime") {
+                    add(
+                        "https://api.live.bilibili.com/room/v3/Area/getRoomList" +
+                            "?platform=web&parent_area_id=$safeAreaId&cate_id=0&area_id=0" +
+                            "&sort_type=&page=$page&page_size=24"
+                    )
+                }
+            }
+            for (u in v3Candidates) {
+                val list = runCatching { parseLiveListUrl(u, followedOnly = false) }.getOrDefault(emptyList())
+                if (list.isNotEmpty()) return@withContext list
+            }
+
+            // Tier 2: WBI-signed second/getList with web_location=444.43
+            val signedSecondQuery = runCatching {
                 core.wbiSigner.signParams(
                     mapOf(
                         "platform" to "web",
                         "parent_area_id" to safeAreaId.toString(),
                         "area_id" to "0",
-                        "sort_type" to safeSort,
-                        "page" to page.toString()
+                        "sort_type" to normalizedSort,
+                        "page" to page.toString(),
+                        "web_location" to "444.43"
                     )
                 )
             }.getOrNull()
-            val candidates = buildList<String> {
-                if (!signedQuery.isNullOrBlank()) {
-                    add("https://api.live.bilibili.com/xlive/web-interface/v1/second/getList?$signedQuery")
-                }
-                add("https://api.live.bilibili.com/xlive/web-interface/v1/second/getList?platform=web&parent_area_id=$safeAreaId&area_id=0&sort_type=$safeSort&page=$page")
-                if (safeAreaId == 0) {
-                    add("https://api.live.bilibili.com/xlive/web-interface/v1/second/getUserRecommend?platform=web&page_size=20&page=$page")
-                    add("https://api.live.bilibili.com/xlive/web-interface/v1/second/getList?platform=web&parent_area_id=2&area_id=0&sort_type=online&page=$page")
-                    add("https://api.live.bilibili.com/xlive/web-interface/v1/second/getList?platform=web&parent_area_id=1&area_id=0&sort_type=online&page=$page")
-                } else {
-                    add("https://api.live.bilibili.com/xlive/web-interface/v1/second/getList?platform=web&parent_area_id=$safeAreaId&area_id=0&page=$page")
-                }
-            }
-            for (u in candidates) {
-                val list = runCatching { parseLiveListUrl(u, followedOnly = false) }.getOrDefault(emptyList())
+            if (!signedSecondQuery.isNullOrBlank()) {
+                val list = runCatching {
+                    parseLiveListUrl(
+                        "https://api.live.bilibili.com/xlive/web-interface/v1/second/getList?$signedSecondQuery",
+                        followedOnly = false
+                    )
+                }.getOrDefault(emptyList())
                 if (list.isNotEmpty()) return@withContext list
             }
+
+            // Tier 3 (for 热门直播 / 全部直播 parent_area_id == 0):
+            // Try WBI-signed getUserRecommend + Live homepage index/getList + multi-area aggregation
+            if (safeAreaId == 0) {
+                val signedRecQuery = runCatching {
+                    core.wbiSigner.signParams(
+                        mapOf(
+                            "platform" to "web",
+                            "page_size" to "24",
+                            "page" to page.toString(),
+                            "web_location" to "444.43"
+                        )
+                    )
+                }.getOrNull()
+                if (!signedRecQuery.isNullOrBlank()) {
+                    val recList = runCatching {
+                        parseLiveListUrl(
+                            "https://api.live.bilibili.com/xlive/web-interface/v1/second/getUserRecommend?$signedRecQuery",
+                            followedOnly = false
+                        )
+                    }.getOrDefault(emptyList())
+                    if (recList.isNotEmpty()) return@withContext recList
+                }
+
+                if (page == 1) {
+                    val indexList = runCatching { fetchLiveIndexHotRooms() }.getOrDefault(emptyList())
+                    if (indexList.isNotEmpty()) {
+                        return@withContext if (normalizedSort == "online") {
+                            indexList.sortedByDescending { it.viewCount }
+                        } else {
+                            indexList
+                        }
+                    }
+                }
+
+                // Final guaranteed fallback: concurrently aggregate top live partitions
+                val aggregated = aggregatePopularAreas(page = page, sortByOnline = normalizedSort == "online")
+                if (aggregated.isNotEmpty()) return@withContext aggregated
+            } else {
+                // Unsigned fallback for specific area
+                val fallback = runCatching {
+                    parseLiveListUrl(
+                        "https://api.live.bilibili.com/xlive/web-interface/v1/second/getList" +
+                            "?platform=web&parent_area_id=$safeAreaId&area_id=0&page=$page",
+                        followedOnly = false
+                    )
+                }.getOrDefault(emptyList())
+                if (fallback.isNotEmpty()) return@withContext fallback
+            }
+
             emptyList()
         }
 
-    private fun parseLiveListUrl(url: String, followedOnly: Boolean): List<VideoItem> {
+    private suspend fun aggregatePopularAreas(page: Int, sortByOnline: Boolean): List<VideoItem> = coroutineScope {
+        val topAreaIds = listOf(2, 3, 6, 1, 9) // 网游, 手游, 单机, 娱乐, 虚拟主播
+        val results = topAreaIds.map { areaId ->
+            async(Dispatchers.IO) {
+                val url = "https://api.live.bilibili.com/room/v3/Area/getRoomList" +
+                    "?platform=web&parent_area_id=$areaId&cate_id=0&area_id=0" +
+                    "&sort_type=${if (sortByOnline) "online" else "livetime"}&page=$page&page_size=8"
+                runCatching { parseLiveListUrl(url, followedOnly = false) }.getOrDefault(emptyList())
+            }
+        }.awaitAll()
+
+        val seen = HashSet<Long>()
+        val merged = mutableListOf<VideoItem>()
+        if (sortByOnline) {
+            results.flatten().sortedByDescending { it.viewCount }.forEach { item ->
+                if (seen.add(item.roomId)) merged.add(item)
+            }
+        } else {
+            // Interleave across partitions for variety in "全部直播"
+            val maxLen = results.maxOfOrNull { it.size } ?: 0
+            for (idx in 0 until maxLen) {
+                for (bucket in results) {
+                    val item = bucket.getOrNull(idx) ?: continue
+                    if (seen.add(item.roomId)) merged.add(item)
+                }
+            }
+        }
+        merged.take(24)
+    }
+
+    private fun fetchLiveIndexHotRooms(): List<VideoItem> {
+        val url = "https://api.live.bilibili.com/xlive/web-interface/v1/index/getList?platform=web"
         core.httpClient.get(url).use { resp ->
             val root = JSONObject(resp.body?.string().orEmpty())
             val data = root.optJSONObject("data") ?: return emptyList()
-            val arr = data.optJSONArray("list") ?: return emptyList()
+            val roomModules = data.optJSONArray("room_list") ?: return emptyList()
+            val seen = HashSet<Long>()
             val out = mutableListOf<VideoItem>()
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                if (followedOnly && obj.optInt("live_status", 1) != 1) continue
-                val roomId = obj.optLong("roomid", 0L).takeIf { it > 0L }
-                    ?: obj.optLong("room_id", 0L)
-                if (roomId <= 0L) continue
-                val cover = obj.optString("cover")
-                    .ifBlank { obj.optString("user_cover") }
-                    .ifBlank { obj.optString("system_cover") }
-                    .ifBlank { obj.optString("face") }
-                out.add(
-                    VideoItem(
-                        bvid = "LIVE_$roomId",
-                        aid = 0L,
-                        cid = 0L,
-                        title = "[直播] ${obj.optString("title")}",
-                        coverUrl = core.normalizeUrl(cover),
-                        author = obj.optString("uname"),
-                        durationSec = 0,
-                        viewCount = obj.optLong("online", 0L),
-                        roomId = roomId,
-                        upMid = obj.optLong("uid", 0L),
-                        avatarUrl = core.normalizeUrl(obj.optString("face"))
-                    )
-                )
+            for (m in 0 until roomModules.length()) {
+                val mod = roomModules.optJSONObject(m) ?: continue
+                val arr = mod.optJSONArray("list") ?: continue
+                parseLiveRoomArray(arr, followedOnly = false).forEach { item ->
+                    if (seen.add(item.roomId)) out.add(item)
+                }
             }
             return out
         }
+    }
+
+    private fun parseLiveListUrl(url: String, followedOnly: Boolean): List<VideoItem> {
+        core.httpClient.get(url).use { resp ->
+            val bodyStr = resp.body?.string().orEmpty()
+            if (bodyStr.isBlank()) return emptyList()
+            val root = JSONObject(bodyStr)
+            val code = root.optInt("code", 0)
+            if (code != 0) {
+                CrashLogger.logError("LIVE", "Live API code=$code msg=${root.optString("message")} url=${url.substringBefore("?")}")
+                return emptyList()
+            }
+            val data = root.optJSONObject("data") ?: return emptyList()
+            val arr = data.optJSONArray("list") ?: return emptyList()
+            return parseLiveRoomArray(arr, followedOnly)
+        }
+    }
+
+    private fun parseLiveRoomArray(arr: JSONArray, followedOnly: Boolean): List<VideoItem> {
+        val out = mutableListOf<VideoItem>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            if (followedOnly && obj.optInt("live_status", 1) != 1) continue
+            val roomId = obj.optLong("roomid", 0L).takeIf { it > 0L }
+                ?: obj.optLong("room_id", 0L)
+            if (roomId <= 0L) continue
+            val cover = obj.optString("cover")
+                .ifBlank { obj.optString("user_cover") }
+                .ifBlank { obj.optString("system_cover") }
+                .ifBlank { obj.optString("keyframe") }
+                .ifBlank { obj.optString("face") }
+            val areaName = obj.optString("area_name")
+                .ifBlank { obj.optString("area_v2_name") }
+            out.add(
+                VideoItem(
+                    bvid = "LIVE_$roomId",
+                    aid = 0L,
+                    cid = 0L,
+                    title = "[直播] ${obj.optString("title")}",
+                    coverUrl = core.normalizeUrl(cover),
+                    author = obj.optString("uname"),
+                    durationSec = 0,
+                    viewCount = obj.optLong("online", 0L),
+                    roomId = roomId,
+                    upMid = obj.optLong("uid", 0L),
+                    avatarUrl = core.normalizeUrl(obj.optString("face")),
+                    recommendReason = areaName
+                )
+            )
+        }
+        return out
     }
 
     suspend fun fetchLiveHlsUrl(roomId: Long): String = withContext(Dispatchers.IO) {
@@ -183,7 +285,6 @@ class BiliLiveApi(private val core: BiliApiCore) {
                 ?.optJSONObject("playurl")
                 ?.optJSONArray("stream") ?: throw IllegalStateException("未获取到直播流")
 
-            // Prefer http_hls protocol
             var fallbackUrl = ""
             for (i in 0 until streams.length()) {
                 val s = streams.optJSONObject(i) ?: continue
@@ -289,7 +390,6 @@ class BiliLiveApi(private val core: BiliApiCore) {
                         allUrls.add(fallback)
                     }
                 }
-                // Store collected lines in outer scope
                 collectedLines.addAll(allUrls)
             }
 

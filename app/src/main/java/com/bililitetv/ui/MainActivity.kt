@@ -4,35 +4,37 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
-import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
+import coil.imageLoader
+import coil.load
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.transform.CircleCropTransformation
 import com.bililitetv.BiliApp
 import com.bililitetv.data.AuthStorage
-import com.bililitetv.data.PartitionCatalog
 import com.bililitetv.databinding.ActivityMainBinding
 import com.bililitetv.model.AuthExpiredException
-import com.bililitetv.model.FavFolder
 import com.bililitetv.model.CommentLink
 import com.bililitetv.model.CommentLinkType
+import com.bililitetv.model.FavFolder
 import com.bililitetv.model.VideoItem
 import com.bililitetv.network.BiliApi
-import com.bililitetv.util.CrashLogger
 import com.bililitetv.util.AmbientBackdropHelper
 import com.bililitetv.util.FeedSnapshotStack
-import coil.load
-import coil.transform.CircleCropTransformation
 import com.bililitetv.util.ImageUrlOptimizer
-import com.bililitetv.util.UpdateManager
 import com.bililitetv.util.TabBoundaryHelper
-import kotlinx.coroutines.Job
+import com.bililitetv.util.UpdateManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -40,6 +42,9 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private var cachedRecommendItems: List<VideoItem> = emptyList()
+        private const val LIVE_CACHE_TTL_MS = 3L * 60_000L
+        private const val DEFAULT_CACHE_TTL_MS = 10L * 60_000L
+        private const val PREFETCH_COVER_LIMIT = 12
     }
 
     private enum class Section { RECOMMEND, DISCOVER, DYNAMIC, BANGUMI, LIVE, LIBRARY }
@@ -60,7 +65,7 @@ class MainActivity : AppCompatActivity() {
     private var liveSubIndex = 0
     private var liveAreaTabs: List<com.bililitetv.model.LiveAreaTab> = com.bililitetv.network.BiliLiveApi.DEFAULT_AREA_TABS
     private var liveAreasSynced = false
-    private var librarySubIndex = 0 // 0 = 历史, 1 = 稍后再看, 2+ = 收藏夹
+    private var librarySubIndex = 0 // 0 = 历史, 1 = 稍后再看, 2 = 我的关注, 3+ = 收藏夹
     private var favFolders: List<FavFolder> = emptyList()
 
     private var pageIndex = 1
@@ -71,8 +76,12 @@ class MainActivity : AppCompatActivity() {
     private var hasMore = true
     private var isOpeningBangumi = false
     private var loadJob: Job? = null
+    private var prefetchJob: Job? = null
+    private var silentRefreshJob: Job? = null
+    private var pendingTopTabRunnable: Runnable? = null
     private var lastBackPressMs = 0L
     private var recommendLastFocusedPos = 0
+
     private data class TabCacheEntry(
         val items: List<VideoItem>,
         val pageIndex: Int,
@@ -80,12 +89,22 @@ class MainActivity : AppCompatActivity() {
         val historyMax: Long,
         val historyViewAt: Long,
         val hasMore: Boolean,
-        var lastFocusedPos: Int = 0
+        var lastFocusedPos: Int = 0,
+        val cachedAtMs: Long = SystemClock.elapsedRealtime()
     )
 
     private val tabCache = HashMap<String, TabCacheEntry>()
     private var suppressCacheOnNextReload = false
     private var needsHistoryRefreshOnResume = false
+
+    private fun tabCacheKeyFor(section: Section, subIdx: Int = 0): String = when (section) {
+        Section.RECOMMEND -> "RECOMMEND"
+        Section.DISCOVER -> "DISCOVER_$subIdx"
+        Section.DYNAMIC -> "DYNAMIC_${dynamicTypeFilter}_$selectedDynamicUpMid"
+        Section.BANGUMI -> "BANGUMI_$subIdx"
+        Section.LIVE -> "LIVE_$subIdx"
+        Section.LIBRARY -> "LIBRARY_$subIdx"
+    }
 
     private fun currentTabCacheKey(): String = when (currentSection) {
         Section.RECOMMEND -> "RECOMMEND"
@@ -96,11 +115,14 @@ class MainActivity : AppCompatActivity() {
         Section.LIBRARY -> "LIBRARY_$librarySubIndex"
     }
 
+    private fun cacheTtlFor(section: Section): Long =
+        if (section == Section.LIVE) LIVE_CACHE_TTL_MS else DEFAULT_CACHE_TTL_MS
+
     private fun saveCurrentTabCache() {
         val items = adapter.currentItems()
         if (items.isEmpty()) return
         val key = currentTabCacheKey()
-        val existingFocus = tabCache[key]?.lastFocusedPos ?: 0
+        val existing = tabCache[key]
         tabCache[key] = TabCacheEntry(
             items = items,
             pageIndex = pageIndex,
@@ -108,9 +130,11 @@ class MainActivity : AppCompatActivity() {
             historyMax = historyMax,
             historyViewAt = historyViewAt,
             hasMore = hasMore,
-            lastFocusedPos = existingFocus
+            lastFocusedPos = existing?.lastFocusedPos ?: 0,
+            cachedAtMs = SystemClock.elapsedRealtime()
         )
     }
+
     private var pendingFocusContentAfterLoad = false
     private val recommendHistory = FeedSnapshotStack<VideoItem>(maxDepth = 10)
 
@@ -141,10 +165,12 @@ class MainActivity : AppCompatActivity() {
                 binding.rvFavFolders.visibility = View.GONE
                 binding.tvSectionHint.text = "推荐 · 菜单键刷新"
                 adapter.submitNewList(cachedRecommendItems)
+                prefetchCovers(cachedRecommendItems)
                 binding.rvVideos.post {
                     binding.rvVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
                         ?: binding.navRecommend.requestFocus()
                 }
+                scheduleNeighborTabPrefetch()
             } else {
                 binding.navRecommend.requestFocus()
                 selectSection(Section.RECOMMEND)
@@ -152,6 +178,169 @@ class MainActivity : AppCompatActivity() {
         }
         checkForUpdatesSilently(force = true)
         checkCookieHealthSilently()
+    }
+
+    /**
+     * Enqueues Coil image preloads matching VideoCardAdapter's exact size & RGB_565 config
+     * so covers hit memory/disk cache immediately when switching tabs or scrolling.
+     */
+    private fun prefetchCovers(items: List<VideoItem>, limit: Int = PREFETCH_COVER_LIMIT) {
+        if (isFinishing || isDestroyed || items.isEmpty()) return
+        val loader = applicationContext.imageLoader
+        items.take(limit).forEach { item ->
+            val cover = ImageUrlOptimizer.forCardCover(item.coverUrl)
+            if (cover.isNotBlank()) {
+                loader.enqueue(
+                    ImageRequest.Builder(applicationContext)
+                        .data(cover)
+                        .size(VideoCardAdapter.COVER_WIDTH, VideoCardAdapter.COVER_HEIGHT)
+                        .allowRgb565(true)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .build()
+                )
+            }
+        }
+    }
+
+    /**
+     * Silently warms adjacent top-level tabs and neighboring sub-partitions into tabCache
+     * plus their first 12 cover bitmaps so tab switching renders instant full-color covers.
+     */
+    private fun scheduleNeighborTabPrefetch() {
+        prefetchJob?.cancel()
+        val snapSection = currentSection
+        val snapDiscoverIdx = discoverSubIndex
+        val snapBangumiIdx = bangumiSubIndex
+        val snapLiveIdx = liveSubIndex
+        val snapLibraryIdx = librarySubIndex
+        val loggedIn = authStorage.isLoggedIn()
+
+        prefetchJob = lifecycleScope.launch(Dispatchers.IO) {
+            delay(350L)
+            val targets = mutableListOf<Pair<Section, Int>>()
+            when (snapSection) {
+                Section.RECOMMEND -> {
+                    targets.add(Section.DISCOVER to 0)
+                    targets.add(Section.LIVE to 0)
+                }
+                Section.DISCOVER -> {
+                    val maxIdx = authStorage.getEnabledDiscoverPartitions().size
+                    if (snapDiscoverIdx + 1 <= maxIdx) targets.add(Section.DISCOVER to (snapDiscoverIdx + 1))
+                    if (snapDiscoverIdx + 2 <= maxIdx) targets.add(Section.DISCOVER to (snapDiscoverIdx + 2))
+                    if (snapDiscoverIdx - 1 >= 0) targets.add(Section.DISCOVER to (snapDiscoverIdx - 1))
+                    if (loggedIn) targets.add(Section.DYNAMIC to 0) else targets.add(Section.BANGUMI to bangumiSubIndex)
+                }
+                Section.DYNAMIC -> {
+                    targets.add(Section.BANGUMI to bangumiSubIndex)
+                    targets.add(Section.LIVE to liveSubIndex)
+                }
+                Section.BANGUMI -> {
+                    for (next in listOf(snapBangumiIdx + 1, snapBangumiIdx - 1)) {
+                        if (next in 0..4 && (loggedIn || next >= 2)) {
+                            targets.add(Section.BANGUMI to next)
+                        }
+                    }
+                    targets.add(Section.LIVE to liveSubIndex)
+                }
+                Section.LIVE -> {
+                    val maxLive = liveAreaTabs.lastIndex
+                    for (next in listOf(snapLiveIdx + 1, snapLiveIdx + 2, snapLiveIdx - 1)) {
+                        if (next in 0..maxLive) {
+                            val tab = liveAreaTabs[next]
+                            if (!tab.followedOnly || loggedIn) {
+                                targets.add(Section.LIVE to next)
+                            }
+                        }
+                    }
+                }
+                Section.LIBRARY -> {
+                    if (loggedIn) {
+                        val maxLib = 2 + favFolders.size
+                        if (snapLibraryIdx + 1 <= maxLib) targets.add(Section.LIBRARY to (snapLibraryIdx + 1))
+                        if (snapLibraryIdx - 1 >= 0) targets.add(Section.LIBRARY to (snapLibraryIdx - 1))
+                    }
+                }
+            }
+
+            for ((sec, subIdx) in targets.distinct().take(3)) {
+                val key = tabCacheKeyFor(sec, subIdx)
+                val existing = tabCache[key]
+                val now = SystemClock.elapsedRealtime()
+                if (existing != null && existing.items.isNotEmpty() && now - existing.cachedAtMs < cacheTtlFor(sec)) {
+                    prefetchCovers(existing.items, limit = 8)
+                    continue
+                }
+                val fetched = runCatching { fetchFirstPageForPrefetch(sec, subIdx) }.getOrNull().orEmpty()
+                if (fetched.isNotEmpty()) {
+                    withContext(Dispatchers.Main) {
+                        if (!isFinishing && !isDestroyed && !tabCache.containsKey(key)) {
+                            tabCache[key] = TabCacheEntry(
+                                items = fetched,
+                                pageIndex = 1,
+                                dynamicOffset = "",
+                                historyMax = 0L,
+                                historyViewAt = 0L,
+                                hasMore = true,
+                                lastFocusedPos = 0,
+                                cachedAtMs = SystemClock.elapsedRealtime()
+                            )
+                        }
+                        prefetchCovers(fetched, limit = PREFETCH_COVER_LIMIT)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun fetchFirstPageForPrefetch(section: Section, subIdx: Int): List<VideoItem> = when (section) {
+        Section.DISCOVER -> {
+            if (subIdx == 0) {
+                biliApi.fetchPopular(page = 1)
+            } else {
+                val enabledParts = authStorage.getEnabledDiscoverPartitions()
+                val rid = enabledParts.getOrNull(subIdx - 1)?.rid ?: 1
+                biliApi.fetchPartitionVideos(rid, page = 1)
+            }
+        }
+        Section.DYNAMIC -> {
+            if (!authStorage.isLoggedIn()) emptyList()
+            else biliApi.fetchDynamicVideos(offset = "", hostMid = 0L, filterType = dynamicTypeFilter).items
+        }
+        Section.BANGUMI -> when (subIdx) {
+            0 -> if (authStorage.isLoggedIn()) biliApi.fetchFollowBangumi(page = 1, followType = 1) else emptyList()
+            1 -> if (authStorage.isLoggedIn()) biliApi.fetchFollowBangumi(page = 1, followType = 2) else emptyList()
+            2 -> biliApi.fetchPgcIndex(seasonType = 2, page = 1)
+            3 -> biliApi.fetchPgcIndex(seasonType = 5, page = 1)
+            else -> biliApi.fetchPgcIndex(seasonType = 3, page = 1)
+        }
+        Section.LIVE -> {
+            val tab = liveAreaTabs.getOrNull(subIdx)
+            if (tab?.followedOnly == true && !authStorage.isLoggedIn()) emptyList()
+            else biliApi.fetchLiveRooms(
+                followedOnly = tab?.followedOnly == true,
+                page = 1,
+                parentAreaId = tab?.parentAreaId ?: 0,
+                sortType = tab?.sortType ?: "online"
+            )
+        }
+        Section.LIBRARY -> {
+            if (!authStorage.isLoggedIn()) emptyList()
+            else when (subIdx) {
+                0 -> biliApi.fetchHistory(maxId = 0L, viewAt = 0L).items
+                1 -> biliApi.fetchToView()
+                2 -> biliApi.fetchFollowings(page = 1)
+                else -> {
+                    val folder = favFolders.getOrNull(subIdx - 3)
+                    when {
+                        folder == null -> emptyList()
+                        folder.isSeason -> biliApi.fetchFavSeasonVideos(folder.id, 1)
+                        else -> biliApi.fetchFavVideos(folder.id, 1)
+                    }
+                }
+            }
+        }
+        Section.RECOMMEND -> emptyList()
     }
 
     private fun checkCookieHealthSilently() {
@@ -169,7 +358,7 @@ class MainActivity : AppCompatActivity() {
     private fun checkForUpdatesSilently(force: Boolean = false) {
         if (!authStorage.autoCheckUpdateEnabled) return
         if (authStorage.githubRepo.isBlank()) return
-        val now = android.os.SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
         if (!force && lastAutoUpdateCheckMs > 0L && now - lastAutoUpdateCheckMs < 15L * 60_000L) return
         lastAutoUpdateCheckMs = now
         lifecycleScope.launch {
@@ -216,19 +405,22 @@ class MainActivity : AppCompatActivity() {
         }
         binding.rvVideos.layoutManager = gridLm
         binding.rvVideos.setHasFixedSize(true)
-        binding.rvVideos.setItemViewCacheSize(12)
+        binding.rvVideos.setItemViewCacheSize(16)
         binding.rvVideos.adapter = adapter
         (binding.rvVideos.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
         binding.btnMainRetry.setOnClickListener {
             if (requiresLoginForCurrentView() && !authStorage.isLoggedIn()) {
                 subScreenLauncher.launch(Intent(this, LoginActivity::class.java))
             } else {
+                suppressCacheOnNextReload = true
                 reloadCurrentSection()
             }
         }
         binding.btnUndoRefresh.setOnClickListener { undoRecommendRefresh() }
 
         subTabAdapter = ChipAdapter(selectOnFocus = true) { pos, _ ->
+            pendingFocusContentAfterLoad = false
+            saveCurrentTabCache()
             subTabAdapter.setSelected(pos)
             when (currentSection) {
                 Section.DISCOVER -> {
@@ -267,6 +459,11 @@ class MainActivity : AppCompatActivity() {
         (binding.rvFavFolders.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
     }
 
+    private fun cancelPendingTopTabSwitch() {
+        pendingTopTabRunnable?.let { binding.root.removeCallbacks(it) }
+        pendingTopTabRunnable = null
+    }
+
     private fun setupTopNav() {
         val sectionTabMap = mapOf(
             binding.navRecommend to Section.RECOMMEND,
@@ -276,7 +473,6 @@ class MainActivity : AppCompatActivity() {
             binding.navLive to Section.LIVE,
             binding.navLibrary to Section.LIBRARY
         )
-        var pendingTopTabRunnable: Runnable? = null
         listOf(
             binding.navTvMode, binding.navRecommend, binding.navDiscover,
             binding.navDynamic, binding.navBangumi, binding.navLive, binding.navLibrary,
@@ -294,12 +490,16 @@ class MainActivity : AppCompatActivity() {
                         else android.view.animation.DecelerateInterpolator(1.4f)
                     )
                     .start()
-                pendingTopTabRunnable?.let { binding.root.removeCallbacks(it) }
-                pendingTopTabRunnable = null
+                cancelPendingTopTabSwitch()
+                if (hasFocus && sectionTabMap[v] == null) {
+                    // User navigated to TvMode / Search / Settings / Account -> don't hijack focus when a background load finishes
+                    pendingFocusContentAfterLoad = false
+                }
                 val targetSection = sectionTabMap[v]
                 if (hasFocus && targetSection != null && currentSection != targetSection) {
                     val runnable = Runnable {
                         if (v.hasFocus() && currentSection != targetSection) {
+                            pendingFocusContentAfterLoad = false
                             selectSection(targetSection)
                         }
                     }
@@ -309,18 +509,20 @@ class MainActivity : AppCompatActivity() {
             }
         }
         binding.navRecommend.setOnClickListener {
+            cancelPendingTopTabSwitch()
+            pendingFocusContentAfterLoad = false
             if (currentSection == Section.RECOMMEND) quickRefreshRecommend() else selectSection(Section.RECOMMEND)
         }
-        binding.navTvMode.setOnClickListener { launchTvChannelMode() }
-        binding.navDiscover.setOnClickListener { selectSection(Section.DISCOVER) }
-        binding.navDynamic.setOnClickListener { selectSection(Section.DYNAMIC) }
-        binding.navBangumi.setOnClickListener { selectSection(Section.BANGUMI) }
-        binding.navLive.setOnClickListener { selectSection(Section.LIVE) }
-        binding.navLibrary.setOnClickListener { selectSection(Section.LIBRARY) }
+        binding.navTvMode.setOnClickListener { cancelPendingTopTabSwitch(); launchTvChannelMode() }
+        binding.navDiscover.setOnClickListener { cancelPendingTopTabSwitch(); pendingFocusContentAfterLoad = false; selectSection(Section.DISCOVER) }
+        binding.navDynamic.setOnClickListener { cancelPendingTopTabSwitch(); pendingFocusContentAfterLoad = false; selectSection(Section.DYNAMIC) }
+        binding.navBangumi.setOnClickListener { cancelPendingTopTabSwitch(); pendingFocusContentAfterLoad = false; selectSection(Section.BANGUMI) }
+        binding.navLive.setOnClickListener { cancelPendingTopTabSwitch(); pendingFocusContentAfterLoad = false; selectSection(Section.LIVE) }
+        binding.navLibrary.setOnClickListener { cancelPendingTopTabSwitch(); pendingFocusContentAfterLoad = false; selectSection(Section.LIBRARY) }
 
-        binding.navSearch.setOnClickListener { startActivity(Intent(this, SearchActivity::class.java)) }
-        binding.navSettings.setOnClickListener { subScreenLauncher.launch(Intent(this, SettingsActivity::class.java)) }
-        binding.navAccount.setOnClickListener { subScreenLauncher.launch(Intent(this, LoginActivity::class.java)) }
+        binding.navSearch.setOnClickListener { cancelPendingTopTabSwitch(); startActivity(Intent(this, SearchActivity::class.java)) }
+        binding.navSettings.setOnClickListener { cancelPendingTopTabSwitch(); subScreenLauncher.launch(Intent(this, SettingsActivity::class.java)) }
+        binding.navAccount.setOnClickListener { cancelPendingTopTabSwitch(); subScreenLauncher.launch(Intent(this, LoginActivity::class.java)) }
     }
 
     private fun updateAccountLabel() {
@@ -335,7 +537,7 @@ class MainActivity : AppCompatActivity() {
                 binding.ivMainAccountIcon.visibility = View.GONE
                 binding.ivMainUserAvatar.load(ImageUrlOptimizer.forAvatar(authStorage.userFace)) {
                     size(96, 96)
-                    crossfade(true)
+                    crossfade(false)
                     transformations(CircleCropTransformation())
                 }
             } else {
@@ -348,7 +550,7 @@ class MainActivity : AppCompatActivity() {
                         binding.ivMainAccountIcon.visibility = View.GONE
                         binding.ivMainUserAvatar.load(ImageUrlOptimizer.forAvatar(authStorage.userFace)) {
                             size(96, 96)
-                            crossfade(true)
+                            crossfade(false)
                             transformations(CircleCropTransformation())
                         }
                     }
@@ -369,8 +571,28 @@ class MainActivity : AppCompatActivity() {
         Section.LIBRARY -> binding.navLibrary
     }
 
+    private fun isFocusOnUtilityTopButton(): Boolean {
+        val f = currentFocus ?: return false
+        return f === binding.navTvMode || f === binding.navSearch || f === binding.navSettings || f === binding.navAccount
+    }
+
+    /**
+     * Submits updated chip labels without losing focus if the user is currently navigating inside rvFavFolders.
+     */
+    private fun submitSubTabsPreservingFocus(chips: List<String>, selectedIdx: Int) {
+        val wasFocusedInSubTabs = currentFocus != null && isDescendantOf(currentFocus!!, binding.rvFavFolders)
+        val safeIdx = selectedIdx.coerceIn(0, (chips.size - 1).coerceAtLeast(0))
+        subTabAdapter.submit(chips, safeIdx)
+        if (wasFocusedInSubTabs && chips.isNotEmpty()) {
+            binding.rvFavFolders.post {
+                binding.rvFavFolders.findViewHolderForAdapterPosition(safeIdx)?.itemView?.requestFocus()
+            }
+        }
+    }
+
     private fun selectSection(section: Section) {
         saveCurrentTabCache()
+        silentRefreshJob?.cancel()
         currentSection = section
         binding.navRecommend.isSelected = section == Section.RECOMMEND
         binding.navDiscover.isSelected = section == Section.DISCOVER
@@ -389,7 +611,8 @@ class MainActivity : AppCompatActivity() {
                 val enabledParts = authStorage.getEnabledDiscoverPartitions()
                 val chips = listOf("全站热门") + enabledParts.map { it.name }
                 discoverSubIndex = discoverSubIndex.coerceIn(0, chips.lastIndex)
-                subTabAdapter.submit(chips, discoverSubIndex)
+                submitSubTabsPreservingFocus(chips, discoverSubIndex)
+                binding.tvSectionHint.text = "发现 · 全站热门与自选分区"
             }
             Section.DYNAMIC -> {
                 selectedDynamicUpMid = 0L
@@ -400,7 +623,7 @@ class MainActivity : AppCompatActivity() {
                     else -> 0
                 }
                 binding.rvFavFolders.visibility = View.VISIBLE
-                subTabAdapter.submit(filterChips + dynamicUps.map { it.second }, initIdx)
+                submitSubTabsPreservingFocus(filterChips + dynamicUps.map { it.second }, initIdx)
                 binding.tvSectionHint.text = "关注动态 · 可筛选视频 / 图文 / UP 主"
                 lifecycleScope.launch {
                     val ups = biliApi.fetchDynamicPortalUps()
@@ -417,20 +640,20 @@ class MainActivity : AppCompatActivity() {
                             } else {
                                 (ups.indexOfFirst { it.first == selectedDynamicUpMid } + 3).coerceAtLeast(0)
                             }
-                            subTabAdapter.submit(filterChips + ups.map { it.second }, keepIdx)
+                            submitSubTabsPreservingFocus(filterChips + ups.map { it.second }, keepIdx)
                         }
                     }
                 }
             }
             Section.BANGUMI -> {
                 binding.rvFavFolders.visibility = View.VISIBLE
-                subTabAdapter.submit(listOf("我的追番", "我的追剧", "电影", "电视剧", "纪录片"), bangumiSubIndex)
+                submitSubTabsPreservingFocus(listOf("我的追番", "我的追剧", "电影", "电视剧", "纪录片"), bangumiSubIndex)
                 binding.tvSectionHint.text = "大会员电影 · 电视剧 · 纪录片 · 我的追番与追剧"
             }
             Section.LIVE -> {
                 binding.rvFavFolders.visibility = View.VISIBLE
                 liveSubIndex = liveSubIndex.coerceIn(0, liveAreaTabs.lastIndex)
-                subTabAdapter.submit(liveAreaTabs.map { it.name }, liveSubIndex)
+                submitSubTabsPreservingFocus(liveAreaTabs.map { it.name }, liveSubIndex)
                 binding.tvSectionHint.text = "实时弹幕直播 · 热门 · 关注 · 全部直播与全部分区"
                 if (!liveAreasSynced) {
                     liveAreasSynced = true
@@ -440,7 +663,7 @@ class MainActivity : AppCompatActivity() {
                         if (fetched.isNotEmpty() && currentSection == Section.LIVE) {
                             liveAreaTabs = fetched
                             liveSubIndex = liveSubIndex.coerceIn(0, liveAreaTabs.lastIndex)
-                            subTabAdapter.submit(liveAreaTabs.map { it.name }, liveSubIndex)
+                            submitSubTabsPreservingFocus(liveAreaTabs.map { it.name }, liveSubIndex)
                         }
                     }
                 }
@@ -466,33 +689,33 @@ class MainActivity : AppCompatActivity() {
         ) {
             loadJob?.cancel()
             isLoading = false
+            binding.layoutSkeleton.animate().cancel()
             binding.layoutSkeleton.visibility = View.GONE
             binding.layoutLoading.visibility = View.GONE
             binding.btnMainRetry.visibility = View.GONE
+            binding.rvVideos.animate().cancel()
+            binding.rvVideos.alpha = 1f
+            binding.rvVideos.visibility = View.VISIBLE
             adapter.submitNewList(cachedRecommendItems)
+            prefetchCovers(cachedRecommendItems)
             val targetPos = recommendLastFocusedPos.coerceIn(0, (cachedRecommendItems.size - 1).coerceAtLeast(0))
             binding.rvVideos.scrollToPosition(targetPos)
-            if (pendingFocusContentAfterLoad || !isFocusInTopBar()) {
+            if ((pendingFocusContentAfterLoad || !isFocusInTopBar()) && !isFocusOnUtilityTopButton()) {
                 pendingFocusContentAfterLoad = false
                 binding.rvVideos.post {
                     binding.rvVideos.findViewHolderForAdapterPosition(targetPos)?.itemView?.requestFocus()
                 }
             }
+            scheduleNeighborTabPrefetch()
             return
         }
         reloadCurrentSection()
     }
 
     private fun refreshLibraryChips() {
-        val wasFocusedInSubTabs = currentFocus != null && isDescendantOf(currentFocus!!, binding.rvFavFolders)
         val chips = listOf("历史记录", "稍后再看", "我的关注") + favFolders.map { "${it.title} (${it.mediaCount})" }
         librarySubIndex = librarySubIndex.coerceIn(0, chips.lastIndex)
-        subTabAdapter.submit(chips, librarySubIndex)
-        if (wasFocusedInSubTabs) {
-            binding.rvFavFolders.post {
-                binding.rvFavFolders.findViewHolderForAdapterPosition(librarySubIndex)?.itemView?.requestFocus()
-            }
-        }
+        submitSubTabsPreservingFocus(chips, librarySubIndex)
     }
 
     private fun isDescendantOf(child: View, ancestor: View): Boolean {
@@ -505,6 +728,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun reloadCurrentSection() {
+        silentRefreshJob?.cancel()
         val key = currentTabCacheKey()
         val cached = if (!suppressCacheOnNextReload) tabCache[key] else null
         suppressCacheOnNextReload = false
@@ -519,17 +743,27 @@ class MainActivity : AppCompatActivity() {
             binding.layoutSkeleton.animate().cancel()
             binding.layoutSkeleton.visibility = View.GONE
             binding.layoutLoading.visibility = View.GONE
+            binding.btnMainRetry.visibility = View.GONE
+            binding.rvVideos.animate().cancel()
+            binding.rvVideos.alpha = 1f
             binding.rvVideos.visibility = View.VISIBLE
             adapter.submitNewList(cached.items)
+            prefetchCovers(cached.items)
             val targetPos = cached.lastFocusedPos.coerceIn(0, cached.items.lastIndex)
             binding.rvVideos.scrollToPosition(targetPos)
-            if (pendingFocusContentAfterLoad) {
+            if (pendingFocusContentAfterLoad && !isFocusOnUtilityTopButton()) {
                 pendingFocusContentAfterLoad = false
                 binding.rvVideos.post {
                     binding.rvVideos.findViewHolderForAdapterPosition(targetPos)?.itemView?.requestFocus()
                         ?: getActiveNavView().requestFocus()
                 }
             }
+            // If cache is older than TTL, silently refresh in background without flashing skeleton
+            val ageMs = SystemClock.elapsedRealtime() - cached.cachedAtMs
+            if (ageMs > cacheTtlFor(currentSection) && currentSection != Section.RECOMMEND) {
+                silentRefreshCurrentTab(key)
+            }
+            scheduleNeighborTabPrefetch()
             return
         }
         pageIndex = 1
@@ -540,6 +774,28 @@ class MainActivity : AppCompatActivity() {
         isLoading = false
         hasMore = true
         fetchPage(reset = true)
+    }
+
+    private fun silentRefreshCurrentTab(expectedKey: String) {
+        val snapSection = currentSection
+        val snapSubIdx = when (snapSection) {
+            Section.DISCOVER -> discoverSubIndex
+            Section.BANGUMI -> bangumiSubIndex
+            Section.LIVE -> liveSubIndex
+            Section.LIBRARY -> librarySubIndex
+            else -> 0
+        }
+        silentRefreshJob?.cancel()
+        silentRefreshJob = lifecycleScope.launch {
+            val fresh = runCatching { fetchFirstPageForPrefetch(snapSection, snapSubIdx) }.getOrNull().orEmpty()
+            if (fresh.isNotEmpty() && currentTabCacheKey() == expectedKey && !isFinishing && !isDestroyed) {
+                prefetchCovers(fresh)
+                adapter.submitNewList(fresh)
+                pageIndex = 1
+                hasMore = true
+                saveCurrentTabCache()
+            }
+        }
     }
 
     private fun loadNextPage() {
@@ -563,7 +819,7 @@ class MainActivity : AppCompatActivity() {
             0 -> "登录后即可同步我的追番列表"
             else -> "登录后即可同步我的追剧列表"
         }
-        Section.LIVE -> "登录后即可查看已关注的直播间" 
+        Section.LIVE -> "登录后即可查看已关注的直播间"
         Section.LIBRARY -> when (librarySubIndex) {
             0 -> "登录后即可同步云端观看历史"
             1 -> "登录后即可查看稍后再看列表"
@@ -580,6 +836,8 @@ class MainActivity : AppCompatActivity() {
             hasMore = false
             binding.layoutSkeleton.animate().cancel()
             binding.layoutSkeleton.visibility = View.GONE
+            binding.rvVideos.animate().cancel()
+            binding.rvVideos.alpha = 1f
             adapter.submitNewList(emptyList())
             binding.rvVideos.visibility = View.VISIBLE
             binding.layoutLoading.visibility = View.VISIBLE
@@ -598,6 +856,7 @@ class MainActivity : AppCompatActivity() {
         }
         isLoading = true
         if (reset) {
+            binding.rvVideos.animate().cancel()
             binding.rvVideos.visibility = View.INVISIBLE
             binding.layoutSkeleton.visibility = View.VISIBLE
             binding.layoutSkeleton.alpha = 0.45f
@@ -673,19 +932,12 @@ class MainActivity : AppCompatActivity() {
             }.onSuccess { videos ->
                 binding.layoutSkeleton.animate().cancel()
                 binding.layoutSkeleton.visibility = View.GONE
-                if (reset) {
-                    binding.rvVideos.alpha = 0f
-                    binding.rvVideos.visibility = View.VISIBLE
-                    binding.rvVideos.animate()
-                        .alpha(1f)
-                        .setDuration(220L)
-                        .setInterpolator(android.view.animation.DecelerateInterpolator())
-                        .start()
-                } else {
-                    binding.rvVideos.visibility = View.VISIBLE
-                }
+                binding.rvVideos.animate().cancel()
+                binding.rvVideos.alpha = 1f
+                binding.rvVideos.visibility = View.VISIBLE
                 binding.layoutLoading.visibility = View.GONE
                 if (reset) {
+                    prefetchCovers(videos)
                     adapter.submitNewList(videos)
                     binding.rvVideos.scrollToPosition(0)
                     if (videos.isEmpty()) {
@@ -696,11 +948,11 @@ class MainActivity : AppCompatActivity() {
                         } else {
                             "暂无内容"
                         }
-                        if (pendingFocusContentAfterLoad) {
+                        if (pendingFocusContentAfterLoad && !isFocusOnUtilityTopButton()) {
                             pendingFocusContentAfterLoad = false
                             getActiveNavView().requestFocus()
                         }
-                    } else if (pendingFocusContentAfterLoad) {
+                    } else if (pendingFocusContentAfterLoad && !isFocusOnUtilityTopButton()) {
                         pendingFocusContentAfterLoad = false
                         binding.rvVideos.post {
                             binding.rvVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
@@ -709,6 +961,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 } else {
                     if (videos.isEmpty()) hasMore = false
+                    prefetchCovers(videos, limit = 8)
                     adapter.appendItems(videos)
                 }
                 saveCurrentTabCache()
@@ -721,10 +974,17 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
+                if (reset) scheduleNeighborTabPrefetch()
             }.onFailure { err ->
                 pendingFocusContentAfterLoad = false
                 binding.layoutSkeleton.animate().cancel()
                 binding.layoutSkeleton.visibility = View.GONE
+                binding.rvVideos.animate().cancel()
+                binding.rvVideos.alpha = 1f
+                if (reset) {
+                    // Clear stale cards from previous tab so they don't show behind the error overlay
+                    adapter.submitNewList(emptyList())
+                }
                 binding.rvVideos.visibility = View.VISIBLE
                 if (err is AuthExpiredException) {
                     binding.layoutLoading.visibility = View.VISIBLE
@@ -736,7 +996,7 @@ class MainActivity : AppCompatActivity() {
                     binding.pbMainLoading.visibility = View.GONE
                     binding.tvStatus.text = "加载失败: ${err.message}"
                     binding.btnMainRetry.visibility = View.VISIBLE
-                    binding.btnMainRetry.requestFocus()
+                    if (!isFocusInTopBar()) binding.btnMainRetry.requestFocus()
                 }
             }
             isLoading = false
@@ -1004,6 +1264,9 @@ class MainActivity : AppCompatActivity() {
         loadJob?.cancel()
         isLoading = false
         binding.layoutLoading.visibility = View.GONE
+        binding.rvVideos.animate().cancel()
+        binding.rvVideos.alpha = 1f
+        binding.rvVideos.visibility = View.VISIBLE
         adapter.submitNewList(prev)
         cachedRecommendItems = prev
         binding.rvVideos.scrollToPosition(0)
@@ -1049,7 +1312,7 @@ class MainActivity : AppCompatActivity() {
         binding.root.setBackgroundResource(authStorage.homeThemeDrawableRes())
         binding.tvMainClock.visibility = if (authStorage.showClockEnabled) View.VISIBLE else View.GONE
         val targetSpan = if (authStorage.largeFontModeEnabled) 3 else 4
-        val lm = binding.rvVideos.layoutManager as? androidx.recyclerview.widget.GridLayoutManager
+        val lm = binding.rvVideos.layoutManager as? GridLayoutManager
         if (lm != null && lm.spanCount != targetSpan) {
             lm.spanCount = targetSpan
             adapter.notifyDataSetChanged()
@@ -1067,7 +1330,7 @@ class MainActivity : AppCompatActivity() {
             val enabledParts = authStorage.getEnabledDiscoverPartitions()
             val chips = listOf("全站热门") + enabledParts.map { it.name }
             discoverSubIndex = discoverSubIndex.coerceIn(0, chips.lastIndex)
-            subTabAdapter.submit(chips, discoverSubIndex)
+            submitSubTabsPreservingFocus(chips, discoverSubIndex)
         }
         val d = resources.displayMetrics.density
         if (authStorage.overscanSafeMarginEnabled) {
@@ -1083,6 +1346,7 @@ class MainActivity : AppCompatActivity() {
         if (curIdx < 0) return false
         val nextIdx = curIdx + delta
         if (nextIdx !in browsable.indices) return false
+        cancelPendingTopTabSwitch()
         pendingFocusContentAfterLoad = true
         selectSection(browsable[nextIdx])
         if (tabCache[currentTabCacheKey()] == null) {
@@ -1106,7 +1370,6 @@ class MainActivity : AppCompatActivity() {
             val focused = currentFocus
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP -> {
-                    // Row 0 of video grid -> selected sub-tab chip (if visible) or currently active main Tab
                     val videoChild = findRecyclerChild(binding.rvVideos, focused)
                     if (videoChild != null) {
                         val pos = binding.rvVideos.getChildAdapterPosition(videoChild)
@@ -1125,14 +1388,12 @@ class MainActivity : AppCompatActivity() {
                             return true
                         }
                     }
-                    // Sub-tab chip bar -> always return to currently active main Tab
                     if (findRecyclerChild(binding.rvFavFolders, focused) != null) {
                         getActiveNavView().requestFocus()
                         return true
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    // Top bar -> sub-tab selected chip (if visible) or remembered grid card
                     if (isFocusInTopBar()) {
                         if (binding.rvFavFolders.visibility == View.VISIBLE && subTabAdapter.itemCount > 0) {
                             val sel = subTabAdapter.getSelectedPos().coerceIn(0, subTabAdapter.itemCount - 1)
@@ -1147,7 +1408,6 @@ class MainActivity : AppCompatActivity() {
                             return true
                         }
                     }
-                    // Sub-tab chip bar -> remembered grid card
                     if (findRecyclerChild(binding.rvFavFolders, focused) != null && adapter.itemCount > 0) {
                         focusCurrentGridRemembered()
                         return true
@@ -1157,11 +1417,9 @@ class MainActivity : AppCompatActivity() {
                     val isLeft = event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT
                     val isRight = event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
 
-                    // Clamp top bar horizontal edges
                     if (isLeft && focused === binding.navTvMode) return true
                     if (isRight && focused === binding.navAccount) return true
 
-                    // 1. Inside main video grid: Left on col 0 or Right on last col/item switches adjacent tab
                     val videoChild = findRecyclerChild(binding.rvVideos, focused)
                     if (videoChild != null) {
                         val pos = binding.rvVideos.getChildAdapterPosition(videoChild)
@@ -1173,7 +1431,6 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
 
-                    // 2. Inside horizontal sub-tab chip bar: Left on first chip or Right on last chip switches adjacent tab
                     val chipChild = findRecyclerChild(binding.rvFavFolders, focused)
                     if (chipChild != null) {
                         val pos = binding.rvFavFolders.getChildAdapterPosition(chipChild)
@@ -1184,7 +1441,6 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
 
-                    // 3. Empty/error state retry or undo button inside content area
                     if (focused === binding.btnMainRetry || focused === binding.btnUndoRefresh) {
                         val delta = if (isLeft) -1 else 1
                         if (event.repeatCount == 0) switchSectionByDelta(delta)
@@ -1268,6 +1524,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        cancelPendingTopTabSwitch()
+        prefetchJob?.cancel()
+        silentRefreshJob?.cancel()
         hoverPreviewJob?.cancel()
         hoverPreviewCache.evictAll()
         ambientBackdrop.release()
@@ -1298,7 +1557,7 @@ class MainActivity : AppCompatActivity() {
                         .url(sheetUrl)
                         .header("Referer", com.bililitetv.network.BiliHttpClient.REFERER)
                         .build()
-                    val bytes = com.bililitetv.BiliApp.httpClient.okHttpClient.newCall(req).execute().use { resp ->
+                    val bytes = BiliApp.httpClient.okHttpClient.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) null else resp.body?.bytes()
                     } ?: return@runCatching emptyList<Bitmap>()
                     if (bytes.isEmpty() || bytes.size > 4 * 1024 * 1024) return@runCatching emptyList<Bitmap>()

@@ -1,6 +1,8 @@
 package com.bililitetv.network
 
 import com.bililitetv.data.AuthStorage
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -14,14 +16,22 @@ class BiliHttpClient(private val authStorage: AuthStorage) {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
         const val REFERER = "https://www.bilibili.com/"
+        const val LIVE_REFERER = "https://live.bilibili.com/"
     }
 
     /**
-     * Shared base OkHttpClient providing a single ConnectionPool and Dispatcher across
-     * API calls, Coil image loading, SponsorBlock, and OTA updates.
+     * Shared base OkHttpClient providing a high-concurrency Dispatcher and ConnectionPool
+     * across API calls, Coil image loading, SponsorBlock, and OTA updates.
      */
     val sharedBaseClient: OkHttpClient = OkHttpClient.Builder()
         .dns(IpPreferenceDns(authStorage))
+        .dispatcher(
+            Dispatcher().apply {
+                maxRequests = 64
+                maxRequestsPerHost = 20
+            }
+        )
+        .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
@@ -32,13 +42,16 @@ class BiliHttpClient(private val authStorage: AuthStorage) {
             val original = chain.request()
             val host = original.url.host.lowercase()
             val isBiliHost = host == "bilibili.com" || host.endsWith(".bilibili.com")
+            val isLiveHost = host == "live.bilibili.com" || host.endsWith(".live.bilibili.com")
             val builder = original.newBuilder()
                 .header("User-Agent", USER_AGENT)
 
             if (isBiliHost) {
+                val referer = if (isLiveHost) LIVE_REFERER else REFERER
+                val origin = if (isLiveHost) "https://live.bilibili.com" else "https://www.bilibili.com"
                 builder
-                    .header("Referer", REFERER)
-                    .header("Origin", "https://www.bilibili.com")
+                    .header("Referer", referer)
+                    .header("Origin", origin)
                 val cookie = authStorage.buildCookieHeader()
                 if (cookie.isNotBlank()) {
                     builder.header("Cookie", cookie)

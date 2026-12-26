@@ -11,10 +11,14 @@ import android.view.ViewOutlineProvider
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
+import coil.request.CachePolicy
 import coil.transform.CircleCropTransformation
 import com.bililitetv.databinding.ItemVideoCardBinding
 import com.bililitetv.model.VideoItem
 import com.bililitetv.util.ImageUrlOptimizer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class VideoCardAdapter(
     private val onClick: (VideoItem) -> Unit,
@@ -26,9 +30,13 @@ class VideoCardAdapter(
 
     companion object {
         private const val PAYLOAD_WATCH_PROGRESS = "watch_progress"
-        // Harmonious low-saturation Morandi palette for rare endpoints without avatar URLs
+        const val COVER_WIDTH = 480
+        const val COVER_HEIGHT = 270
         private val FOCUS_INTERPOLATOR = android.view.animation.OvershootInterpolator(1.12f)
         private val BLUR_INTERPOLATOR = android.view.animation.DecelerateInterpolator(1.5f)
+        private val DATE_FMT = object : ThreadLocal<SimpleDateFormat>() {
+            override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+        }
         private val FALLBACK_AVATAR_COLORS = intArrayOf(
             Color.parseColor("#3A6EA5"),
             Color.parseColor("#4B8B7B"),
@@ -181,7 +189,8 @@ class VideoCardAdapter(
             binding.tvPreviewBadge.visibility = View.GONE
             if (wasActive && !restoreCoverUrl.isNullOrBlank()) {
                 binding.ivCover.load(ImageUrlOptimizer.forCardCover(restoreCoverUrl)) {
-                    size(480, 270)
+                    size(COVER_WIDTH, COVER_HEIGHT)
+                    allowRgb565(true)
                     crossfade(false)
                 }
             }
@@ -240,9 +249,9 @@ class VideoCardAdapter(
             binding.tvTitle.text = item.title
             val authorName = item.author.ifBlank { "哔哩哔哩" }
             val dateText = if (item.pubDateSec > 0L) {
-                " · " + java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date(item.pubDateSec * 1000L))
+                " · " + (DATE_FMT.get()?.format(Date(item.pubDateSec * 1000L)) ?: "")
             } else ""
-            binding.tvAuthor.text = "$authorName$dateText" 
+            binding.tvAuthor.text = "$authorName$dateText"
             binding.tvAvatarLetter.text = authorName.trim().firstOrNull()?.toString() ?: "B"
             val colorIdx = (authorName.hashCode() and 0x7fffffff) % FALLBACK_AVATAR_COLORS.size
             fallbackCircleDrawable.setColor(FALLBACK_AVATAR_COLORS[colorIdx])
@@ -254,7 +263,9 @@ class VideoCardAdapter(
                 binding.ivAvatar.visibility = View.VISIBLE
                 binding.ivAvatar.load(ImageUrlOptimizer.forAvatar(item.avatarUrl)) {
                     size(120, 120)
-                    crossfade(true)
+                    crossfade(false)
+                    memoryCachePolicy(CachePolicy.ENABLED)
+                    diskCachePolicy(CachePolicy.ENABLED)
                     transformations(CircleCropTransformation())
                     listener(
                         onSuccess = { _, _ -> binding.tvAvatarLetter.visibility = View.GONE },
@@ -282,8 +293,13 @@ class VideoCardAdapter(
 
             binding.ivCover.load(ImageUrlOptimizer.forCardCover(item.coverUrl)) {
                 placeholder(com.bililitetv.R.drawable.skeleton_card_bg)
-                size(480, 270)
-                crossfade(true)
+                error(com.bililitetv.R.drawable.skeleton_card_bg)
+                fallback(com.bililitetv.R.drawable.skeleton_card_bg)
+                size(COVER_WIDTH, COVER_HEIGHT)
+                allowRgb565(true)
+                memoryCachePolicy(CachePolicy.ENABLED)
+                diskCachePolicy(CachePolicy.ENABLED)
+                crossfade(false)
             }
             binding.root.setOnClickListener { onClick(item) }
             binding.root.setOnLongClickListener {
@@ -301,43 +317,43 @@ class VideoCardAdapter(
                     .setInterpolator(if (hasFocus) FOCUS_INTERPOLATOR else BLUR_INTERPOLATOR)
                     .start()
                 binding.thumbContainer.isActivated = hasFocus
-            val useLargeFont = com.bililitetv.BiliApp.authStorage.largeFontModeEnabled
-            resetTitlePresentation(useLargeFont)
-            if (hasFocus) {
-                val r = Runnable {
-                    val lay = binding.tvTitle.layout
-                    val truncated = lay != null && lay.lineCount >= 2 && lay.getEllipsisCount(lay.lineCount - 1) > 0
-                    if (!binding.root.hasFocus() || !truncated) return@Runnable
-                    val density = binding.root.resources.displayMetrics.density
-                    binding.tvTitle.isVerticalFadingEdgeEnabled = true
-                    binding.tvTitle.setFadingEdgeLength((8 * density).toInt())
-                    binding.tvTitle.ellipsize = null
-                    binding.tvTitle.maxLines = 6
-                    binding.tvTitle.post {
-                        if (!binding.root.hasFocus()) return@post
-                        val fullLay = binding.tvTitle.layout ?: return@post
-                        val visibleH = (binding.tvTitle.height - binding.tvTitle.paddingTop - binding.tvTitle.paddingBottom).coerceAtLeast(1)
-                        val maxScroll = (fullLay.height - visibleH).coerceAtLeast(0)
-                        if (maxScroll <= 2) return@post
-                        val scrollMs = (maxScroll * 36L).coerceIn(900L, 2600L)
-                        val down = android.animation.ObjectAnimator.ofInt(binding.tvTitle, "scrollY", 0, maxScroll).apply {
-                            duration = scrollMs
-                            interpolator = android.view.animation.LinearInterpolator()
-                        }
-                        val up = android.animation.ObjectAnimator.ofInt(binding.tvTitle, "scrollY", maxScroll, 0).apply {
-                            startDelay = 1200L
-                            duration = 420L
-                            interpolator = android.view.animation.DecelerateInterpolator()
-                        }
-                        titleScrollAnimator = android.animation.AnimatorSet().apply {
-                            playSequentially(down, up)
-                            start()
+                val useLargeFont = com.bililitetv.BiliApp.authStorage.largeFontModeEnabled
+                resetTitlePresentation(useLargeFont)
+                if (hasFocus) {
+                    val r = Runnable {
+                        val lay = binding.tvTitle.layout
+                        val truncated = lay != null && lay.lineCount >= 2 && lay.getEllipsisCount(lay.lineCount - 1) > 0
+                        if (!binding.root.hasFocus() || !truncated) return@Runnable
+                        val density = binding.root.resources.displayMetrics.density
+                        binding.tvTitle.isVerticalFadingEdgeEnabled = true
+                        binding.tvTitle.setFadingEdgeLength((8 * density).toInt())
+                        binding.tvTitle.ellipsize = null
+                        binding.tvTitle.maxLines = 6
+                        binding.tvTitle.post {
+                            if (!binding.root.hasFocus()) return@post
+                            val fullLay = binding.tvTitle.layout ?: return@post
+                            val visibleH = (binding.tvTitle.height - binding.tvTitle.paddingTop - binding.tvTitle.paddingBottom).coerceAtLeast(1)
+                            val maxScroll = (fullLay.height - visibleH).coerceAtLeast(0)
+                            if (maxScroll <= 2) return@post
+                            val scrollMs = (maxScroll * 36L).coerceIn(900L, 2600L)
+                            val down = android.animation.ObjectAnimator.ofInt(binding.tvTitle, "scrollY", 0, maxScroll).apply {
+                                duration = scrollMs
+                                interpolator = android.view.animation.LinearInterpolator()
+                            }
+                            val up = android.animation.ObjectAnimator.ofInt(binding.tvTitle, "scrollY", maxScroll, 0).apply {
+                                startDelay = 1200L
+                                duration = 420L
+                                interpolator = android.view.animation.DecelerateInterpolator()
+                            }
+                            titleScrollAnimator = android.animation.AnimatorSet().apply {
+                                playSequentially(down, up)
+                                start()
+                            }
                         }
                     }
+                    titleExpandRunnable = r
+                    binding.root.postDelayed(r, 650L)
                 }
-                titleExpandRunnable = r
-                binding.root.postDelayed(r, 650L)
-            }
                 if (hasFocus) {
                     onItemFocused(item)
                     startHoverPreview(item)

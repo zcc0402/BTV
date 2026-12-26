@@ -3,7 +3,6 @@ package com.bililitetv
 import android.app.Application
 import android.os.Handler
 import android.os.Looper
-import com.bililitetv.ui.TvToast
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -13,12 +12,16 @@ import com.bililitetv.network.BiliApi
 import com.bililitetv.network.BiliHttpClient
 import com.bililitetv.network.SponsorBlockApi
 import com.bililitetv.network.WbiSigner
+import com.bililitetv.ui.TvToast
 import com.bililitetv.util.CrashLogger
 import com.bililitetv.util.RecommendFeedEngine
 import com.bililitetv.util.TvChannelFeed
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
+import java.util.concurrent.TimeUnit
 
 class BiliApp : Application(), ImageLoaderFactory {
 
@@ -59,7 +62,15 @@ class BiliApp : Application(), ImageLoaderFactory {
     }
 
     override fun newImageLoader(): ImageLoader {
+        // Dedicated high-concurrency image Dispatcher so 12-16 TV grid covers + avatars
+        // load simultaneously from i0/i1/i2.hdslb.com instead of queueing at 5 per host.
+        val imageDispatcher = Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 24
+        }
         val imageHttpClient = httpClient.sharedBaseClient.newBuilder()
+            .dispatcher(imageDispatcher)
+            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
             .addInterceptor { chain ->
                 val req = chain.request().newBuilder()
                     .header("User-Agent", BiliHttpClient.USER_AGENT)
@@ -71,18 +82,19 @@ class BiliApp : Application(), ImageLoaderFactory {
 
         return ImageLoader.Builder(this)
             .okHttpClient(imageHttpClient)
+            .allowRgb565(true)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.20)
+                    .maxSizePercent(0.30)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("coil_image_cache"))
-                    .maxSizeBytes(200L * 1024 * 1024) // 200 MB cap for TV flash protection
+                    .maxSizeBytes(220L * 1024 * 1024) // 220 MB cap for TV flash protection
                     .build()
             }
-            .crossfade(true)
+            .crossfade(false)
             .build()
     }
 }
