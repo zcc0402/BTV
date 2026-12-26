@@ -66,7 +66,7 @@ class SpaceActivity : AppCompatActivity() {
         binding.tvUpName.text = upName.ifBlank { "UP 主空间" }
         binding.tvUpUid.text = "UID: $mid"
 
-        tabAdapter = ChipAdapter { pos, _ ->
+        tabAdapter = ChipAdapter(selectOnFocus = true) { pos, _ ->
             val target = SpaceTab.entries.getOrNull(pos) ?: return@ChipAdapter
             if (target == currentTab) return@ChipAdapter
             currentTab = target

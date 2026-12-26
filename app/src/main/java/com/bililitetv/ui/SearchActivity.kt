@@ -85,7 +85,7 @@ class SearchActivity : AppCompatActivity() {
         authStorage = BiliApp.authStorage
         biliApi = BiliApp.biliApi
 
-        typeAdapter = ChipAdapter { pos, _ ->
+        typeAdapter = ChipAdapter(selectOnFocus = true) { pos, _ ->
             typeAdapter.setSelected(pos)
             activeType = searchTypes[pos].first
             sortIndex = 0

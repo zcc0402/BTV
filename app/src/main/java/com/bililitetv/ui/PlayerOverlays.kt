@@ -438,7 +438,7 @@ internal fun PlayerActivity.updateUpNextCountdown(exo: ExoPlayer) {
             nextTitle = rel.title
             nextCover = rel.coverUrl
         }
-        binding.tvUpNextCountdown.text = "${remSec} 秒后自动连播 · 按返回取消"
+        binding.tvUpNextCountdown.text = "${remSec}s 后连播 · 返回取消"
         binding.pbUpNextCountdown.progress = remSec.coerceIn(0, 10)
         binding.tvUpNextTitle.text = nextTitle
         if (binding.layoutUpNextOverlay.visibility != View.VISIBLE) {

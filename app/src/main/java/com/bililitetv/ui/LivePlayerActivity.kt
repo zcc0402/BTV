@@ -209,10 +209,8 @@ class LivePlayerActivity : AppCompatActivity() {
         dmTickJob = lifecycleScope.launch {
             while (isActive) {
                 val activeRender = binding.liveDanmakuView.isDanmakuVisible && player?.isPlaying == true
-                delay(if (activeRender) 16L else 180L)
-                if (activeRender) {
-                    binding.liveDanmakuView.updatePlayback(0.0, true)
-                }
+                delay(250L)
+                binding.liveDanmakuView.updatePlayback(0.0, activeRender)
             }
         }
         liveDanmuConnectJob = lifecycleScope.launch {

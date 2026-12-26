@@ -267,18 +267,12 @@ class PlayerActivity : AppCompatActivity() {
         binding.rvPlayerRelated.layoutManager = TvGridLayoutManager(this, 4, trapHorizontalEdges = true)
         binding.rvPlayerRelated.adapter = miniRelatedAdapter
         (binding.rvPlayerRelated.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
-        binding.btnShelfTabRelated.setOnClickListener {
-            shelfTabMode = 0
-            refreshRelatedShelfContent()
-        }
-        binding.btnShelfTabEpisodes.setOnClickListener {
-            shelfTabMode = 1
-            refreshRelatedShelfContent()
-        }
-        binding.btnShelfTabUpVideos.setOnClickListener {
-            shelfTabMode = 2
-            refreshRelatedShelfContent()
-            if (upMid > 0L && (upMoreVideosMid != upMid || upMoreVideos.isEmpty())) {
+        val switchShelfTab: (Int) -> Unit = { mode ->
+            if (shelfTabMode != mode) {
+                shelfTabMode = mode
+                refreshRelatedShelfContent()
+            }
+            if (mode == 2 && upMid > 0L && (upMoreVideosMid != upMid || upMoreVideos.isEmpty())) {
                 val targetMid = upMid
                 lifecycleScope.launch {
                     val list = runCatching { biliApi.fetchUpSpaceVideos(targetMid, page = 1) }.getOrDefault(emptyList())
@@ -292,9 +286,31 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }
         }
+        listOf(
+            binding.btnShelfTabRelated to 0,
+            binding.btnShelfTabEpisodes to 1,
+            binding.btnShelfTabUpVideos to 2
+        ).forEach { (tabBtn, mode) ->
+            tabBtn.setOnClickListener { switchShelfTab(mode) }
+            tabBtn.setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus) switchShelfTab(mode)
+            }
+        }
         binding.btnUpNextNow.setOnClickListener {
             hideUpNextOverlay()
             handlePlaybackEnded()
+        }
+        androidx.core.widget.ImageViewCompat.setImageTintList(
+            binding.btnUpNextCancel,
+            android.content.res.ColorStateList.valueOf(0xFFE5E5EA.toInt())
+        )
+        binding.btnUpNextCancel.setOnFocusChangeListener { _, hasFocus ->
+            androidx.core.widget.ImageViewCompat.setImageTintList(
+                binding.btnUpNextCancel,
+                android.content.res.ColorStateList.valueOf(
+                    if (hasFocus) 0xFF111114.toInt() else 0xFFE5E5EA.toInt()
+                )
+            )
         }
         binding.btnUpNextCancel.setOnClickListener {
             upNextDismissedForCurrent = true
@@ -943,7 +959,7 @@ class PlayerActivity : AppCompatActivity() {
             while (isActive) {
                 val exo = player
                 val needsHighRate = exo != null && exo.isPlaying && binding.danmakuView.isDanmakuVisible
-                delay(if (needsHighRate) 16L else 150L)
+                delay(if (needsHighRate) 80L else 180L)
                 if (exo == null) continue
 
                 if (abLoopStartMs >= 0L && abLoopEndMs > abLoopStartMs && exo.isPlaying && exo.currentPosition >= abLoopEndMs) {
@@ -994,7 +1010,9 @@ class PlayerActivity : AppCompatActivity() {
                         val totalCdn = currentStreamInfo?.videoUrls?.size ?: 1
                         binding.tvStatsOverlay.text = PlayerStatsFormatter.format(
                             exo, currentQualityLabel.ifBlank { AuthStorage.qnToLabel(currentQn) },
-                            cdnIndex, totalCdn, onlineWatchingText
+                            cdnIndex, totalCdn, onlineWatchingText,
+                            danmakuFps = if (binding.danmakuView.isDanmakuVisible) binding.danmakuView.currentFps else -1,
+                            danmakuCount = binding.danmakuView.activeCount
                         )
                     }
 

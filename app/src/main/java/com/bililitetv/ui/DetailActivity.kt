@@ -4,7 +4,10 @@ import android.content.Intent
 import android.graphics.Outline
 import android.os.Bundle
 import android.view.KeyEvent
+import android.content.res.ColorStateList
 import android.view.View
+import android.widget.ImageButton
+import androidx.core.widget.ImageViewCompat
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.Toast
@@ -169,10 +172,16 @@ class DetailActivity : AppCompatActivity() {
             binding.btnDetailHome to { "返回首页" }
         )
         actionHintPairs.forEach { (view, labelProvider) ->
+            if (view is ImageButton) {
+                applyActionButtonTint(view, view.hasFocus())
+            }
             view.setOnFocusChangeListener { v, hasFocus ->
                 val s = if (hasFocus) 1.08f else 1.0f
                 v.animate().cancel()
                 v.animate().scaleX(s).scaleY(s).setDuration(130L).start()
+                if (v is ImageButton) {
+                    applyActionButtonTint(v, hasFocus)
+                }
                 if (hasFocus) {
                     binding.tvDetailActionHint.text = labelProvider()
                     binding.tvDetailActionHint.visibility = View.VISIBLE
@@ -379,12 +388,32 @@ class DetailActivity : AppCompatActivity() {
         return false
     }
 
+    private fun applyActionButtonTint(btn: ImageButton, hasFocus: Boolean) {
+        val tintColor = when {
+            hasFocus && btn.isSelected -> 0xFFE03E6F.toInt() // Deep pink on white focused pill
+            hasFocus -> 0xFF111114.toInt()                   // High-contrast charcoal on white focused pill
+            btn.isSelected -> 0xFFFB7299.toInt()             // Bilibili pink when selected
+            else -> 0xFFE5E5EA.toInt()                       // Light silver on dark translucent pill
+        }
+        ImageViewCompat.setImageTintList(btn, ColorStateList.valueOf(tintColor))
+    }
+
+    private fun refreshAllActionButtonTints() {
+        listOf(
+            binding.btnPlayNow, binding.btnLike, binding.btnCoin, binding.btnFav,
+            binding.btnTriple, binding.btnToView, binding.btnOpenComments, binding.btnDetailHome
+        ).forEach { btn ->
+            applyActionButtonTint(btn, btn.hasFocus())
+        }
+    }
+
     private fun updateInteractButtonsUi() {
         binding.btnLike.isSelected = interactState.liked
         binding.btnCoin.isSelected = interactState.coins > 0
         binding.btnFav.isSelected = interactState.favoured
         binding.btnToView.isSelected = interactState.inToView
         binding.btnTriple.isSelected = interactState.liked && interactState.coins > 0 && interactState.favoured
+        refreshAllActionButtonTints()
         when (currentFocus) {
             binding.btnLike -> binding.tvDetailActionHint.text = if (interactState.liked) "已点赞（点击取消）" else "点赞"
             binding.btnCoin -> binding.tvDetailActionHint.text = if (interactState.coins > 0) "已投币 (${interactState.coins}/2)" else "投币"

@@ -196,7 +196,7 @@
                     android:padding="8dp"
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_tv_watch_later"
-                    android:tint="@color/pill_text_color" />
+                    android:tint="@color/interact_icon_tint" />
 
                 <ImageButton
                     android:id="@+id/btnOpenComments"

@@ -228,7 +228,7 @@ class MainActivity : AppCompatActivity() {
         }
         binding.btnUndoRefresh.setOnClickListener { undoRecommendRefresh() }
 
-        subTabAdapter = ChipAdapter { pos, _ ->
+        subTabAdapter = ChipAdapter(selectOnFocus = true) { pos, _ ->
             subTabAdapter.setSelected(pos)
             when (currentSection) {
                 Section.DISCOVER -> {
@@ -268,6 +268,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupTopNav() {
+        val sectionTabMap = mapOf(
+            binding.navRecommend to Section.RECOMMEND,
+            binding.navDiscover to Section.DISCOVER,
+            binding.navDynamic to Section.DYNAMIC,
+            binding.navBangumi to Section.BANGUMI,
+            binding.navLive to Section.LIVE,
+            binding.navLibrary to Section.LIBRARY
+        )
+        var pendingTopTabRunnable: Runnable? = null
         listOf(
             binding.navTvMode, binding.navRecommend, binding.navDiscover,
             binding.navDynamic, binding.navBangumi, binding.navLive, binding.navLibrary,
@@ -285,6 +294,18 @@ class MainActivity : AppCompatActivity() {
                         else android.view.animation.DecelerateInterpolator(1.4f)
                     )
                     .start()
+                pendingTopTabRunnable?.let { binding.root.removeCallbacks(it) }
+                pendingTopTabRunnable = null
+                val targetSection = sectionTabMap[v]
+                if (hasFocus && targetSection != null && currentSection != targetSection) {
+                    val runnable = Runnable {
+                        if (v.hasFocus() && currentSection != targetSection) {
+                            selectSection(targetSection)
+                        }
+                    }
+                    pendingTopTabRunnable = runnable
+                    binding.root.postDelayed(runnable, 130L)
+                }
             }
         }
         binding.navRecommend.setOnClickListener {

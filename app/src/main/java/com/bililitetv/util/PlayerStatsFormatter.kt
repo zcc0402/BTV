@@ -15,7 +15,9 @@ object PlayerStatsFormatter {
         qualityLabel: String,
         cdnIndex: Int,
         cdnTotal: Int,
-        onlineText: String
+        onlineText: String,
+        danmakuFps: Int = -1,
+        danmakuCount: Int = 0
     ): String {
         val vf = exo.videoFormat
         val af = exo.audioFormat
@@ -27,9 +29,10 @@ object PlayerStatsFormatter {
         val aBitrate = if (af != null && af.bitrate > 0) "${af.bitrate / 1000} kbps" else "未知"
         val aCh = if (af != null && af.channelCount > 0) "${af.channelCount}ch" else ""
         val dropped = exo.videoDecoderCounters?.droppedBufferCount ?: 0
+        val dmText = if (danmakuFps >= 0) " · 弹幕 ${danmakuFps}fps (${danmakuCount}条)" else ""
         val onlineLine = if (onlineText.isNotBlank()) "\n在线: $onlineText 人正在看" else ""
         return "画质: $qualityLabel  ·  CDN ${cdnIndex + 1}/${cdnTotal.coerceAtLeast(1)}\n" +
             "视频: $res @ $fps · $vCodec · $vBitrate\n" +
-            "音频: $aCodec $aCh · $aBitrate · 丢帧 $dropped$onlineLine"
+            "音频: $aCodec $aCh · $aBitrate · 丢帧 $dropped$dmText$onlineLine"
     }
 }
