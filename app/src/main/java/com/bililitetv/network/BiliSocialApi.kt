@@ -94,20 +94,30 @@ class BiliSocialApi(private val core: BiliApiCore) {
 
     suspend fun fetchCommentsPage(aid: Long, nextCursor: Int = 0, sortMode: Int = 3): CommentPageResult =
         withContext(Dispatchers.IO) {
-            runCatching {
-                val params = mapOf(
+            val wbiResult = runCatching {
+                val params = linkedMapOf(
                     "oid" to aid.toString(),
                     "type" to "1",
                     "mode" to sortMode.toString(),
+                    "plat" to "1",
+                    "web_location" to "1315875",
                     "next" to nextCursor.toString()
                 )
+                if (nextCursor == 0) {
+                    params["pagination_str"] = """{"offset":""}"""
+                }
                 val url = try {
                     "https://api.bilibili.com/x/v2/reply/wbi/main?${core.wbiSigner.signParams(params)}"
                 } catch (_: Exception) {
                     "https://api.bilibili.com/x/v2/reply/main?oid=$aid&type=1&mode=$sortMode&next=$nextCursor"
                 }
                 core.httpClient.get(url).use { resp ->
-                    val data = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")
+                    val root = JSONObject(resp.body?.string().orEmpty())
+                    val code = root.optInt("code", -1)
+                    if (code != 0) {
+                        throw IllegalStateException("wbi reply code=$code msg=${root.optString("message")}")
+                    }
+                    val data = root.optJSONObject("data")
                         ?: return@use CommentPageResult(emptyList(), nextCursor, true)
                     val cursor = data.optJSONObject("cursor")
                     val out = mutableListOf<CommentItem>()
@@ -138,7 +148,57 @@ class BiliSocialApi(private val core: BiliApiCore) {
                         isEnd = cursor?.optBoolean("is_end", out.isEmpty()) ?: out.isEmpty()
                     )
                 }
-            }.getOrDefault(CommentPageResult(emptyList(), nextCursor, true))
+            }.getOrNull()
+
+            if (wbiResult != null && (wbiResult.items.isNotEmpty() || nextCursor > 0)) {
+                return@withContext wbiResult
+            }
+
+            // Fallback to classic /x/v2/reply endpoint when WBI reply API returns code!=0 or empty page 0
+            runCatching {
+                val pn = nextCursor + 1
+                val sort = if (sortMode == 3) 2 else 0
+                val fallbackUrl = "https://api.bilibili.com/x/v2/reply?type=1&oid=$aid&pn=$pn&ps=20&sort=$sort"
+                core.httpClient.get(fallbackUrl).use { resp ->
+                    val root = JSONObject(resp.body?.string().orEmpty())
+                    val code = root.optInt("code", -1)
+                    if (code != 0) {
+                        com.bililitetv.util.CrashLogger.logError("COMMENT", "Fallback reply failed aid=$aid code=$code msg=${root.optString("message")}")
+                        return@use CommentPageResult(emptyList(), nextCursor, true)
+                    }
+                    val data = root.optJSONObject("data")
+                        ?: return@use CommentPageResult(emptyList(), nextCursor, true)
+                    val out = mutableListOf<CommentItem>()
+                    if (pn == 1) {
+                        data.optJSONArray("top_replies")?.let { topArr ->
+                            for (i in 0 until topArr.length()) {
+                                topArr.optJSONObject(i)?.let { out.add(core.parseCommentObj(it, isTop = true)) }
+                            }
+                        }
+                        data.optJSONArray("hots")?.let { hots ->
+                            for (i in 0 until hots.length()) {
+                                val parsed = hots.optJSONObject(i)?.let { core.parseCommentObj(it, isTop = false) } ?: continue
+                                if (out.none { it.rpid == parsed.rpid }) out.add(parsed)
+                            }
+                        }
+                    }
+                    val arr = data.optJSONArray("replies")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val parsed = core.parseCommentObj(obj, isTop = false)
+                            if (out.none { it.rpid == parsed.rpid }) out.add(parsed)
+                        }
+                    }
+                    val pageObj = data.optJSONObject("page")
+                    val totalCount = pageObj?.optInt("count", 0) ?: 0
+                    val isEnd = out.isEmpty() || (totalCount > 0 && pn * 20 >= totalCount)
+                    CommentPageResult(items = out, nextCursor = pn, isEnd = isEnd)
+                }
+            }.getOrElse { err ->
+                com.bililitetv.util.CrashLogger.logError("COMMENT", "fetchCommentsPage failed aid=$aid", err)
+                wbiResult ?: CommentPageResult(emptyList(), nextCursor, true)
+            }
         }
 
     suspend fun fetchSubReplies(aid: Long, rootRpid: Long, page: Int = 1): List<CommentItem> =

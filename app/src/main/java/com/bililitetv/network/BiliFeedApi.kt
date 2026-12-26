@@ -768,7 +768,10 @@ class BiliFeedApi(private val core: BiliApiCore) {
                             coverUrl = core.normalizeUrl(obj.optString("pic")),
                             author = obj.optString("author"),
                             durationSec = core.parseDurationText(obj.optString("duration")),
-                            viewCount = obj.optLong("play", 0L)
+                            viewCount = obj.optLong("play", 0L),
+                            upMid = obj.optLong("mid", 0L),
+                            avatarUrl = core.normalizeUrl(obj.optString("upic")),
+                            pubDateSec = obj.optLong("pubdate", 0L)
                         )
                     )
                 }

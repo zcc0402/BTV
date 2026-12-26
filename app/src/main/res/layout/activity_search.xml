@@ -3,138 +3,298 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/apple_ambient_bg"
-    android:orientation="vertical"
-    android:padding="24dp">
+    android:orientation="horizontal"
+    android:padding="20dp">
 
+    <!-- Left Column: Input + Built-in A-Z/0-9 Keypad + Always-On Phone QR Card -->
     <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:id="@+id/layoutSearchLeft"
+        android:layout_width="316dp"
+        android:layout_height="match_parent"
+        android:background="@drawable/player_drawer_bg"
+        android:orientation="vertical"
+        android:padding="14dp">
 
         <EditText
             android:id="@+id/etSearch"
-            android:layout_width="0dp"
-            android:layout_height="44dp"
-            android:layout_weight="1"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
             android:background="@drawable/edit_pill_bg"
-            android:hint="输入关键词或 BV 号搜索…"
+            android:hint="输入首字母 / 关键词 / BV号"
             android:imeOptions="actionSearch"
             android:inputType="text"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:singleLine="true"
             android:textColor="@color/tv_text_primary"
             android:textColorHint="@color/tv_text_secondary"
-            android:textSize="15sp" />
+            android:textSize="14sp" />
 
-        <ImageButton
-            android:id="@+id/btnDoSearch"
-            android:layout_width="46dp"
-            android:layout_height="44dp"
-            android:layout_marginStart="10dp"
-            android:background="@drawable/btn_focus_bg"
-            android:contentDescription="搜索"
-            android:focusable="true"
-            android:padding="11dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_tv_search"
-            android:tint="@color/pill_text_color" />
-
-        <ImageButton
-            android:id="@+id/btnPhoneInput"
-            android:layout_width="46dp"
-            android:layout_height="44dp"
-            android:layout_marginStart="8dp"
-            android:background="@drawable/btn_focus_bg"
-            android:contentDescription="手机扫码搜片"
-            android:focusable="true"
-            android:padding="11dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_tv_qr"
-            android:tint="@color/pill_text_color" />
-
-        <ImageButton
-            android:id="@+id/btnClearHistory"
-            android:layout_width="46dp"
-            android:layout_height="44dp"
-            android:layout_marginStart="8dp"
-            android:background="@drawable/btn_focus_bg"
-            android:contentDescription="清空历史"
-            android:focusable="true"
-            android:padding="11dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_tv_trash"
-            android:tint="@color/pill_text_color"
-            android:visibility="gone" />
-    </LinearLayout>
-
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/rvSearchTypes"
-        android:layout_width="match_parent"
-        android:layout_height="40dp"
-        android:layout_marginTop="10dp" 
-        android:clipChildren="false" 
-        android:clipToPadding="false" />
-
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/rvHotWords"
-        android:layout_width="match_parent"
-        android:layout_height="40dp"
-        android:layout_marginTop="6dp" 
-        android:clipChildren="false" 
-        android:clipToPadding="false" />
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <TextView
-            android:id="@+id/tvSearchStatus"
-            android:layout_width="0dp"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnKeyClear"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_focus_bg"
+                android:focusable="true"
+                android:padding="0dp"
+                android:text="清空"
+                android:textAllCaps="false"
+                android:textColor="@color/pill_text_color"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnKeyBackspace"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_focus_bg"
+                android:focusable="true"
+                android:padding="0dp"
+                android:text="退格"
+                android:textAllCaps="false"
+                android:textColor="@color/pill_text_color"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnDoSearch"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_weight="1.2"
+                android:background="@drawable/btn_focus_bg"
+                android:focusable="true"
+                android:padding="0dp"
+                android:text="搜索"
+                android:textAllCaps="false"
+                android:textColor="@color/pill_text_color"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/rvKeypad"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="8dp"
             android:layout_weight="1"
-            android:textColor="@color/tv_text_secondary"
-            android:textSize="13sp" />
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:overScrollMode="never" />
 
-        <Button
-            android:id="@+id/btnSearchSort"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginEnd="8dp"
-            android:background="@drawable/btn_focus_bg"
+        <!-- Always-visible compact Phone QR Search / Push Card -->
+        <LinearLayout
+            android:id="@+id/layoutQrSearchCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/setting_row_bg"
+            android:clickable="true"
             android:focusable="true"
-            android:paddingStart="14dp"
-            android:paddingEnd="14dp"
-            android:text="排序 · 综合"
-            android:textAllCaps="false"
-            android:textColor="@color/pill_text_color"
-            android:textSize="12sp" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="8dp">
 
-        <Button
-            android:id="@+id/btnSearchRetry"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:background="@drawable/btn_focus_bg"
-            android:focusable="true"
-            android:paddingStart="16dp"
-            android:paddingEnd="16dp"
-            android:text="重试"
-            android:textAllCaps="false"
-            android:textColor="@color/pill_text_color"
-            android:textSize="12sp"
-            android:visibility="gone" />
+            <ImageView
+                android:id="@+id/ivInlineQr"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:background="#FFFFFF"
+                android:contentDescription="手机扫码搜片二维码"
+                android:padding="4dp"
+                android:scaleType="fitCenter" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="手机扫码搜片 / 推片"
+                    android:textColor="@color/setting_row_text_color"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvQrHint"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:lineSpacingExtra="2dp"
+                    android:text="同 Wi-Fi 扫码输词或粘贴链接\n按确定放大二维码"
+                    android:textColor="@color/tv_text_secondary"
+                    android:textSize="11sp" />
+            </LinearLayout>
+        </LinearLayout>
     </LinearLayout>
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/rvSearchResults"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_marginTop="8dp"
+    <!-- Right Column: Live Suggestions + Discovery (History & Hot Search) / Results Grid -->
+    <LinearLayout
+        android:id="@+id/layoutSearchRight"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_marginStart="18dp"
         android:layout_weight="1"
-        android:clipChildren="false"
-        android:clipToPadding="false" />
+        android:orientation="vertical">
+
+        <!-- Live Search Suggestions Strip (shown while typing) -->
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/rvSuggestions"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:layout_marginBottom="8dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:visibility="gone" />
+
+        <!-- Discovery Pane: History + 2-Column Hot Search Board -->
+        <LinearLayout
+            android:id="@+id/layoutSearchDiscovery"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:id="@+id/layoutHistoryHeader"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="搜索历史"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnClearHistory"
+                    android:layout_width="wrap_content"
+                    android:layout_height="30dp"
+                    android:background="@drawable/btn_focus_bg"
+                    android:focusable="true"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:text="清空历史"
+                    android:textAllCaps="false"
+                    android:textColor="@color/pill_text_color"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvSearchHistory"
+                android:layout_width="match_parent"
+                android:layout_height="38dp"
+                android:layout_marginTop="6dp"
+                android:layout_marginBottom="10dp"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:visibility="gone" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="大家都在搜"
+                android:textColor="@color/tv_text_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvHotWords"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginTop="8dp"
+                android:layout_weight="1"
+                android:clipChildren="false"
+                android:clipToPadding="false" />
+        </LinearLayout>
+
+        <!-- Search Results Pane -->
+        <LinearLayout
+            android:id="@+id/layoutSearchResults"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvSearchTypes"
+                android:layout_width="match_parent"
+                android:layout_height="38dp"
+                android:clipChildren="false"
+                android:clipToPadding="false" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tvSearchStatus"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/tv_text_secondary"
+                    android:textSize="13sp" />
+
+                <Button
+                    android:id="@+id/btnSearchSort"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="8dp"
+                    android:background="@drawable/btn_focus_bg"
+                    android:focusable="true"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:text="排序 · 综合"
+                    android:textAllCaps="false"
+                    android:textColor="@color/pill_text_color"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btnSearchRetry"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:background="@drawable/btn_focus_bg"
+                    android:focusable="true"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="重试"
+                    android:textAllCaps="false"
+                    android:textColor="@color/pill_text_color"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvSearchResults"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginTop="8dp"
+                android:layout_weight="1"
+                android:clipChildren="false"
+                android:clipToPadding="false" />
+        </LinearLayout>
+    </LinearLayout>
 </LinearLayout>

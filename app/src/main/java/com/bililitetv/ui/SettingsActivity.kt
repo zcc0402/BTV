@@ -848,13 +848,13 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun openDiagnosticLogs() {
-        val logText = CrashLogger.readRecent()
+        val logText = CrashLogger.buildDigest(8_000)
         activeLogServer?.stop()
         val server = LanLogServer()
         val url = server.start()
         activeLogServer = server
         val qrBitmap = if (url != null) generateQrBitmap(url, 260) else null
-        val sub = if (url != null) "同一 Wi-Fi 下手机扫码查看/下载日志：$url" else "局域网服务未启动，以下为最近日志"
+        val sub = if (url != null) "同一 Wi-Fi 下手机扫码一键复制摘要 / 下载日志：$url" else "局域网服务未启动，以下为精简诊断摘要"
         TvDarkModal.showQrDiagnostic(
             context = this,
             title = "诊断日志（手机扫码查看）",

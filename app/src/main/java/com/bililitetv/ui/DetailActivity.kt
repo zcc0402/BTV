@@ -57,6 +57,8 @@ class DetailActivity : AppCompatActivity() {
     private var commentsEnd = false
     private var isLoadingComments = false
     private var commentLoadJob: kotlinx.coroutines.Job? = null
+    private var activeBottomTab = 0
+    private var bottomTabFocusJob: kotlinx.coroutines.Job? = null
     private val relatedSeenBvids = LinkedHashSet<String>()
     private var lastRelatedSeedBvid = ""
     private var isLoadingRelated = false
@@ -259,7 +261,7 @@ class DetailActivity : AppCompatActivity() {
         binding.btnDetailCommentSort.setOnClickListener {
             val aid = detail?.aid ?: return@setOnClickListener
             commentSortMode = if (commentSortMode == 3) 2 else 3
-            binding.btnDetailCommentSort.text = if (commentSortMode == 3) "按热度" else "按时间"
+            binding.btnDetailCommentSort.text = if (commentSortMode == 3) "排序 · 按热度" else "排序 · 按时间"
             loadCommentsPage(aid, reset = true)
         }
         binding.btnToView.setOnClickListener {
@@ -289,19 +291,26 @@ class DetailActivity : AppCompatActivity() {
             finish()
         }
         binding.btnOpenComments.setOnClickListener {
-            if (commentAdapter.itemCount == 0) {
-                val msg = if (isLoadingComments) "正在加载评论，请稍候…" else "暂无评论或评论区已关闭"
-                TvToast.show(this, msg)
-                return@setOnClickListener
-            }
-            binding.layoutDetailMain.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-            binding.layoutDetailCommentsDrawer.visibility = View.VISIBLE
-            binding.rvComments.post {
-                binding.rvComments.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
-                    ?: binding.rvComments.requestFocus()
+            selectBottomTab(1, focusContent = true)
+        }
+        binding.btnTabRelated.setOnClickListener { selectBottomTab(0, focusContent = false) }
+        binding.btnTabComments.setOnClickListener { selectBottomTab(1, focusContent = false) }
+        val attachTabFocus: (View, Int) -> Unit = { tabView, idx ->
+            tabView.setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus && activeBottomTab != idx) {
+                    bottomTabFocusJob?.cancel()
+                    bottomTabFocusJob = lifecycleScope.launch {
+                        kotlinx.coroutines.delay(130L)
+                        if (tabView.hasFocus() && activeBottomTab != idx) {
+                            selectBottomTab(idx, focusContent = false)
+                        }
+                    }
+                }
             }
         }
-        binding.btnLoadMoreComments.visibility = View.GONE
+        attachTabFocus(binding.btnTabRelated, 0)
+        attachTabFocus(binding.btnTabComments, 1)
+        selectBottomTab(0, focusContent = false)
     }
 
     private fun loadDetailData(bvid: String) {
@@ -423,6 +432,55 @@ class DetailActivity : AppCompatActivity() {
         }
     }
 
+    private fun selectBottomTab(tabIndex: Int, focusContent: Boolean = false) {
+        activeBottomTab = tabIndex
+        binding.btnTabRelated.isSelected = tabIndex == 0
+        binding.btnTabComments.isSelected = tabIndex == 1
+        binding.btnDetailCommentSort.visibility = if (tabIndex == 1) View.VISIBLE else View.GONE
+        if (tabIndex == 0) {
+            binding.rvRelated.visibility = View.VISIBLE
+            binding.rvComments.visibility = View.GONE
+            binding.tvDetailCommentsEmpty.visibility = View.GONE
+            if (focusContent) {
+                binding.rvRelated.post {
+                    binding.rvRelated.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                        ?: binding.btnTabRelated.requestFocus()
+                }
+            }
+        } else {
+            binding.rvRelated.visibility = View.GONE
+            updateCommentsPaneVisibility()
+            if (focusContent) {
+                binding.rvComments.post {
+                    if (commentAdapter.itemCount > 0) {
+                        binding.rvComments.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                            ?: binding.btnTabComments.requestFocus()
+                    } else {
+                        binding.btnTabComments.requestFocus()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun updateCommentsPaneVisibility() {
+        val count = commentAdapter.itemCount
+        binding.btnTabComments.text = when {
+            count > 0 -> "热门评论 ($count${if (!commentsEnd) "+" else ""})"
+            isLoadingComments -> "热门评论…"
+            else -> "热门评论"
+        }
+        if (activeBottomTab != 1) return
+        if (count > 0) {
+            binding.rvComments.visibility = View.VISIBLE
+            binding.tvDetailCommentsEmpty.visibility = View.GONE
+        } else {
+            binding.rvComments.visibility = View.GONE
+            binding.tvDetailCommentsEmpty.text = if (isLoadingComments) "正在加载评论…" else "暂无评论或评论区已关闭"
+            binding.tvDetailCommentsEmpty.visibility = View.VISIBLE
+        }
+    }
+
     private fun loadCommentsPage(aid: Long, reset: Boolean) {
         if (reset) {
             commentLoadJob?.cancel()
@@ -433,15 +491,16 @@ class DetailActivity : AppCompatActivity() {
             return
         }
         isLoadingComments = true
+        updateCommentsPaneVisibility()
         commentLoadJob = lifecycleScope.launch {
             runCatching { biliApi.fetchCommentsPage(aid, commentCursor, sortMode = commentSortMode) }
                 .onSuccess { res ->
                     commentCursor = res.nextCursor
                     commentsEnd = res.isEnd
                     if (reset) commentAdapter.submit(res.items) else commentAdapter.append(res.items)
-                    binding.btnLoadMoreComments.visibility = View.GONE
                 }
             isLoadingComments = false
+            updateCommentsPaneVisibility()
         }
     }
 
@@ -631,17 +690,32 @@ class DetailActivity : AppCompatActivity() {
                 if (relChild != null) {
                     val pos = binding.rvRelated.getChildAdapterPosition(relChild)
                     if (pos in 0 until 4) {
-                        if (binding.rvPages.visibility == View.VISIBLE && pageAdapter.itemCount > 0) {
-                            binding.rvPages.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
-                                ?: binding.btnPlayNow.requestFocus()
-                        } else if (binding.rvDetailTags.visibility == View.VISIBLE && tagAdapter.itemCount > 0) {
-                            binding.rvDetailTags.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
-                                ?: binding.btnPlayNow.requestFocus()
-                        } else {
-                            binding.btnPlayNow.requestFocus()
-                        }
+                        if (heroCollapsed) setHeroCollapsed(false)
+                        binding.btnTabRelated.requestFocus()
                         return true
                     }
+                }
+                val commentChild = findRvItem(binding.rvComments, focused)
+                if (commentChild != null) {
+                    val pos = binding.rvComments.getChildAdapterPosition(commentChild)
+                    if (pos == 0) {
+                        if (heroCollapsed) setHeroCollapsed(false)
+                        binding.btnTabComments.requestFocus()
+                        return true
+                    }
+                }
+                if (focused === binding.btnTabRelated || focused === binding.btnTabComments || focused === binding.btnDetailCommentSort) {
+                    if (heroCollapsed) setHeroCollapsed(false)
+                    if (binding.rvPages.visibility == View.VISIBLE && pageAdapter.itemCount > 0) {
+                        binding.rvPages.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                            ?: binding.btnPlayNow.requestFocus()
+                    } else if (binding.rvDetailTags.visibility == View.VISIBLE && tagAdapter.itemCount > 0) {
+                        binding.rvDetailTags.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                            ?: binding.btnPlayNow.requestFocus()
+                    } else {
+                        binding.btnPlayNow.requestFocus()
+                    }
+                    return true
                 }
                 if (findRvItem(binding.rvPages, focused) != null) {
                     if (binding.rvDetailTags.visibility == View.VISIBLE && tagAdapter.itemCount > 0) {
@@ -653,22 +727,16 @@ class DetailActivity : AppCompatActivity() {
                     return true
                 }
             }
-            if (binding.layoutDetailCommentsDrawer.visibility == View.VISIBLE &&
-                (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
-            ) {
-                val inCommentDrawer = focused != null && isDescendantOf(focused, binding.layoutDetailCommentsDrawer)
-                if (inCommentDrawer) {
-                    val next = focused?.focusSearch(
-                        if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) View.FOCUS_LEFT else View.FOCUS_RIGHT
-                    )
-                    if (next == null || !isDescendantOf(next, binding.layoutDetailCommentsDrawer)) {
-                        if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                            binding.layoutDetailCommentsDrawer.visibility = View.GONE
-                            binding.layoutDetailMain.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-                            binding.btnOpenComments.requestFocus()
-                        }
-                        return true
-                    }
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                if (focused === binding.btnTabRelated && binding.rvRelated.visibility == View.VISIBLE) {
+                    binding.rvRelated.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                    return true
+                }
+                if ((focused === binding.btnTabComments || focused === binding.btnDetailCommentSort) &&
+                    binding.rvComments.visibility == View.VISIBLE && commentAdapter.itemCount > 0
+                ) {
+                    binding.rvComments.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                    return true
                 }
             }
         }
@@ -749,14 +817,14 @@ class DetailActivity : AppCompatActivity() {
     private fun setupBackNavigation() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (binding.layoutDetailCommentsDrawer.visibility == View.VISIBLE) {
-                    binding.layoutDetailCommentsDrawer.visibility = View.GONE
-                    binding.layoutDetailMain.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-                    binding.btnOpenComments.requestFocus()
-                } else if (heroCollapsed) {
+                if (heroCollapsed) {
                     setHeroCollapsed(false)
                     binding.rvRelated.scrollToPosition(0)
+                    binding.rvComments.scrollToPosition(0)
                     binding.btnPlayNow.requestFocus()
+                } else if (activeBottomTab == 1 && currentFocus != null && isDescendantOf(currentFocus!!, binding.rvComments)) {
+                    binding.rvComments.scrollToPosition(0)
+                    binding.btnTabComments.requestFocus()
                 } else {
                     finish()
                 }

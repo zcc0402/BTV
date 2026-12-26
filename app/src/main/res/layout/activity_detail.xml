@@ -269,55 +269,48 @@
         android:clipToPadding="false" />
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/tvRelatedHeader"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:text="相关推荐"
-            android:textColor="@color/tv_text_primary"
-            android:textSize="14sp"
-            android:textStyle="bold" />
-
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/rvRelated"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_marginTop="6dp"
-            android:layout_weight="1"
-            android:clipChildren="false"
-            android:clipToPadding="false"
-            android:paddingBottom="24dp" />
-    </LinearLayout>
-
-    <!-- Apple TV Frosted Right Comment Drawer -->
-    <LinearLayout
-        android:id="@+id/layoutDetailCommentsDrawer"
-        android:layout_width="400dp"
-        android:layout_height="match_parent"
-        android:layout_gravity="end"
-        android:layout_margin="16dp"
-        android:background="@drawable/player_drawer_bg"
-        android:orientation="vertical"
-        android:padding="18dp"
-        android:visibility="gone">
-
         <LinearLayout
+            android:id="@+id/layoutDetailBottomTabs"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
             android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingBottom="10dp">
+            android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/tvDetailCommentsTitle"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="评论"
-                android:textColor="@color/tv_accent"
-                android:textSize="14sp"
+            <Button
+                android:id="@+id/btnTabRelated"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="10dp"
+                android:background="@drawable/btn_focus_bg"
+                android:focusable="true"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:text="相关推荐"
+                android:textAllCaps="false"
+                android:textColor="@color/pill_text_color"
+                android:textSize="13sp"
                 android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnTabComments"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="10dp"
+                android:background="@drawable/btn_focus_bg"
+                android:focusable="true"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:text="热门评论"
+                android:textAllCaps="false"
+                android:textColor="@color/pill_text_color"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
 
             <Button
                 android:id="@+id/btnDetailCommentSort"
@@ -327,30 +320,45 @@
                 android:focusable="true"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
-                android:text="按热度"
+                android:text="排序 · 按热度"
                 android:textAllCaps="false"
                 android:textColor="@color/pill_text_color"
-                android:textSize="12sp" />
+                android:textSize="12sp"
+                android:visibility="gone" />
         </LinearLayout>
 
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/rvComments"
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1" 
-        android:clipChildren="false" 
-        android:clipToPadding="false" />
-
-        <Button
-            android:id="@+id/btnLoadMoreComments"
-            android:layout_width="match_parent"
-            android:layout_height="38dp"
             android:layout_marginTop="8dp"
-            android:background="@drawable/btn_focus_bg"
-            android:focusable="true"
-            android:text="加载更多评论"
-            android:textAllCaps="false"
-            android:textColor="@color/pill_text_color"
-            android:visibility="gone" />
+            android:layout_weight="1">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvRelated"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:paddingBottom="24dp" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvComments"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:paddingBottom="24dp"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/tvDetailCommentsEmpty"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:text="正在加载评论…"
+                android:textColor="@color/tv_text_secondary"
+                android:textSize="14sp"
+                android:visibility="gone" />
+        </FrameLayout>
     </LinearLayout>
 </FrameLayout>
