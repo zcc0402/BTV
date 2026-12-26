@@ -7,9 +7,19 @@ on:
       - '*-v*-sync.b64.txt'
       - '*-v*-sync.zip'
   workflow_dispatch:
+    inputs:
+      fast_release:
+        description: 'Fast Release (skip R8 shrinking & unit tests for rapid TV testing)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
+
+concurrency:
+  group: sync-release-${{ github.repository }}
+  cancel-in-progress: false
 
 jobs:
   sync-and-release:
@@ -21,37 +31,95 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Unpack sync bundle onto main and verify
+      - name: Unpack sync bundle incrementally & precheck
         id: unpack
         run: |
           SRC_BRANCH="${GITHUB_REF_NAME}"
           B64_FILE="$(ls -1 *-v*-sync.b64.txt 2>/dev/null | sort -V | tail -n 1 || true)"
           ZIP_FILE="$(ls -1 *-v*-sync.zip 2>/dev/null | sort -V | tail -n 1 || true)"
+          BUNDLE_NAME=""
           if [ -n "$B64_FILE" ]; then
+            BUNDLE_NAME="$B64_FILE"
             base64 -d "$B64_FILE" > /tmp/app_sync.zip
           elif [ -n "$ZIP_FILE" ]; then
+            BUNDLE_NAME="$ZIP_FILE"
             cp "$ZIP_FILE" /tmp/app_sync.zip
+          fi
+
+          if [ -n "$BUNDLE_NAME" ]; then
+            if [ "$SRC_BRANCH" != "main" ]; then
+              git fetch origin main:main
+              git checkout main
+            fi
+
+            python3 - << 'PYEOF'
+          import hashlib, os, shutil, zipfile
+
+          stage = "/tmp/sync_stage"
+          shutil.rmtree(stage, ignore_errors=True)
+          os.makedirs(stage, exist_ok=True)
+          with zipfile.ZipFile("/tmp/app_sync.zip") as zf:
+              zf.extractall(stage)
+
+          def sha256(path):
+              h = hashlib.sha256()
+              with open(path, "rb") as f:
+                  for chunk in iter(lambda: f.read(65536), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          updated = unchanged = removed = 0
+          staged_src_files = set()
+
+          for root, _, files in os.walk(stage):
+              for fname in files:
+                  src = os.path.join(root, fname)
+                  rel = os.path.relpath(src, stage).replace("\\", "/")
+                  if rel.startswith(".github/workflows/"):
+                      continue
+                  if rel.startswith("app/src/"):
+                      staged_src_files.add(rel)
+                  dst = rel
+                  os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
+                  if os.path.exists(dst) and sha256(src) == sha256(dst):
+                      unchanged += 1
+                  else:
+                      shutil.copy2(src, dst)
+                      updated += 1
+
+          if staged_src_files and os.path.isdir("app/src"):
+              for root, _, files in os.walk("app/src"):
+                  for fname in files:
+                      rel = os.path.relpath(os.path.join(root, fname), ".").replace("\\", "/")
+                      if rel not in staged_src_files:
+                          os.remove(rel)
+                          removed += 1
+
+          shutil.rmtree(stage, ignore_errors=True)
+          print(f"Incremental unpack: {updated} updated, {unchanged} unchanged, {removed} removed")
+          PYEOF
+
+            rm -f *-v*-sync.b64.txt *-v*-sync.zip /tmp/app_sync.zip
           else
-            echo "No *-v*-sync.b64.txt or *-v*-sync.zip found."
-            exit 1
+            echo "Manual workflow_dispatch without sync bundle; building current branch."
           fi
 
-          if [ "$SRC_BRANCH" != "main" ]; then
-            git fetch origin main:main
-            git checkout main
-          fi
-
-          rm -rf app/src
-          unzip -o /tmp/app_sync.zip -d . >/dev/null
-          rm -f *-v*-sync.b64.txt *-v*-sync.zip /tmp/app_sync.zip
-          chmod +x sync_*.sh scripts/precheck.py 2>/dev/null || true
+          chmod +x sync_*.sh scripts/precheck.py precheck.py 2>/dev/null || true
           if [ -f scripts/precheck.py ]; then
             python3 scripts/precheck.py
+          elif [ -f precheck.py ]; then
+            python3 precheck.py
           fi
 
           APP_VER="$(sed -n 's/.*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          FAST_MODE="false"
+          if [ "${{ inputs.fast_release }}" = "true" ] || echo "$BUNDLE_NAME" | grep -q -- "-fast-sync\."; then
+            FAST_MODE="true"
+          fi
           echo "version=$APP_VER" >> "$GITHUB_OUTPUT"
           echo "src_branch=$SRC_BRANCH" >> "$GITHUB_OUTPUT"
+          echo "has_bundle=$([ -n "$BUNDLE_NAME" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "fast_mode=$FAST_MODE" >> "$GITHUB_OUTPUT"
           if [ -f RELEASE_NOTES.md ]; then
             echo "has_notes=true" >> "$GITHUB_OUTPUT"
           else
@@ -59,6 +127,7 @@ jobs:
           fi
 
       - name: Commit, tag & clean sync branch
+        if: steps.unpack.outputs.has_bundle == 'true'
         run: |
           VER="${{ steps.unpack.outputs.version }}"
           APP="${{ github.event.repository.name }}"
@@ -89,17 +158,28 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
           echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
-      - name: Set up Gradle 8.7
+      - name: Set up Gradle 8.7 (with Build Cache)
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+          cache-read-only: false
+          cache-cleanup: on-success
 
-      - name: Test & Build Release APK
+      - name: Build Release APK (Fast Mode - No R8)
+        if: steps.unpack.outputs.fast_mode == 'true'
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle testDebugUnitTest assembleRelease --stacktrace
+        run: gradle assembleRelease -PfastRelease=true --build-cache --parallel --stacktrace
+
+      - name: Test & Build Release APK (Full Mode)
+        if: steps.unpack.outputs.fast_mode != 'true'
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle testDebugUnitTest assembleRelease --build-cache --parallel --stacktrace
 
       - name: Publish GitHub Release (with RELEASE_NOTES.md)
         if: steps.unpack.outputs.has_notes == 'true'
