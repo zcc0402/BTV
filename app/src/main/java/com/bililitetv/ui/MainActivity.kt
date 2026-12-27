@@ -45,7 +45,7 @@ class MainActivity : AppCompatActivity() {
         private const val LIVE_CACHE_TTL_MS = 3L * 60_000L
         private const val DEFAULT_CACHE_TTL_MS = 10L * 60_000L
         private const val PREFETCH_COVER_LIMIT = 12
-        private val DYNAMIC_FILTER_CHIPS = listOf("全部动态", "全部视频", "图文专栏")
+        private val DYNAMIC_FILTER_CHIPS = listOf("全部")
     }
 
     private enum class Section { RECOMMEND, DISCOVER, DYNAMIC, BANGUMI, LIVE, LIBRARY }
@@ -99,29 +99,35 @@ class MainActivity : AppCompatActivity() {
     private var suppressCacheOnNextReload = false
     private var needsHistoryRefreshOnResume = false
 
+    private fun dynamicTypeLabel(): String = when (dynamicTypeFilter) {
+        "video" -> "视频 ▾"
+        "opus" -> "图文 ▾"
+        else -> "全部 ▾"
+    }
+
+    private fun updateDynamicTypeToggleUi() {
+        val show = currentSection == Section.DYNAMIC
+        binding.btnDynamicTypeToggle.visibility = if (show) View.VISIBLE else View.GONE
+        binding.viewDynamicFilterDivider.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) {
+            binding.btnDynamicTypeToggle.text = dynamicTypeLabel()
+        }
+    }
+
     private fun currentDynamicChipIndex(): Int {
         if (selectedDynamicUpMid > 0L) {
             val upIdx = dynamicUps.indexOfFirst { it.first == selectedDynamicUpMid }
             if (upIdx >= 0) return upIdx + DYNAMIC_FILTER_CHIPS.size
         }
-        return when (dynamicTypeFilter) {
-            "video" -> 1
-            "opus" -> 2
-            else -> 0
-        }
+        return 0
     }
 
     private fun tabCacheKeyFor(section: Section, subIdx: Int = 0): String = when (section) {
         Section.RECOMMEND -> "RECOMMEND"
         Section.DISCOVER -> "DISCOVER_$subIdx"
         Section.DYNAMIC -> {
-            val (flt, mid) = when (subIdx) {
-                0 -> "all" to 0L
-                1 -> "video" to 0L
-                2 -> "opus" to 0L
-                else -> "all" to (dynamicUps.getOrNull(subIdx - DYNAMIC_FILTER_CHIPS.size)?.first ?: 0L)
-            }
-            "DYNAMIC_${flt}_$mid"
+            val mid = if (subIdx <= 0) 0L else (dynamicUps.getOrNull(subIdx - DYNAMIC_FILTER_CHIPS.size)?.first ?: 0L)
+            "DYNAMIC_${dynamicTypeFilter}_$mid"
         }
         Section.BANGUMI -> "BANGUMI_$subIdx"
         Section.LIVE -> "LIVE_$subIdx"
@@ -325,13 +331,8 @@ class MainActivity : AppCompatActivity() {
         Section.DYNAMIC -> {
             if (!authStorage.isLoggedIn()) emptyList()
             else {
-                val (flt, mid) = when (subIdx) {
-                    0 -> "all" to 0L
-                    1 -> "video" to 0L
-                    2 -> "opus" to 0L
-                    else -> "all" to (dynamicUps.getOrNull(subIdx - DYNAMIC_FILTER_CHIPS.size)?.first ?: 0L)
-                }
-                biliApi.fetchDynamicVideos(offset = "", hostMid = mid, filterType = flt).items
+                val mid = if (subIdx <= 0) 0L else (dynamicUps.getOrNull(subIdx - DYNAMIC_FILTER_CHIPS.size)?.first ?: 0L)
+                biliApi.fetchDynamicVideos(offset = "", hostMid = mid, filterType = dynamicTypeFilter).items
             }
         }
         Section.BANGUMI -> when (subIdx) {
@@ -456,15 +457,7 @@ class MainActivity : AppCompatActivity() {
                     reloadCurrentSection()
                 }
                 Section.DYNAMIC -> {
-                    when (pos) {
-                        0 -> { dynamicTypeFilter = "all"; selectedDynamicUpMid = 0L }
-                        1 -> { dynamicTypeFilter = "video"; selectedDynamicUpMid = 0L }
-                        2 -> { dynamicTypeFilter = "opus"; selectedDynamicUpMid = 0L }
-                        else -> {
-                            dynamicTypeFilter = "all"
-                            selectedDynamicUpMid = dynamicUps.getOrNull(pos - DYNAMIC_FILTER_CHIPS.size)?.first ?: 0L
-                        }
-                    }
+                    selectedDynamicUpMid = if (pos <= 0) 0L else (dynamicUps.getOrNull(pos - DYNAMIC_FILTER_CHIPS.size)?.first ?: 0L)
                     reloadCurrentSection()
                 }
                 Section.BANGUMI -> {
@@ -485,6 +478,21 @@ class MainActivity : AppCompatActivity() {
         binding.rvFavFolders.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         binding.rvFavFolders.adapter = subTabAdapter
         (binding.rvFavFolders.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
+
+        binding.btnDynamicTypeToggle.setOnClickListener {
+            dynamicTypeFilter = when (dynamicTypeFilter) {
+                "all" -> "video"
+                "video" -> "opus"
+                else -> "all"
+            }
+            updateDynamicTypeToggleUi()
+            reloadCurrentSection()
+        }
+        binding.btnDynamicTypeToggle.setOnFocusChangeListener { v, hasFocus ->
+            v.animate().cancel()
+            val s = if (hasFocus) 1.04f else 1.0f
+            v.animate().scaleX(s).scaleY(s).setDuration(90L).start()
+        }
     }
 
     private fun cancelPendingTopTabSwitch() {
@@ -645,6 +653,7 @@ class MainActivity : AppCompatActivity() {
         binding.navLive.isSelected = section == Section.LIVE
         binding.navLibrary.isSelected = section == Section.LIBRARY
 
+        updateDynamicTypeToggleUi()
         when (section) {
             Section.RECOMMEND -> {
                 binding.rvFavFolders.visibility = View.GONE
@@ -662,7 +671,7 @@ class MainActivity : AppCompatActivity() {
                 binding.rvFavFolders.visibility = View.VISIBLE
                 val initIdx = currentDynamicChipIndex()
                 submitSubTabsPreservingFocus(DYNAMIC_FILTER_CHIPS + dynamicUps.map { it.second }, initIdx)
-                binding.tvSectionHint.text = "关注动态 · 全部视频 / 图文专栏 / 全部动态 / UP 主"
+                binding.tvSectionHint.text = "关注动态 · 左侧独立切换 全部 / 视频 / 图文，右侧直选 UP 主"
                 lifecycleScope.launch {
                     val ups = biliApi.fetchDynamicPortalUps()
                     if (ups.isNotEmpty() && currentSection == Section.DYNAMIC) {
@@ -961,7 +970,11 @@ class MainActivity : AppCompatActivity() {
                             res.items
                         }
                         1 -> biliApi.fetchToView()
-                        2 -> biliApi.fetchFollowings(page = reqPage)
+                        2 -> {
+                            val list = biliApi.fetchFollowings(page = reqPage)
+                            if (list.size < 50) nextHasMore = false
+                            list
+                        }
                         else -> {
                             val folder = favFolders.getOrNull(reqLibrarySub - 3)
                             when {
@@ -1443,7 +1456,7 @@ class MainActivity : AppCompatActivity() {
                             return true
                         }
                     }
-                    if (findRecyclerChild(binding.rvFavFolders, focused) != null) {
+                    if (focused === binding.btnDynamicTypeToggle || findRecyclerChild(binding.rvFavFolders, focused) != null) {
                         getActiveNavView().requestFocus()
                         return true
                     }
@@ -1473,6 +1486,16 @@ class MainActivity : AppCompatActivity() {
                             return true
                         }
                     }
+                    if (focused === binding.btnDynamicTypeToggle) {
+                        if (adapter.itemCount > 0 && binding.rvVideos.visibility == View.VISIBLE) {
+                            focusCurrentGridRemembered()
+                            return true
+                        } else if (binding.btnMainRetry.visibility == View.VISIBLE) {
+                            binding.btnMainRetry.requestFocus()
+                            return true
+                        }
+                    }
+
                     val chipChild = findRecyclerChild(binding.rvFavFolders, focused)
                     if (chipChild != null) {
                         val pos = binding.rvFavFolders.getChildAdapterPosition(chipChild)
@@ -1508,10 +1531,25 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
 
+                    if (focused === binding.btnDynamicTypeToggle) {
+                        if (isLeft) return true
+                        if (isRight && binding.rvFavFolders.visibility == View.VISIBLE && subTabAdapter.itemCount > 0) {
+                            binding.rvFavFolders.scrollToPosition(0)
+                            binding.rvFavFolders.post {
+                                binding.rvFavFolders.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                            }
+                            return true
+                        }
+                    }
+
                     val chipChild = findRecyclerChild(binding.rvFavFolders, focused)
                     if (chipChild != null) {
                         val pos = binding.rvFavFolders.getChildAdapterPosition(chipChild)
                         val delta = TabBoundaryHelper.linearBoundaryDelta(isLeft, isRight, pos, subTabAdapter.itemCount)
+                        if (delta == -1 && binding.btnDynamicTypeToggle.visibility == View.VISIBLE) {
+                            binding.btnDynamicTypeToggle.requestFocus()
+                            return true
+                        }
                         if (delta != 0) {
                             return true
                         }

@@ -347,7 +347,7 @@ internal fun PlayerActivity.sendDanmakuNow(cid: Long, text: String) {
                 DanmakuItem(
                     timeSec = posMs / 1000.0,
                     mode = 1,
-                    color = 0xFFFF6699.toInt(),
+                    color = 0xFF22D3EE.toInt(),
                     text = text
                 )
             )

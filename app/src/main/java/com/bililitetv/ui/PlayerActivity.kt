@@ -27,6 +27,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.bililitetv.BiliApp
 import com.bililitetv.data.AuthStorage
@@ -293,7 +294,7 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }
         )
-        binding.rvPlayerRelated.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        binding.rvPlayerRelated.layoutManager = GridLayoutManager(this, 4)
         binding.rvPlayerRelated.adapter = miniRelatedAdapter
         (binding.rvPlayerRelated.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
         val switchShelfTab: (Int) -> Unit = { mode ->
@@ -389,6 +390,11 @@ class PlayerActivity : AppCompatActivity() {
         binding.btnPlayerDanmakuSettings.setOnClickListener { showDanmakuSettingsModal() }
         binding.btnPlayerAudioTrack.setOnClickListener { showAudioTrackPicker() }
         binding.btnPlayerChapter.setOnClickListener { showChapterPicker() }
+        binding.btnPlayerComments.setOnClickListener {
+            lastFocusedQuickMenuBtnId = it.id
+            setQuickMenuVisible(false)
+            toggleCommentSidebar()
+        }
         binding.btnPlayerSendDanmaku.setOnClickListener { showSendDanmakuModal() }
         binding.btnPlayerAudioOnly.setOnClickListener {
             setQuickMenuVisible(false)
@@ -411,7 +417,7 @@ class PlayerActivity : AppCompatActivity() {
             binding.btnQuickQuality, binding.btnQuickSpeed, binding.btnQuickDanmaku, binding.btnQuickSubtitle,
             binding.btnQuickResize, binding.btnQuickPlayEnd, binding.btnQuickBoost, binding.btnQuickSleep,
             binding.btnQuickDmSize, binding.btnQuickDmAlpha, binding.btnQuickDmArea, binding.btnPlayerDanmakuSettings,
-            binding.btnPlayerAudioTrack, binding.btnPlayerChapter, binding.btnPlayerSendDanmaku,
+            binding.btnPlayerAudioTrack, binding.btnPlayerChapter, binding.btnPlayerComments, binding.btnPlayerSendDanmaku,
             binding.btnPlayerAudioOnly, binding.btnPlayerMore, binding.btnPlayerDetail
         ).forEach { btn ->
             btn.setOnFocusChangeListener { v, hasFocus ->
@@ -844,6 +850,7 @@ class PlayerActivity : AppCompatActivity() {
             playerRelatedSeenBvids.clear()
             playerRelatedSeenBvids.add(resolvedPartBvid)
             playerRelatedHasMore = true
+            isLoadingMorePlayerRelated = false
             relatedVideos = rel.filter { playerRelatedSeenBvids.add(it.bvid) }
             updateMenuLabels()
             if (binding.layoutRelatedShelf.visibility == View.VISIBLE && shelfTabMode == 0) {
@@ -1537,11 +1544,16 @@ class PlayerActivity : AppCompatActivity() {
                     }
                     found
                 }
+                val shelfSpan = (binding.rvPlayerRelated.layoutManager as? GridLayoutManager)?.spanCount ?: 4
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_DPAD_UP -> {
                         if (inRv) {
-                            activeShelfTabButton().requestFocus()
-                            return true
+                            val holder = currentFocus?.let { binding.rvPlayerRelated.findContainingViewHolder(it) }
+                            val pos = holder?.bindingAdapterPosition ?: 0
+                            if (pos < shelfSpan) {
+                                activeShelfTabButton().requestFocus()
+                                return true
+                            }
                         }
                         if (isTab) {
                             setRelatedShelfVisible(false)
@@ -1555,7 +1567,7 @@ class PlayerActivity : AppCompatActivity() {
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
                         if (isTab) {
-                            val lm = binding.rvPlayerRelated.layoutManager as? LinearLayoutManager
+                            val lm = binding.rvPlayerRelated.layoutManager as? GridLayoutManager
                             val firstPos = lm?.findFirstCompletelyVisibleItemPosition()?.takeIf { it >= 0 }
                                 ?: lm?.findFirstVisibleItemPosition()?.takeIf { it >= 0 } ?: 0
                             val target = binding.rvPlayerRelated.findViewHolderForAdapterPosition(firstPos)?.itemView
@@ -1563,13 +1575,19 @@ class PlayerActivity : AppCompatActivity() {
                             target?.requestFocus()
                             return true
                         }
-                        if (inRv) return true
+                        if (inRv) {
+                            val holder = currentFocus?.let { binding.rvPlayerRelated.findContainingViewHolder(it) }
+                            val pos = holder?.bindingAdapterPosition ?: 0
+                            val lastIdx = (miniRelatedAdapter.itemCount - 1).coerceAtLeast(0)
+                            if (pos / shelfSpan >= lastIdx / shelfSpan) return true
+                        }
                     }
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
                         if (isTab && fid == binding.btnShelfTabRelated.id) return true
                         if (inRv) {
                             val holder = currentFocus?.let { binding.rvPlayerRelated.findContainingViewHolder(it) }
-                            if (holder == null || holder.bindingAdapterPosition <= 0) return true
+                            val pos = holder?.bindingAdapterPosition ?: 0
+                            if (pos % shelfSpan == 0) return true
                         }
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
@@ -1583,8 +1601,9 @@ class PlayerActivity : AppCompatActivity() {
                         }
                         if (inRv) {
                             val holder = currentFocus?.let { binding.rvPlayerRelated.findContainingViewHolder(it) }
+                            val pos = holder?.bindingAdapterPosition ?: 0
                             val lastIdx = (miniRelatedAdapter.itemCount - 1).coerceAtLeast(0)
-                            if (holder != null && holder.bindingAdapterPosition >= lastIdx) return true
+                            if (pos % shelfSpan == shelfSpan - 1 || pos >= lastIdx) return true
                         }
                     }
                 }
@@ -2255,6 +2274,7 @@ class PlayerActivity : AppCompatActivity() {
         val cachedCid = if (item.cid > 0L) item.cid else BiliApp.tvChannelFeed.getPrefetchedCid(item.bvid)
         cids = if (cachedCid > 0L) longArrayOf(cachedCid) else longArrayOf()
         partTitles = emptyArray()
+        partCovers = emptyArray()
         currentPartIndex = 0
         showNotice("随心看 #${BiliApp.tvChannelFeed.channelNumber()} · ${item.title.take(18)}")
         loadPart(0, resumeSec = 0)
@@ -2329,6 +2349,7 @@ class PlayerActivity : AppCompatActivity() {
         epIds = longArrayOf()
         cids = if (next.cid > 0L) longArrayOf(next.cid) else longArrayOf()
         partTitles = emptyArray()
+        partCovers = emptyArray()
         currentPartIndex = 0
         loadPart(0, resumeSec = 0)
     }
@@ -2338,21 +2359,28 @@ class PlayerActivity : AppCompatActivity() {
     internal fun loadMorePlayerRelatedVideos() {
         if (isLoadingMorePlayerRelated || !playerRelatedHasMore) return
         val seed = relatedVideos.lastOrNull()?.bvid ?: return
+        val reqGen = partSessionGen
         isLoadingMorePlayerRelated = true
         lifecycleScope.launch {
-            runCatching { biliApi.fetchRelatedVideos(seed) }
-                .onSuccess { fetched ->
-                    val more = fetched.filter { playerRelatedSeenBvids.add(it.bvid) }
-                    if (more.isEmpty()) {
-                        playerRelatedHasMore = false
-                    } else {
-                        relatedVideos = relatedVideos + more
-                        if (binding.layoutRelatedShelf.visibility == View.VISIBLE && shelfTabMode == 0) {
-                            miniRelatedAdapter.append(more)
+            try {
+                runCatching { biliApi.fetchRelatedVideos(seed) }
+                    .onSuccess { fetched ->
+                        if (reqGen != partSessionGen) return@onSuccess
+                        val more = fetched.filter { playerRelatedSeenBvids.add(it.bvid) }
+                        if (more.isEmpty()) {
+                            playerRelatedHasMore = false
+                        } else {
+                            relatedVideos = relatedVideos + more
+                            if (binding.layoutRelatedShelf.visibility == View.VISIBLE && shelfTabMode == 0) {
+                                miniRelatedAdapter.append(more)
+                            }
                         }
                     }
+            } finally {
+                if (reqGen == partSessionGen) {
+                    isLoadingMorePlayerRelated = false
                 }
-            isLoadingMorePlayerRelated = false
+            }
         }
     }
 }

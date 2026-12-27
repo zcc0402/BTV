@@ -60,7 +60,7 @@ class MiniRelatedAdapter(
 
     override fun onBindViewHolder(holder: MiniHolder, position: Int) {
         holder.bind(items[position])
-        if (items.size >= 4 && position >= items.size - 4) {
+        if (items.size >= 4 && position >= items.size - 8) {
             onNearEnd?.invoke()
         }
     }
