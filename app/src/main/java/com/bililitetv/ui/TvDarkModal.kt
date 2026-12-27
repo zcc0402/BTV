@@ -177,10 +177,16 @@ object TvDarkModal {
         edit.requestFocus()
     }
 
-    private fun safeShow(context: Context, dialog: Dialog): Boolean {
+    private fun safeShow(context: Context, dialog: Dialog, onDismiss: (() -> Unit)? = null): Boolean {
         val act = context as? android.app.Activity
         if (act != null && (act.isFinishing || act.isDestroyed)) return false
-        return runCatching { dialog.show(); true }.getOrDefault(false)
+        dialog.setOnDismissListener {
+            TvToast.clearOverlayWindow(dialog.window)
+            onDismiss?.invoke()
+        }
+        val shown = runCatching { dialog.show(); true }.getOrDefault(false)
+        if (shown) TvToast.setOverlayWindow(dialog.window)
+        return shown
     }
 
     private fun createBaseDialog(context: Context): Dialog {
@@ -264,9 +270,8 @@ object TvDarkModal {
         val closeBtn = makePillButton(context, "关闭") { dialog.dismiss() }
         root.addView(closeBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 42)))
 
-        dialog.setOnDismissListener { onDismiss() }
         dialog.setContentView(root)
-        safeShow(context, dialog)
+        safeShow(context, dialog, onDismiss)
         closeBtn.requestFocus()
         return dialog
     }
@@ -337,9 +342,8 @@ object TvDarkModal {
         btnRow.addView(closeBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(context, 38)))
         root.addView(btnRow)
 
-        dialog.setOnDismissListener { onDismiss() }
         dialog.setContentView(root)
-        safeShow(context, dialog)
+        safeShow(context, dialog, onDismiss)
         closeBtn.requestFocus()
     }
 
@@ -680,9 +684,6 @@ object TvDarkModal {
         root.addView(hsv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         dialog.setContentView(root)
-        if (onDismiss != null) {
-            dialog.setOnDismissListener { onDismiss() }
-        }
         dialog.window?.let { win ->
             win.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             val params = win.attributes
@@ -711,7 +712,7 @@ object TvDarkModal {
             }
             win.attributes = params
         }
-        safeShow(context, dialog)
+        safeShow(context, dialog, onDismiss)
         buttons.getOrNull(targetIdx)?.post {
             buttons.getOrNull(targetIdx)?.requestFocus()
         }

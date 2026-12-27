@@ -162,8 +162,7 @@ internal fun PlayerActivity.showEpisodePicker() {
         ) { which ->
             if (which != currentPartIndex) {
                 currentPartIndex = which
-                binding.layoutQuickMenu.visibility = View.GONE
-                binding.layoutTopHud.visibility = View.GONE
+                setQuickMenuVisible(false)
                 loadPart(currentPartIndex, resumeSec = 0)
             }
         }
@@ -210,8 +209,7 @@ internal fun PlayerActivity.showEpisodePicker() {
     ) { which ->
         if (which > 0) {
             val target = queueItems.getOrNull(which - 1) ?: return@showRightSheet
-            binding.layoutQuickMenu.visibility = View.GONE
-            binding.layoutTopHud.visibility = View.GONE
+            setQuickMenuVisible(false)
             switchToVideoInPlace(target)
         }
     }
@@ -396,8 +394,7 @@ internal fun PlayerActivity.showChapterPicker() {
         val targetMs = ch.fromSec * 1000L
         player?.seekTo(targetMs)
         binding.danmakuView.onSeekTo(ch.fromSec.toDouble())
-        binding.layoutQuickMenu.visibility = View.GONE
-        binding.layoutTopHud.visibility = View.GONE
+        setQuickMenuVisible(false)
         showNotice("已跳转章节: ${ch.title}")
     }
 }
@@ -524,8 +521,7 @@ internal fun PlayerActivity.showInteractModal() {
                         showNotice("未获取到 UP 主信息")
                     } else {
                         player?.pause()
-                        binding.layoutQuickMenu.visibility = View.GONE
-                        binding.layoutTopHud.visibility = View.GONE
+                        setQuickMenuVisible(false)
                         startActivity(
                             Intent(this@showInteractModal, SpaceActivity::class.java).apply {
                                 putExtra(SpaceActivity.EXTRA_MID, upMid)

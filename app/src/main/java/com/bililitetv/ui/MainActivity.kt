@@ -383,29 +383,57 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var lastAutoUpdateCheckMs: Long = 0L
+    private var autoUpdateCheckRunning: Boolean = false
+    private var pendingAutoUpdateRelease: com.bililitetv.util.ReleaseInfo? = null
+
+    private fun showAutoUpdatePromptIfResumed(info: com.bililitetv.util.ReleaseInfo) {
+        if (info.versionName == authStorage.skippedUpdateVersion) return
+        if (isFinishing || isDestroyed) return
+        if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+            pendingAutoUpdateRelease = info
+            return
+        }
+        pendingAutoUpdateRelease = null
+        UpdateProgressDialog.show(
+            activity = this,
+            release = info,
+            isAutoPrompt = true,
+            onSkipVersion = { skippedVer ->
+                authStorage.skippedUpdateVersion = skippedVer
+                pendingAutoUpdateRelease = null
+            }
+        )
+    }
 
     private fun checkForUpdatesSilently(force: Boolean = false) {
         if (!authStorage.autoCheckUpdateEnabled) return
         if (authStorage.githubRepo.isBlank()) return
+        if (autoUpdateCheckRunning) return
         val now = SystemClock.elapsedRealtime()
         if (!force && lastAutoUpdateCheckMs > 0L && now - lastAutoUpdateCheckMs < 15L * 60_000L) return
-        lastAutoUpdateCheckMs = now
+        autoUpdateCheckRunning = true
         lifecycleScope.launch {
-            val info = runCatching {
-                UpdateManager.checkLatestRelease(
+            try {
+                val checkRes = UpdateManager.checkLatestReleaseResult(
                     context = this@MainActivity,
-                    githubRepo = authStorage.githubRepo,
-                    requireReachableApk = true
+                    githubRepo = authStorage.githubRepo
                 )
-            }.getOrNull() ?: return@launch
-            if (info.versionName == authStorage.skippedUpdateVersion) return@launch
-            if (isFinishing || isDestroyed) return@launch
-            UpdateProgressDialog.show(
-                activity = this@MainActivity,
-                release = info,
-                isAutoPrompt = true,
-                onSkipVersion = { skippedVer -> authStorage.skippedUpdateVersion = skippedVer }
-            )
+                val baseInfo = checkRes.getOrNull()
+                if (checkRes.isSuccess) {
+                    lastAutoUpdateCheckMs = SystemClock.elapsedRealtime()
+                }
+                if (baseInfo == null) return@launch
+                if (baseInfo.versionName == authStorage.skippedUpdateVersion) return@launch
+                val verified = runCatching { UpdateManager.probeBestDownloadRoute(baseInfo) }.getOrNull()
+                if (verified == null) return@launch
+                val readyInfo = baseInfo.copy(
+                    verifiedRouteLabel = verified.first,
+                    verifiedDownloadUrl = verified.second
+                )
+                showAutoUpdatePromptIfResumed(readyInfo)
+            } finally {
+                autoUpdateCheckRunning = false
+            }
         }
     }
 
@@ -1388,7 +1416,12 @@ class MainActivity : AppCompatActivity() {
             adapter.notifyDataSetChanged()
         }
         adapter.syncWatchProgress()
-        checkForUpdatesSilently(force = false)
+        val pendingRel = pendingAutoUpdateRelease
+        if (pendingRel != null) {
+            showAutoUpdatePromptIfResumed(pendingRel)
+        } else {
+            checkForUpdatesSilently(force = false)
+        }
         if (needsHistoryRefreshOnResume && currentSection == Section.LIBRARY && librarySubIndex == 0) {
             needsHistoryRefreshOnResume = false
             suppressCacheOnNextReload = true

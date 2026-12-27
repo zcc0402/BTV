@@ -27,6 +27,7 @@ internal fun PlayerActivity.closeOtherOverlays(target: PlayerActivity.PlayerOver
     if (target != PlayerActivity.PlayerOverlay.CONTROLLER) hideCustomController()
     if (target != PlayerActivity.PlayerOverlay.QUICK_MENU && binding.layoutQuickMenu.visibility == View.VISIBLE) {
         binding.layoutQuickMenu.animate().cancel()
+        binding.layoutQuickMenu.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         binding.layoutQuickMenu.visibility = View.GONE
         binding.layoutQuickMenu.translationX = 0f
         binding.layoutTopHud.visibility = View.GONE

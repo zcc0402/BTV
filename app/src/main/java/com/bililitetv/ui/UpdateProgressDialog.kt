@@ -32,6 +32,7 @@ import kotlinx.coroutines.launch
 object UpdateProgressDialog {
 
     private var activeDialog: Dialog? = null
+    private var activeActivityRef: java.lang.ref.WeakReference<AppCompatActivity>? = null
 
     private fun dp(activity: AppCompatActivity, value: Int): Int =
         (value * activity.resources.displayMetrics.density).toInt()
@@ -46,13 +47,22 @@ object UpdateProgressDialog {
         onSkipVersion: ((String) -> Unit)? = null
     ) {
         if (activity.isFinishing || activity.isDestroyed) return
-        if (activeDialog?.isShowing == true) return
+        if (isAutoPrompt && !activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
+        val existing = activeDialog
+        if (existing?.isShowing == true) {
+            if (!isAutoPrompt && activeActivityRef?.get() !== activity) {
+                runCatching { existing.dismiss() }
+            } else {
+                return
+            }
+        }
 
         val dialog = Dialog(activity).apply {
             requestWindowFeature(Window.FEATURE_NO_TITLE)
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         }
         activeDialog = dialog
+        activeActivityRef = java.lang.ref.WeakReference(activity)
 
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -276,7 +286,10 @@ object UpdateProgressDialog {
         dialog.setOnDismissListener {
             TvToast.clearOverlayWindow(dialog.window)
             downloadJob?.cancel()
-            if (activeDialog === dialog) activeDialog = null
+            if (activeDialog === dialog) {
+                activeDialog = null
+                activeActivityRef = null
+            }
         }
 
         fun applyProgress(p: DownloadProgress) {
