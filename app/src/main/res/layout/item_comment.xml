@@ -2,12 +2,16 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginBottom="10dp"
+    android:layout_marginBottom="6dp"
     android:background="@drawable/card_focus_bg"
     android:focusable="true"
     android:orientation="vertical"
-    android:padding="13dp">
+    android:paddingStart="11dp"
+    android:paddingTop="9dp"
+    android:paddingEnd="11dp"
+    android:paddingBottom="9dp">
 
+    <!-- Compact Single-Line Header: Avatar + Author + VIP Badge -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -15,12 +19,11 @@
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
-        <!-- Focusable Circular User Avatar -->
         <FrameLayout
             android:id="@+id/layoutCommentAvatar"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:layout_marginEnd="10dp"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_marginEnd="8dp"
             android:background="@drawable/apple_avatar_circle"
             android:clickable="true"
             android:focusable="true"
@@ -32,7 +35,7 @@
                 android:layout_height="match_parent"
                 android:gravity="center"
                 android:textColor="@color/tv_text_primary"
-                android:textSize="12sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <ImageView
@@ -43,96 +46,73 @@
                 android:scaleType="centerCrop" />
         </FrameLayout>
 
-        <LinearLayout
+        <TextView
+            android:id="@+id/tvCommentAuthor"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:orientation="vertical">
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/tv_text_primary"
+            android:textSize="12.5sp"
+            android:textStyle="bold" />
 
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/tvCommentAuthor"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:textColor="@color/tv_text_primary"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvCommentVipBadge"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:background="@drawable/vip_badge_bg"
-                    android:paddingStart="5dp"
-                    android:paddingTop="1dp"
-                    android:paddingEnd="5dp"
-                    android:paddingBottom="1dp"
-                    android:text="大会员"
-                    android:textColor="#FF22D3EE"
-                    android:textSize="10sp"
-                    android:textStyle="bold"
-                    android:visibility="gone" />
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/tvCommentLikes"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:textColor="@color/tv_text_secondary"
-                android:textSize="11sp" />
-        </LinearLayout>
+        <TextView
+            android:id="@+id/tvCommentVipBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/vip_badge_bg"
+            android:paddingStart="5dp"
+            android:paddingTop="1dp"
+            android:paddingEnd="5dp"
+            android:paddingBottom="1dp"
+            android:text="大会员"
+            android:textColor="#FF22D3EE"
+            android:textSize="9.5sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
     </LinearLayout>
 
     <TextView
         android:id="@+id/tvCommentBody"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="44dp"
-        android:layout_marginTop="6dp"
-        android:lineSpacingExtra="2.5dp"
+        android:layout_marginStart="36dp"
+        android:layout_marginTop="3dp"
+        android:lineSpacingExtra="2dp"
         android:textColor="#F2F2F7"
-        android:textSize="13.5sp" />
+        android:textSize="13sp" />
 
     <TextView
         android:id="@+id/tvCommentLinks"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="44dp"
-        android:layout_marginTop="6dp"
+        android:layout_marginStart="36dp"
+        android:layout_marginTop="4dp"
         android:ellipsize="end"
         android:maxLines="1"
         android:textColor="#64D2FF"
-        android:textSize="12sp"
+        android:textSize="11.5sp"
         android:visibility="gone" />
 
-    <!-- Directly Focusable & Clickable Image Thumbnail -> Press OK to view fullscreen -->
-    <LinearLayout
+    <!-- Clean Directly-Focusable Image Thumbnail (no verbose text next to image) -->
+    <FrameLayout
         android:id="@+id/layoutCommentImages"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="44dp"
-        android:layout_marginTop="8dp"
+        android:layout_marginStart="36dp"
+        android:layout_marginTop="6dp"
         android:background="@drawable/comment_thumb_focus_bg"
         android:clickable="true"
         android:focusable="true"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:padding="5dp"
+        android:padding="3dp"
         android:visibility="gone">
 
         <ImageView
             android:id="@+id/ivCommentThumb"
-            android:layout_width="104dp"
-            android:layout_height="62dp"
+            android:layout_width="96dp"
+            android:layout_height="60dp"
             android:background="#FF1C1C1E"
             android:contentDescription="Comment Image"
             android:scaleType="centerCrop" />
@@ -141,26 +121,43 @@
             android:id="@+id/tvCommentImageBadge"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
-            android:layout_marginEnd="6dp"
-            android:textColor="@color/tv_text_secondary"
-            android:textSize="12sp" />
-    </LinearLayout>
+            android:layout_gravity="bottom|end"
+            android:layout_margin="3dp"
+            android:background="#B8000000"
+            android:paddingStart="5dp"
+            android:paddingTop="1dp"
+            android:paddingEnd="5dp"
+            android:paddingBottom="1dp"
+            android:textColor="#FFFFFFFF"
+            android:textSize="10sp"
+            android:visibility="gone" />
+    </FrameLayout>
 
-    <!-- Clean Action Meta Row (Like icon + count, Reply count) -->
+    <!-- Single Compact Footer Meta Row: Time · IP on left, Like icon + count on right -->
     <LinearLayout
         android:id="@+id/layoutCommentMetaRow"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="44dp"
-        android:layout_marginTop="7dp"
+        android:layout_marginStart="36dp"
+        android:layout_marginTop="4dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
+        <TextView
+            android:id="@+id/tvCommentLikes"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/tv_text_secondary"
+            android:textSize="11sp" />
+
         <ImageView
             android:id="@+id/ivCommentLikeIcon"
-            android:layout_width="13dp"
-            android:layout_height="13dp"
+            android:layout_width="12dp"
+            android:layout_height="12dp"
+            android:layout_marginStart="8dp"
             android:contentDescription="点赞"
             android:src="@drawable/ic_tv_thumb_up"
             android:tint="@color/tv_text_secondary" />
@@ -169,18 +166,9 @@
             android:id="@+id/tvCommentLikeCount"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="5dp"
+            android:layout_marginStart="4dp"
             android:textColor="@color/tv_text_secondary"
-            android:textSize="11.5sp" />
-
-        <TextView
-            android:id="@+id/tvCommentReplyCount"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="16dp"
-            android:textColor="@color/tv_text_secondary"
-            android:textSize="11.5sp"
-            android:visibility="gone" />
+            android:textSize="11sp" />
     </LinearLayout>
 
     <!-- Inline Nested Sub-Replies Preview -->
@@ -188,14 +176,14 @@
         android:id="@+id/layoutPreviewReplies"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="44dp"
-        android:layout_marginTop="8dp"
+        android:layout_marginStart="36dp"
+        android:layout_marginTop="6dp"
         android:background="@drawable/comment_sub_box_bg"
         android:orientation="vertical"
-        android:paddingStart="11dp"
-        android:paddingTop="8dp"
-        android:paddingEnd="11dp"
-        android:paddingBottom="8dp"
+        android:paddingStart="9dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="9dp"
+        android:paddingBottom="6dp"
         android:visibility="gone">
 
         <TextView
@@ -206,27 +194,27 @@
             android:lineSpacingExtra="1.5dp"
             android:maxLines="2"
             android:textColor="#E5E5EA"
-            android:textSize="12sp"
+            android:textSize="11.5sp"
             android:visibility="gone" />
 
         <TextView
             android:id="@+id/tvPreviewReply2"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="3dp"
             android:ellipsize="end"
             android:lineSpacingExtra="1.5dp"
             android:maxLines="2"
             android:textColor="#E5E5EA"
-            android:textSize="12sp"
+            android:textSize="11.5sp"
             android:visibility="gone" />
 
         <TextView
             android:id="@+id/tvPreviewMore"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
-            android:textColor="@color/tv_text_secondary"
-            android:textSize="11.5sp" />
+            android:layout_marginTop="4dp"
+            android:textColor="@color/tv_accent"
+            android:textSize="11sp" />
     </LinearLayout>
 </LinearLayout>

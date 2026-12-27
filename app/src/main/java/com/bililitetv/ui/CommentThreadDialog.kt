@@ -81,7 +81,6 @@ object CommentThreadDialog {
         var isLoading = false
         var noMore = rootComment.replyCount <= 0
         var loadJob: Job? = null
-        dialog.setOnDismissListener { loadJob?.cancel() }
 
         lateinit var threadAdapter: ThreadRecyclerAdapter
         fun loadPage(reset: Boolean) {
@@ -167,9 +166,14 @@ object CommentThreadDialog {
             win.attributes = params
         }
 
-        runCatching { dialog.setOnDismissListener { TvToast.clearOverlayWindow(dialog.window) }
-        dialog.show()
-        TvToast.setOverlayWindow(dialog.window) }
+        dialog.setOnDismissListener {
+            loadJob?.cancel()
+            TvToast.clearOverlayWindow(dialog.window)
+        }
+        runCatching {
+            dialog.show()
+            TvToast.setOverlayWindow(dialog.window)
+        }
         if (rootComment.previewReplies.isNotEmpty()) {
             threadAdapter.submitReplies(rootComment.previewReplies)
         }
@@ -313,13 +317,11 @@ object CommentThreadDialog {
             CommentEmoteRenderer.bind(bodyTv, rootComment.content, rootComment.emotes, rootComment.rpid)
             card.addView(bodyTv)
 
-            // Direct-focusable image thumbnail if root comment has images
+            // Direct-focusable clean image thumbnail if root comment has images
             if (rootComment.images.isNotEmpty()) {
-                val imgWrap = LinearLayout(parent.context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
+                val imgWrap = android.widget.FrameLayout(parent.context).apply {
                     setBackgroundResource(R.drawable.comment_thumb_focus_bg)
-                    setPadding(dp(5), dp(5), dp(10), dp(5))
+                    setPadding(dp(3), dp(3), dp(3), dp(3))
                     isFocusable = true
                     isClickable = true
                     setOnClickListener { onImageClick(rootComment) }
@@ -331,18 +333,28 @@ object CommentThreadDialog {
                         crossfade(true)
                     }
                 }
-                val badge = TextView(parent.context).apply {
-                    text = if (rootComment.images.size > 1) "${rootComment.images.size} 张图 · 看大图" else "查看大图"
-                    textSize = 12f
-                    setTextColor(Color.parseColor("#D1D1D6"))
-                    setPadding(dp(10), 0, 0, 0)
+                imgWrap.addView(thumb, android.widget.FrameLayout.LayoutParams(dp(96), dp(60)))
+                if (rootComment.images.size > 1) {
+                    val badge = TextView(parent.context).apply {
+                        text = "${rootComment.images.size}图"
+                        textSize = 10f
+                        setTextColor(Color.WHITE)
+                        setBackgroundColor(Color.parseColor("#B8000000"))
+                        setPadding(dp(5), dp(1), dp(5), dp(1))
+                    }
+                    imgWrap.addView(
+                        badge,
+                        android.widget.FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            Gravity.BOTTOM or Gravity.END
+                        ).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
+                    )
                 }
-                imgWrap.addView(thumb, LinearLayout.LayoutParams(dp(100), dp(60)))
-                imgWrap.addView(badge)
                 card.addView(
                     imgWrap,
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        topMargin = dp(8)
+                        topMargin = dp(6)
                     }
                 )
             }
@@ -367,16 +379,38 @@ object CommentThreadDialog {
                 )
             }
 
-            // Meta line with time + IP location
-            val metaTv = TextView(parent.context).apply {
-                val timeStr = TimeFormat.relativeTime(rootComment.ctimeSec).let { if (it.isNotBlank()) " · $it" else "" }
-                val ipStr = if (rootComment.ipLocation.isNotBlank()) " · ${rootComment.ipLocation}" else ""
-                text = "赞 ${rootComment.likes}$timeStr$ipStr"
-                textSize = 11.5f
-                setTextColor(Color.parseColor("#8E8E93"))
-                setPadding(0, dp(8), 0, 0)
+            // Compact footer row: Time · IP on left, Like icon + count on right
+            val metaRow = LinearLayout(parent.context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(6), 0, 0)
             }
-            card.addView(metaTv)
+            val metaParts = mutableListOf<String>()
+            val relT = TimeFormat.relativeTime(rootComment.ctimeSec)
+            if (relT.isNotBlank()) metaParts.add(relT)
+            if (rootComment.ipLocation.isNotBlank()) metaParts.add(rootComment.ipLocation)
+            val metaTv = TextView(parent.context).apply {
+                text = metaParts.joinToString(" · ")
+                textSize = 11f
+                setTextColor(Color.parseColor("#9CA3AF"))
+            }
+            metaRow.addView(metaTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (rootComment.likes > 0) {
+                val likeColor = if (rootComment.upLiked) VIP_PINK else Color.parseColor("#9CA3AF")
+                val likeIv = ImageView(parent.context).apply {
+                    setImageResource(R.drawable.ic_tv_thumb_up)
+                    setColorFilter(likeColor)
+                }
+                val likeTv = TextView(parent.context).apply {
+                    text = if (rootComment.likes >= 10000) "%.1f万".format(rootComment.likes / 10000.0).replace(".0万", "万") else rootComment.likes.toString()
+                    textSize = 11f
+                    setTextColor(likeColor)
+                    setPadding(dp(4), 0, 0, 0)
+                }
+                metaRow.addView(likeIv, LinearLayout.LayoutParams(dp(12), dp(12)))
+                metaRow.addView(likeTv)
+            }
+            card.addView(metaRow)
             wrap.addView(card)
 
             val subLabel = TextView(parent.context).apply {
@@ -425,16 +459,36 @@ object CommentThreadDialog {
                 }
                 CommentEmoteRenderer.bind(b.tvCommentBody, item.content, item.emotes, item.rpid)
                 b.tvCommentLinks.visibility = View.GONE
-                val timeText = TimeFormat.relativeTime(item.ctimeSec).let { if (it.isNotBlank()) " · $it" else "" }
-                val ipText = if (item.ipLocation.isNotBlank()) " · ${item.ipLocation}" else ""
-                b.tvCommentLikes.text = "赞 ${item.likes}$timeText$ipText"
+                val metaParts = mutableListOf<String>()
+                val relT = TimeFormat.relativeTime(item.ctimeSec)
+                if (relT.isNotBlank()) metaParts.add(relT)
+                if (item.ipLocation.isNotBlank()) metaParts.add(item.ipLocation)
+                b.tvCommentLikes.text = metaParts.joinToString(" · ")
+                val hasLikes = item.likes > 0
+                if (hasLikes) {
+                    val likeColor = if (item.upLiked) VIP_PINK else Color.parseColor("#9CA3AF")
+                    b.ivCommentLikeIcon.visibility = View.VISIBLE
+                    b.tvCommentLikeCount.visibility = View.VISIBLE
+                    b.tvCommentLikeCount.text = if (item.likes >= 10000) "%.1f万".format(item.likes / 10000.0).replace(".0万", "万") else item.likes.toString()
+                    b.tvCommentLikeCount.setTextColor(likeColor)
+                    b.ivCommentLikeIcon.setColorFilter(likeColor)
+                } else {
+                    b.ivCommentLikeIcon.visibility = View.GONE
+                    b.tvCommentLikeCount.visibility = View.GONE
+                }
+                b.layoutCommentMetaRow.visibility = if (metaParts.isEmpty() && !hasLikes) View.GONE else View.VISIBLE
                 if (item.images.isNotEmpty()) {
                     b.layoutCommentImages.visibility = View.VISIBLE
                     b.ivCommentThumb.load(ImageUrlOptimizer.forCommentThumb(item.images.first().url)) {
                         size(360, 360)
                         crossfade(true)
                     }
-                    b.tvCommentImageBadge.text = if (item.images.size > 1) "${item.images.size}张图" else "看大图"
+                    if (item.images.size > 1) {
+                        b.tvCommentImageBadge.visibility = View.VISIBLE
+                        b.tvCommentImageBadge.text = "${item.images.size}图"
+                    } else {
+                        b.tvCommentImageBadge.visibility = View.GONE
+                    }
                     b.layoutCommentImages.setOnClickListener { onImageClick(item) }
                 } else {
                     b.layoutCommentImages.visibility = View.GONE

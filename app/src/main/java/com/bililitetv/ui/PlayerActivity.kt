@@ -410,11 +410,7 @@ class PlayerActivity : AppCompatActivity() {
         binding.btnPlayerDanmakuSettings.setOnClickListener { showDanmakuSettingsModal() }
         binding.btnPlayerAudioTrack.setOnClickListener { showAudioTrackPicker() }
         binding.btnPlayerChapter.setOnClickListener { showChapterPicker() }
-        binding.btnPlayerComments.setOnClickListener {
-            lastFocusedQuickMenuBtnId = it.id
-            setQuickMenuVisible(false)
-            toggleCommentSidebar()
-        }
+
         binding.btnPlayerSendDanmaku.setOnClickListener { showSendDanmakuModal() }
         binding.btnPlayerAudioOnly.setOnClickListener {
             setQuickMenuVisible(false)
@@ -434,14 +430,16 @@ class PlayerActivity : AppCompatActivity() {
 
         // Remember last focused item in quick menu across open/close cycles
         listOf(
-            binding.btnQuickQuality, binding.btnQuickSpeed, binding.btnQuickDanmaku, binding.btnQuickSubtitle,
+            binding.btnQuickQuality, binding.btnQuickSpeed, binding.btnQuickSubtitle, binding.btnPlayerAudioTrack,
             binding.btnQuickResize, binding.btnQuickPlayEnd, binding.btnQuickBoost, binding.btnQuickSleep,
-            binding.btnQuickDmSize, binding.btnQuickDmAlpha, binding.btnQuickDmArea, binding.btnPlayerDanmakuSettings,
-            binding.btnPlayerAudioTrack, binding.btnPlayerChapter, binding.btnPlayerComments, binding.btnPlayerSendDanmaku,
-            binding.btnPlayerAudioOnly, binding.btnPlayerMore, binding.btnPlayerDetail
+            binding.btnQuickDanmaku, binding.btnQuickDmSize, binding.btnQuickDmAlpha, binding.btnQuickDmArea,
+            binding.btnPlayerSendDanmaku, binding.btnPlayerDanmakuSettings,
+            binding.btnPlayerChapter, binding.btnPlayerAudioOnly, binding.btnPlayerDetail, binding.btnPlayerMore
         ).forEach { btn ->
             btn.setOnFocusChangeListener { v, hasFocus ->
-                if (hasFocus) lastFocusedQuickMenuBtnId = v.id
+                if (hasFocus && binding.layoutQuickMenu.descendantFocusability != ViewGroup.FOCUS_BLOCK_DESCENDANTS) {
+                    lastFocusedQuickMenuBtnId = v.id
+                }
                 v.animate().cancel()
                 val s = if (hasFocus) 1.02f else 1.0f
                 v.animate().scaleX(s).scaleY(s).setDuration(90L).start()
@@ -473,16 +471,20 @@ class PlayerActivity : AppCompatActivity() {
             authStorage.danmakuEnabled = !authStorage.danmakuEnabled
             binding.danmakuView.isDanmakuVisible = authStorage.danmakuEnabled
             updateMenuLabels()
-            showCustomController()
+            binding.tvCtrlFocusHint.text = if (authStorage.danmakuEnabled) "弹幕：已开启" else "弹幕：已关闭"
+            scheduleQuickBarIdleHide()
         }
         binding.btnCtrlInteract.setOnClickListener {
+            lastFocusedCtrlBtnId = it.id
             showInteractModal()
         }
         binding.btnCtrlComments.setOnClickListener {
+            lastFocusedCtrlBtnId = it.id
             hideCustomController()
             toggleCommentSidebar()
         }
         binding.btnCtrlUpSpace.setOnClickListener {
+            lastFocusedCtrlBtnId = it.id
             hideCustomController()
             if (upMid > 0L) {
                 startActivity(
@@ -495,7 +497,20 @@ class PlayerActivity : AppCompatActivity() {
                 showNotice("正在获取 UP 主信息，请稍后再试")
             }
         }
+        binding.btnCtrlDetail.setOnClickListener {
+            lastFocusedCtrlBtnId = it.id
+            hideCustomController()
+            player?.pause()
+            startActivity(
+                Intent(this, DetailActivity::class.java).apply {
+                    putExtra(DetailActivity.EXTRA_BVID, bvid)
+                    putExtra(DetailActivity.EXTRA_TITLE, binding.tvPlayerTitle.text.toString())
+                    putExtra(DetailActivity.EXTRA_AUTHOR, authorName)
+                }
+            )
+        }
         binding.btnCtrlMore.setOnClickListener {
+            lastFocusedCtrlBtnId = it.id
             hideCustomController()
             setQuickMenuVisible(true)
         }
@@ -510,12 +525,13 @@ class PlayerActivity : AppCompatActivity() {
             binding.btnCtrlInteract to "点赞 · 三连",
             binding.btnCtrlComments to "评论区",
             binding.btnCtrlUpSpace to "UP 主空间",
+            binding.btnCtrlDetail to "视频详情页",
             binding.btnCtrlMore to "更多设置"
         )
         quickHints.forEach { (btn, label) ->
             btn.setOnFocusChangeListener { v, hasFocus ->
                 refreshQuickBarIconAlpha()
-                if (hasFocus) {
+                if (hasFocus && binding.layoutCtrlQuickBar.descendantFocusability != ViewGroup.FOCUS_BLOCK_DESCENDANTS) {
                     lastFocusedCtrlBtnId = v.id
                     scheduleQuickBarIdleHide()
                     val dynamicLabel = when (v.id) {
@@ -563,6 +579,18 @@ class PlayerActivity : AppCompatActivity() {
 
     internal fun handleQuickMenuAdjust(viewId: Int, delta: Int): Boolean {
         when (viewId) {
+            binding.btnQuickSpeed.id -> {
+                val n = speedSteps.size
+                speedIndex = (speedIndex + delta + n) % n
+                val sp = speedSteps[speedIndex]
+                applyPlaybackSpeed(sp)
+                showNotice("播放倍速 ${sp}×")
+            }
+            binding.btnQuickDanmaku.id -> {
+                authStorage.danmakuEnabled = !authStorage.danmakuEnabled
+                binding.danmakuView.isDanmakuVisible = authStorage.danmakuEnabled
+                showNotice(if (authStorage.danmakuEnabled) "弹幕已开启" else "弹幕已关闭")
+            }
             binding.btnQuickResize.id -> {
                 authStorage.videoResizeMode = (authStorage.videoResizeMode + delta + 3) % 3
                 applyResizeMode()
@@ -1273,44 +1301,43 @@ class PlayerActivity : AppCompatActivity() {
                     else -> it.take(6).ifBlank { "自动" }
                 }
             }
-        binding.btnQuickQuality.text = "画质 · $qShort"
-        binding.btnQuickSpeed.text = "倍速 · ${speedSteps[speedIndex]}×"
-        binding.btnQuickDanmaku.text = if (authStorage.danmakuEnabled) "弹幕 · 开" else "弹幕 · 关"
+        binding.tvQuickQualityVal.text = "$qShort ›"
+        binding.tvQuickSpeedVal.text = "‹ ${speedSteps[speedIndex]}× ›"
+        binding.tvQuickDanmakuVal.text = if (authStorage.danmakuEnabled) "‹ 开 ›" else "‹ 关 ›"
         val activeSubNow = subtitleManager.activeTrack
-        binding.btnQuickSubtitle.text = when {
-            activeSubNow != null -> "字幕 · ${activeSubNow.langDoc.take(4)}"
-            subtitleManager.tracks.isEmpty() -> "字幕 · 无"
-            else -> "字幕 · 关"
+        binding.tvQuickSubtitleVal.text = when {
+            activeSubNow != null -> "${activeSubNow.langDoc.take(5)} ›"
+            subtitleManager.tracks.isEmpty() -> "无"
+            else -> "关 ›"
         }
 
-        // Direct-adjust rows in streamlined right drawer (concise labels)
         val shortResize = resizeModeLabel().replace("原始比例", "原始").replace("充满画面", "铺满").replace("拉伸填满", "拉伸")
-        binding.btnQuickResize.text = "画面比例    ‹ $shortResize ›"
+        binding.tvQuickResizeVal.text = "‹ $shortResize ›"
         val boostText = when (boostLevelIndex) {
             1 -> "+6dB"
             2 -> "+12dB"
             else -> "关"
         }
-        binding.btnQuickBoost.text = "音量增强    ‹ $boostText ›"
+        binding.tvQuickBoostVal.text = "‹ $boostText ›"
         val shortEnd = authStorage.playEndModeLabel().replace("自动连播", "连播").replace("单集循环", "循环").replace("播完暂停", "暂停")
-        binding.btnQuickPlayEnd.text = "播完动作    ‹ $shortEnd ›"
-        val shortSleep = sleepTimerLabel().replace("关闭", "关").replace("播完本集", "本集后")
-        binding.btnQuickSleep.text = "定时关闭    ‹ $shortSleep ›"
-        binding.btnQuickDmSize.text = "弹幕字号    ‹ ${authStorage.danmakuTextSizeSp.toInt()}sp ›"
-        binding.btnQuickDmAlpha.text = "透明度        ‹ ${(authStorage.danmakuAlpha * 100).toInt()}% ›"
-        binding.btnQuickDmArea.text = "显示区域    ‹ ${(authStorage.danmakuAreaRatio * 100).toInt()}% ›"
+        binding.tvQuickPlayEndVal.text = "‹ $shortEnd ›"
+        val shortSleep = sleepTimerLabel().replace("关闭", "关").replace("播完本集后退出", "本集后").replace("播完本集", "本集后")
+        binding.tvQuickSleepVal.text = "‹ $shortSleep ›"
+        binding.tvQuickDmSizeVal.text = "‹ ${authStorage.danmakuTextSizeSp.toInt()}sp ›"
+        binding.tvQuickDmAlphaVal.text = "‹ ${(authStorage.danmakuAlpha * 100).toInt()}% ›"
+        binding.tvQuickDmAreaVal.text = "‹ ${(authStorage.danmakuAreaRatio * 100).toInt()}% ›"
 
         val tracks = currentStreamInfo?.audioTracks.orEmpty()
         if (tracks.size > 1) {
             val tName = tracks.getOrNull(activeAudioTrackIndex)?.label?.substringBefore(" ") ?: "默认"
-            binding.btnPlayerAudioTrack.text = "音轨 · $tName"
+            binding.tvQuickAudioTrackVal.text = "$tName ›"
             binding.btnPlayerAudioTrack.visibility = View.VISIBLE
         } else {
-            binding.btnPlayerAudioTrack.text = "音轨 · 默认"
+            binding.tvQuickAudioTrackVal.text = "默认"
             binding.btnPlayerAudioTrack.visibility = View.VISIBLE
         }
         binding.btnPlayerChapter.visibility = if (chapters.isNotEmpty()) View.VISIBLE else View.GONE
-        if (chapters.isNotEmpty()) binding.btnPlayerChapter.text = "章节 (${chapters.size})"
+        if (chapters.isNotEmpty()) binding.tvQuickChapterVal.text = "${chapters.size} 节 ›"
 
         // Sync bottom progress-bar icon-first quick pills
         val shortQuality = when {
@@ -1356,10 +1383,19 @@ class PlayerActivity : AppCompatActivity() {
             binding.layoutCtrlQuickBar.findViewById<View>(lastFocusedCtrlBtnId)
                 ?.takeIf { it.visibility == View.VISIBLE }
         } else null
-        when {
-            remembered != null -> remembered.requestFocus()
-            isTvChannelMode && binding.btnCtrlNextChannel.visibility == View.VISIBLE -> binding.btnCtrlNextChannel.requestFocus()
-            else -> binding.btnCtrlQuality.requestFocus()
+        val target = when {
+            remembered != null -> remembered
+            isTvChannelMode && binding.btnCtrlNextChannel.visibility == View.VISIBLE -> binding.btnCtrlNextChannel
+            else -> binding.btnCtrlQuality
+        }
+        target.requestFocus()
+        binding.layoutCtrlQuickBar.post {
+            if (isCustomControllerVisible() &&
+                binding.layoutCtrlQuickBar.descendantFocusability != ViewGroup.FOCUS_BLOCK_DESCENDANTS &&
+                !target.hasFocus()
+            ) {
+                target.requestFocus()
+            }
         }
         scheduleQuickBarIdleHide()
     }
@@ -1374,8 +1410,7 @@ class PlayerActivity : AppCompatActivity() {
     internal fun updatePlayerBackgroundFocus() {
         val overlayOpen = binding.layoutQuickMenu.visibility == View.VISIBLE ||
             binding.layoutCommentSidebar.visibility == View.VISIBLE ||
-            binding.layoutRelatedShelf.visibility == View.VISIBLE ||
-            binding.layoutUpNextOverlay.visibility == View.VISIBLE
+            binding.layoutRelatedShelf.visibility == View.VISIBLE
         binding.playerView.descendantFocusability = if (overlayOpen) {
             ViewGroup.FOCUS_BLOCK_DESCENDANTS
         } else {
@@ -1544,15 +1579,9 @@ class PlayerActivity : AppCompatActivity() {
                         val fid = currentFocus?.id ?: -1
                         if (handleQuickMenuAdjust(fid, delta)) return true
                         if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                            if (fid != binding.btnPlayerAudioOnly.id && fid != binding.btnPlayerDetail.id) {
-                                setQuickMenuVisible(false)
-                                return true
-                            }
-                        } else {
-                            if (fid != binding.btnPlayerSendDanmaku.id && fid != binding.btnPlayerMore.id) {
-                                return true
-                            }
+                            setQuickMenuVisible(false)
                         }
+                        return true
                     }
                 }
             } else if (binding.layoutRelatedShelf.visibility == View.VISIBLE) {
@@ -1742,9 +1771,7 @@ class PlayerActivity : AppCompatActivity() {
             }
             return super.onKeyDown(keyCode, event)
         }
-        if (binding.layoutCommentSidebar.visibility == View.VISIBLE ||
-            binding.layoutUpNextOverlay.visibility == View.VISIBLE
-        ) {
+        if (binding.layoutCommentSidebar.visibility == View.VISIBLE) {
             return super.onKeyDown(keyCode, event)
         }
         if (binding.layoutQuickMenu.visibility == View.VISIBLE) {
@@ -2317,6 +2344,7 @@ class PlayerActivity : AppCompatActivity() {
         binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
         binding.layoutCustomController.removeCallbacks(hideQuickBarIdleRunnable)
         binding.layoutSeekPreview.removeCallbacks(hideSeekPreviewRunnable)
+        binding.root.removeCallbacks(bufferingWatchdogRunnable)
         partSessionGen += 1L
         loadPartJob?.cancel()
         metaLoadJob?.cancel()

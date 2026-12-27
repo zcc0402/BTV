@@ -264,39 +264,16 @@ internal fun PlayerActivity.showSleepTimerPicker() {
 internal fun PlayerActivity.showMorePlayerSettingsModal(focusIndex: Int = 0) {
     val cdnCount = currentStreamInfo?.videoUrls?.size ?: 1
     val items = listOf(
-        "播完行为  ·  ${authStorage.playEndModeLabel()}",
-        "睡眠定时关闭  ·  ${sleepTimerLabel()}",
+        "切换 CDN 线路  ·  当前线路 ${cdnIndex + 1}/$cdnCount",
         "A-B 区间循环  ·  ${abLoopLabel()}",
         "快进/快退步长  ·  ${authStorage.seekStepSec} 秒",
         "自动跳过片头  ·  ${if (authStorage.skipIntroSec > 0) "${authStorage.skipIntroSec} 秒" else "关闭"}",
-        "画面比例  ·  ${resizeModeLabel()}",
-        "切换 CDN 线路  ·  当前线路 ${cdnIndex + 1}/$cdnCount",
         "空降助手（跳过广告）  ·  ${if (authStorage.sponsorBlockEnabled) "开启" else "关闭"}",
         "实时参数面板  ·  ${if (showStatsOverlay) "显示" else "隐藏"}"
     )
-    TvDarkModal.showRightSheet(this, "更多播放设置", items, initialSelectedIndex = focusIndex) { which ->
+    TvDarkModal.showRightSheet(this, "线路与进阶参数", items, initialSelectedIndex = focusIndex) { which ->
         when (which) {
             0 -> {
-                authStorage.cyclePlayEndMode()
-                applyPlayEndMode()
-                showNotice("播完行为：${authStorage.playEndModeLabel()}")
-            }
-            1 -> showSleepTimerPicker()
-            2 -> toggleAbLoopStep()
-            3 -> {
-                val step = authStorage.cycleSeekStepSec()
-                showNotice("快进/快退步长已设为 ${step} 秒")
-            }
-            4 -> {
-                val sec = authStorage.cycleSkipIntroSec()
-                showNotice(if (sec > 0) "已设自动跳过片头 ${sec} 秒" else "已关闭自动跳过片头")
-            }
-            5 -> {
-                authStorage.videoResizeMode = (authStorage.videoResizeMode + 1) % 3
-                applyResizeMode()
-                showNotice("画面比例：${resizeModeLabel()}")
-            }
-            6 -> {
                 val info = currentStreamInfo
                 if (info == null || info.videoUrls.size <= 1) {
                     showNotice("当前仅 1 条可用线路")
@@ -307,17 +284,26 @@ internal fun PlayerActivity.showMorePlayerSettingsModal(focusIndex: Int = 0) {
                     startExoPlayback(info, posSec)
                 }
             }
-            7 -> {
+            1 -> toggleAbLoopStep()
+            2 -> {
+                val step = authStorage.cycleSeekStepSec()
+                showNotice("快进/快退步长已设为 ${step} 秒")
+            }
+            3 -> {
+                val sec = authStorage.cycleSkipIntroSec()
+                showNotice(if (sec > 0) "已设自动跳过片头 ${sec} 秒" else "已关闭自动跳过片头")
+            }
+            4 -> {
                 authStorage.sponsorBlockEnabled = !authStorage.sponsorBlockEnabled
                 showNotice(if (authStorage.sponsorBlockEnabled) "空降助手已开启" else "空降助手已关闭")
             }
-            8 -> {
+            5 -> {
                 showStatsOverlay = !showStatsOverlay
                 binding.tvStatsOverlay.visibility = if (showStatsOverlay) View.VISIBLE else View.GONE
             }
         }
         updateMenuLabels()
-        if (which != 1 && which != 6) {
+        if (which != 0) {
             showMorePlayerSettingsModal(focusIndex = which)
         }
     }

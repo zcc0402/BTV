@@ -274,6 +274,7 @@ object UpdateProgressDialog {
 
         var downloadJob: Job? = null
         dialog.setOnDismissListener {
+            TvToast.clearOverlayWindow(dialog.window)
             downloadJob?.cancel()
             if (activeDialog === dialog) activeDialog = null
         }
@@ -355,6 +356,7 @@ object UpdateProgressDialog {
 
         dialog.setContentView(root)
         runCatching { dialog.show() }
+        TvToast.setOverlayWindow(dialog.window)
         btnPrimary.requestFocus()
     }
 }

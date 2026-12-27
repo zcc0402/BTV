@@ -743,7 +743,9 @@ class LivePlayerActivity : AppCompatActivity() {
             win.attributes = params
         }
         if (!isFinishing && !isDestroyed) {
+            dialog.setOnDismissListener { TvToast.clearOverlayWindow(dialog.window) }
             runCatching { dialog.show() }
+            TvToast.setOverlayWindow(dialog.window)
             firstFocusRow?.post { firstFocusRow?.requestFocus() }
         }
     }

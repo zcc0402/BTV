@@ -1,16 +1,16 @@
 package com.bililitetv.ui
 
 import android.graphics.Color
+import android.graphics.Outline
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
-import android.graphics.Outline
-import android.view.ViewOutlineProvider
 import com.bililitetv.databinding.ItemCommentBinding
 import com.bililitetv.model.CommentItem
 import com.bililitetv.util.CommentEmoteRenderer
@@ -27,8 +27,9 @@ class CommentAdapter(
     companion object {
         private val AVATAR_FOCUS_INTERP = OvershootInterpolator(1.25f)
         private val AVATAR_BLUR_INTERP = DecelerateInterpolator()
-        private val VIP_PINK = Color.parseColor("#FF22D3EE")
+        private val VIP_CYAN = Color.parseColor("#FF22D3EE")
         private val NORMAL_AUTHOR = Color.parseColor("#FFF5F5F7")
+        private val MUTED_META = Color.parseColor("#FF9CA3AF")
     }
 
     private val items = mutableListOf<CommentItem>()
@@ -107,7 +108,7 @@ class CommentAdapter(
         val lvTag = if (item.level > 0) "  LV${item.level}" else ""
         val upBadge = if (item.upLiked) "  · UP赞过" else ""
         holder.binding.tvCommentAuthor.text = "$topPrefix${item.author}$lvTag$upBadge"
-        holder.binding.tvCommentAuthor.setTextColor(if (item.isVip) VIP_PINK else NORMAL_AUTHOR)
+        holder.binding.tvCommentAuthor.setTextColor(if (item.isVip) VIP_CYAN else NORMAL_AUTHOR)
 
         if (item.isVip) {
             holder.binding.tvCommentVipBadge.visibility = View.VISIBLE
@@ -125,33 +126,46 @@ class CommentAdapter(
             holder.binding.tvCommentLinks.visibility = View.GONE
         }
 
+        // Single compact footer: Time · IP on left, Like icon + count on right
         val metaParts = mutableListOf<String>()
         val relTime = TimeFormat.relativeTime(item.ctimeSec)
         if (relTime.isNotBlank()) metaParts.add(relTime)
         if (item.ipLocation.isNotBlank()) metaParts.add(item.ipLocation)
         holder.binding.tvCommentLikes.text = metaParts.joinToString(" · ")
-        holder.binding.tvCommentLikes.visibility = if (metaParts.isEmpty()) View.GONE else View.VISIBLE
-        holder.binding.tvCommentLikeCount.text = formatCompactCount(item.likes)
-        val likeColor = if (item.upLiked) VIP_PINK else Color.parseColor("#FF9CA3AF")
-        holder.binding.tvCommentLikeCount.setTextColor(likeColor)
-        holder.binding.ivCommentLikeIcon.setColorFilter(likeColor)
-        if (item.replyCount > 0) {
-            holder.binding.tvCommentReplyCount.visibility = View.VISIBLE
-            holder.binding.tvCommentReplyCount.text = "${formatCompactCount(item.replyCount)} 条回复"
+        val hasLikes = item.likes > 0
+        if (hasLikes) {
+            holder.binding.ivCommentLikeIcon.visibility = View.VISIBLE
+            holder.binding.tvCommentLikeCount.visibility = View.VISIBLE
+            holder.binding.tvCommentLikeCount.text = formatCompactCount(item.likes)
+            val likeColor = if (item.upLiked) VIP_CYAN else MUTED_META
+            holder.binding.tvCommentLikeCount.setTextColor(likeColor)
+            holder.binding.ivCommentLikeIcon.setColorFilter(likeColor)
         } else {
-            holder.binding.tvCommentReplyCount.visibility = View.GONE
+            holder.binding.ivCommentLikeIcon.visibility = View.GONE
+            holder.binding.tvCommentLikeCount.visibility = View.GONE
         }
+        holder.binding.layoutCommentMetaRow.visibility =
+            if (metaParts.isEmpty() && !hasLikes) View.GONE else View.VISIBLE
 
         if (item.images.isNotEmpty()) {
             val first = item.images.first()
-            val isLong = first.width > 0 && first.height > first.width * 1.8
+            val isLong = first.width > 0 && first.height > first.width * 3.5
             holder.binding.layoutCommentImages.visibility = View.VISIBLE
             holder.binding.ivCommentThumb.load(ImageUrlOptimizer.forCommentThumb(first.url)) {
                 size(360, 360)
                 crossfade(true)
             }
-            val typeTag = if (isLong) "长图" else "图"
-            holder.binding.tvCommentImageBadge.text = if (item.images.size > 1) "${item.images.size}张$typeTag" else "看大$typeTag"
+            val badgeText = when {
+                item.images.size > 1 -> "${item.images.size}图"
+                isLong -> "长图"
+                else -> ""
+            }
+            if (badgeText.isNotEmpty()) {
+                holder.binding.tvCommentImageBadge.visibility = View.VISIBLE
+                holder.binding.tvCommentImageBadge.text = badgeText
+            } else {
+                holder.binding.tvCommentImageBadge.visibility = View.GONE
+            }
             holder.binding.layoutCommentImages.setOnClickListener { onImageClick(item) }
         } else {
             holder.binding.layoutCommentImages.visibility = View.GONE
@@ -199,8 +213,7 @@ class CommentAdapter(
 
     private fun formatCompactCount(count: Int): String = when {
         count >= 10000 -> "%.1f万".format(count / 10000.0).replace(".0万", "万")
-        count > 0 -> count.toString()
-        else -> "点赞"
+        else -> count.toString()
     }
 
     override fun getItemCount(): Int = items.size

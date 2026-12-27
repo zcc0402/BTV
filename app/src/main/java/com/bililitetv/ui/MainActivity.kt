@@ -190,6 +190,7 @@ class MainActivity : AppCompatActivity() {
             if (cachedRecommendItems.isNotEmpty()) {
                 currentSection = Section.RECOMMEND
                 binding.navRecommend.isSelected = true
+                binding.layoutSubBar.visibility = View.GONE
                 binding.rvFavFolders.visibility = View.GONE
                 binding.tvSectionHint.text = "推荐 · 菜单键刷新"
                 adapter.submitNewList(cachedRecommendItems)
@@ -654,6 +655,7 @@ class MainActivity : AppCompatActivity() {
         binding.navLibrary.isSelected = section == Section.LIBRARY
 
         updateDynamicTypeToggleUi()
+        binding.layoutSubBar.visibility = if (section == Section.RECOMMEND) View.GONE else View.VISIBLE
         when (section) {
             Section.RECOMMEND -> {
                 binding.rvFavFolders.visibility = View.GONE

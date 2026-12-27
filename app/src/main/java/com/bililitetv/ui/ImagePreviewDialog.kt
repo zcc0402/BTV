@@ -24,8 +24,8 @@ import com.bililitetv.model.CommentImage
 
 /**
  * Full-screen Android TV image & long-image previewer.
- * - Pure OLED dark backdrop (#F2000000), safe memory caps (max 1920x3840), next-image prefetch,
- *   and drawable cleanup on dismiss.
+ * - Pure OLED dark backdrop (#F2000000), unobstructed full-screen viewing with auto-hiding
+ *   bottom status pill (fades out after 2s so it never blocks the image).
  */
 object ImagePreviewDialog {
 
@@ -78,18 +78,40 @@ object ImagePreviewDialog {
         }
         root.addView(progressBar)
 
+        val density = context.resources.displayMetrics.density
         val hud = TextView(context).apply {
             setBackgroundResource(R.drawable.toast_pill_bg)
             setTextColor(Color.WHITE)
-            textSize = 13f
-            setPadding(24, 12, 24, 12)
+            textSize = 12f
+            setPadding((18 * density).toInt(), (8 * density).toInt(), (18 * density).toInt(), (8 * density).toInt())
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            ).apply { topMargin = 20 }
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            ).apply { bottomMargin = (20 * density).toInt() }
+            visibility = View.GONE
         }
         root.addView(hud)
+
+        val hideHudRunnable = Runnable {
+            hud.animate().cancel()
+            hud.animate()
+                .alpha(0f)
+                .setDuration(220L)
+                .withEndAction { hud.visibility = View.GONE }
+                .start()
+        }
+
+        fun showHudBriefly(text: String, autoHide: Boolean = true) {
+            hud.removeCallbacks(hideHudRunnable)
+            hud.animate().cancel()
+            hud.text = text
+            hud.visibility = View.VISIBLE
+            hud.alpha = 0.9f
+            if (autoHide) {
+                hud.postDelayed(hideHudRunnable, 1800L)
+            }
+        }
 
         fun applyDisplayMode() {
             val lp = imageView.layoutParams as FrameLayout.LayoutParams
@@ -108,8 +130,9 @@ object ImagePreviewDialog {
             }
             imageView.layoutParams = lp
             scrollView.scrollTo(0, 0)
-            val modeTag = if (isLongOrZoomed) "放大滚动 · 确定键适应全屏" else "适应全屏 · 确定键放大滚动"
-            hud.text = "${currentIndex + 1} / ${images.size} · $modeTag"
+            val pagePrefix = if (images.size > 1) "${currentIndex + 1} / ${images.size} · " else ""
+            val modeTag = if (isLongOrZoomed) "放大滚动 · 确定键适应全屏" else "确定键放大"
+            showHudBriefly("$pagePrefix$modeTag")
         }
 
         fun prefetchNext(idx: Int) {
@@ -144,13 +167,15 @@ object ImagePreviewDialog {
                     },
                     onError = { _, _ ->
                         progressBar.visibility = View.GONE
-                        hud.text = "图片加载失败 (${currentIndex + 1}/${images.size})"
+                        showHudBriefly("图片加载失败 (${currentIndex + 1}/${images.size})", autoHide = false)
                     }
                 )
             }
         }
 
         dialog.setOnDismissListener {
+            hud.removeCallbacks(hideHudRunnable)
+            hud.animate().cancel()
             imageView.dispose()
             imageView.setImageDrawable(null)
         }

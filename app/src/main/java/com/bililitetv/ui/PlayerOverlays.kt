@@ -45,6 +45,7 @@ internal fun PlayerActivity.setQuickMenuVisible(visible: Boolean) {
         closeOtherOverlays(PlayerActivity.PlayerOverlay.QUICK_MENU)
         updateMenuLabels()
         updatePlayerEndTime()
+        binding.layoutQuickMenu.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         binding.layoutQuickMenu.visibility = View.VISIBLE
         binding.layoutQuickMenu.alpha = 0f
         binding.layoutQuickMenu.translationX = 48f
@@ -56,8 +57,19 @@ internal fun PlayerActivity.setQuickMenuVisible(visible: Boolean) {
             binding.layoutQuickMenu.findViewById<View>(lastFocusedQuickMenuBtnId)
                 ?.takeIf { it.visibility == View.VISIBLE && it.isFocusable }
         } else null
-        (targetBtn ?: binding.btnQuickQuality).requestFocus()
+        val focusTarget = targetBtn ?: binding.btnQuickQuality
+        focusTarget.requestFocus()
+        binding.layoutQuickMenu.post {
+            if (binding.layoutQuickMenu.visibility == View.VISIBLE && !focusTarget.hasFocus()) {
+                focusTarget.requestFocus()
+            }
+        }
     } else {
+        val cur = currentFocus
+        if (cur != null && binding.layoutQuickMenu.findViewById<View>(cur.id) != null && cur.id != View.NO_ID) {
+            lastFocusedQuickMenuBtnId = cur.id
+        }
+        binding.layoutQuickMenu.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         if (activeOverlay == PlayerActivity.PlayerOverlay.QUICK_MENU) {
             activeOverlay = PlayerActivity.PlayerOverlay.NONE
         }
@@ -170,10 +182,13 @@ internal fun PlayerActivity.setCtrlQuickBarFocusable(focusable: Boolean) {
         binding.layoutCtrlQuickBar.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
     } else {
         if (isFocusInCtrlQuickBar()) {
+            currentFocus?.id?.takeIf { it != View.NO_ID }?.let { lastFocusedCtrlBtnId = it }
+        }
+        binding.layoutCtrlQuickBar.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        if (isFocusInCtrlQuickBar()) {
             currentFocus?.clearFocus()
         }
         binding.tvCtrlFocusHint.visibility = View.INVISIBLE
-        binding.layoutCtrlQuickBar.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
     }
 }
 
@@ -478,15 +493,20 @@ internal fun PlayerActivity.updateUpNextCountdown(exo: ExoPlayer) {
     if (binding.layoutRelatedShelf.visibility == View.VISIBLE ||
         binding.layoutCommentSidebar.visibility == View.VISIBLE ||
         binding.layoutQuickMenu.visibility == View.VISIBLE ||
+        isCustomControllerVisible() ||
         isFocusInCtrlQuickBar()
     ) {
+        hideUpNextOverlay()
         return
     }
     if (authStorage.playEndMode != 0 && currentPartIndex + 1 >= cids.size) return
     val dur = exo.duration
-    if (dur <= 15_000L || !exo.isPlaying) return
+    if (dur <= 15_000L || !exo.isPlaying) {
+        hideUpNextOverlay()
+        return
+    }
     val remSec = ((dur - exo.currentPosition) / 1000L).toInt()
-    if (remSec in 1..10) {
+    if (remSec in 1..8) {
         if (remSec == lastUpNextSecShown) return
         lastUpNextSecShown = remSec
         val nextTitle: String
@@ -500,14 +520,14 @@ internal fun PlayerActivity.updateUpNextCountdown(exo: ExoPlayer) {
             nextCover = rel.coverUrl
         }
         binding.tvUpNextCountdown.text = "${remSec}s 后连播 · 返回取消"
-        binding.pbUpNextCountdown.progress = remSec.coerceIn(0, 10)
+        binding.pbUpNextCountdown.max = 8
+        binding.pbUpNextCountdown.progress = remSec.coerceIn(0, 8)
         binding.tvUpNextTitle.text = nextTitle
         if (binding.layoutUpNextOverlay.visibility != View.VISIBLE) {
             if (nextCover.isNotBlank()) binding.ivUpNextCover.load(nextCover)
             binding.layoutUpNextOverlay.visibility = View.VISIBLE
-            binding.btnUpNextNow.requestFocus()
         }
-    } else if (binding.layoutUpNextOverlay.visibility == View.VISIBLE && remSec > 11) {
+    } else if (binding.layoutUpNextOverlay.visibility == View.VISIBLE && remSec > 9) {
         hideUpNextOverlay()
     }
 }

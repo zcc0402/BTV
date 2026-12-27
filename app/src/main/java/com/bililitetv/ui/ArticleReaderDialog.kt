@@ -204,6 +204,7 @@ object ArticleReaderDialog {
         val scrollListener = android.view.ViewTreeObserver.OnScrollChangedListener { updateProgressLabel() }
         scroll.viewTreeObserver.addOnScrollChangedListener(scrollListener)
         dialog.setOnDismissListener {
+            TvToast.clearOverlayWindow(dialog.window)
             if (scroll.viewTreeObserver.isAlive) {
                 scroll.viewTreeObserver.removeOnScrollChangedListener(scrollListener)
             }
@@ -275,6 +276,7 @@ object ArticleReaderDialog {
 
         dialog.setContentView(root)
         runCatching { dialog.show() }
+        TvToast.setOverlayWindow(dialog.window)
         scroll.requestFocus()
 
         activity.lifecycleScope.launch {
