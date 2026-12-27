@@ -430,7 +430,6 @@ class SpaceActivity : AppCompatActivity() {
                 }
                 saveCurrentCache()
             }.onFailure { err ->
-                if (err is kotlinx.coroutines.CancellationException) throw err
                 if (tabSnapshot != currentTab || cacheKeySnapshot != currentCacheKey()) {
                     isLoading = false
                     return@onFailure

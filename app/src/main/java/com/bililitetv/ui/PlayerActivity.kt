@@ -90,6 +90,7 @@ class PlayerActivity : AppCompatActivity() {
     internal var epIds: LongArray = longArrayOf()
     internal var cids: LongArray = longArrayOf()
     internal var partTitles: Array<String> = emptyArray()
+    internal var partCovers: Array<String> = emptyArray()
     internal var currentPartIndex: Int = 0
 
     internal var currentStreamInfo: PlayStreamInfo? = null
@@ -119,23 +120,6 @@ class PlayerActivity : AppCompatActivity() {
     internal var shelfTabMode = 0
     internal var upMoreVideos: List<VideoItem> = emptyList()
     internal var upMoreVideosMid: Long = 0L
-    private var upMoreVideosPage = 1
-    private var upMoreVideosHasMore = true
-    private var isLoadingMoreUpVideos = false
-
-    internal data class PlayHistoryEntry(
-        val bvid: String,
-        val aid: Long,
-        val cid: Long,
-        val title: String,
-        val author: String,
-        val coverUrl: String,
-        val pubDateSec: Long,
-        val resumeSec: Int
-    )
-    internal val playHistoryStack = ArrayDeque<PlayHistoryEntry>()
-    internal val playedSessionBvids = LinkedHashSet<String>()
-    private var isHandlingPlaybackEnd = false
     internal var activeAudioTrackIndex = 0
     internal var upNextDismissedForCurrent = false
     internal var lastUpNextSecShown = -1
@@ -184,6 +168,7 @@ class PlayerActivity : AppCompatActivity() {
     internal val quickSpeedPresets = floatArrayOf(1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f, 4.0f)
     internal var speedIndex = 2
     internal var lastFocusedCtrlBtnId: Int = View.NO_ID
+    internal var lastFocusedQuickMenuBtnId: Int = View.NO_ID
     internal var lastShelfRenderKey: String = ""
     internal var loudnessEnhancer: LoudnessEnhancer? = null
     internal var boostLevelIndex = 0
@@ -278,7 +263,9 @@ class PlayerActivity : AppCompatActivity() {
                 if (shelfTabMode == 1 && item.cid > 0L) {
                     val idx = cids.indexOf(item.cid)
                     if (idx >= 0) {
-                        switchToPart(idx, resumeSec = 0, showToast = false)
+                        currentPartIndex = idx
+                        if (bvids.isNotEmpty() && item.title.isNotBlank()) binding.tvPlayerTitle.text = item.title
+                        loadPart(idx, resumeSec = 0)
                         return@MiniRelatedAdapter
                     }
                 }
@@ -292,27 +279,21 @@ class PlayerActivity : AppCompatActivity() {
                 switchToVideoInPlace(item)
             },
             onNearEnd = {
-                when (shelfTabMode) {
-                    0 -> {
-                        if (isTvChannelMode) {
-                            lifecycleScope.launch {
-                                BiliApp.tvChannelFeed.ensureBufferAndPrefetch(biliApi, currentQn)
-                                if (binding.layoutRelatedShelf.visibility == View.VISIBLE && shelfTabMode == 0) {
-                                    refreshRelatedShelfContent()
-                                }
+                if (shelfTabMode == 0) {
+                    if (isTvChannelMode) {
+                        lifecycleScope.launch {
+                            BiliApp.tvChannelFeed.ensureBufferAndPrefetch(biliApi, currentQn)
+                            if (binding.layoutRelatedShelf.visibility == View.VISIBLE && shelfTabMode == 0) {
+                                refreshRelatedShelfContent()
                             }
-                        } else {
-                            loadMorePlayerRelatedVideos()
                         }
+                    } else {
+                        loadMorePlayerRelatedVideos()
                     }
-                    2 -> loadMoreUpVideos()
                 }
             }
         )
-        binding.rvPlayerRelated.layoutManager = TvGridLayoutManager(this, 4, trapHorizontalEdges = true).apply {
-            initialPrefetchItemCount = 8
-        }
-        binding.rvPlayerRelated.setItemViewCacheSize(12)
+        binding.rvPlayerRelated.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         binding.rvPlayerRelated.adapter = miniRelatedAdapter
         (binding.rvPlayerRelated.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
         val switchShelfTab: (Int) -> Unit = { mode ->
@@ -322,14 +303,11 @@ class PlayerActivity : AppCompatActivity() {
             }
             if (mode == 2 && upMid > 0L && (upMoreVideosMid != upMid || upMoreVideos.isEmpty())) {
                 val targetMid = upMid
-                upMoreVideosPage = 1
-                upMoreVideosHasMore = true
                 lifecycleScope.launch {
                     val list = runCatching { biliApi.fetchUpSpaceVideos(targetMid, page = 1) }.getOrDefault(emptyList())
                     if (upMid == targetMid) {
                         upMoreVideosMid = targetMid
                         upMoreVideos = list.filter { it.bvid != bvid }
-                        upMoreVideosHasMore = list.size >= 10
                         if (binding.layoutRelatedShelf.visibility == View.VISIBLE && shelfTabMode == 2) {
                             refreshRelatedShelfContent()
                         }
@@ -346,9 +324,6 @@ class PlayerActivity : AppCompatActivity() {
             tabBtn.setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus) switchShelfTab(mode)
             }
-        }
-        binding.btnShelfPrevVideo.setOnClickListener {
-            returnToPreviousVideo()
         }
         binding.btnUpNextNow.setOnClickListener {
             hideUpNextOverlay()
@@ -379,6 +354,29 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     internal fun setupQuickMenu() {
+        // Top 2x2 high-frequency quick tiles (always reachable first)
+        binding.btnQuickQuality.setOnClickListener {
+            lastFocusedQuickMenuBtnId = it.id
+            setQuickMenuVisible(false)
+            showQualityPicker()
+        }
+        binding.btnQuickSpeed.setOnClickListener {
+            lastFocusedQuickMenuBtnId = it.id
+            showSpeedPicker()
+        }
+        binding.btnQuickDanmaku.setOnClickListener {
+            lastFocusedQuickMenuBtnId = it.id
+            authStorage.danmakuEnabled = !authStorage.danmakuEnabled
+            binding.danmakuView.isDanmakuVisible = authStorage.danmakuEnabled
+            updateMenuLabels()
+            showNotice(if (authStorage.danmakuEnabled) "弹幕已开启" else "弹幕已关闭")
+        }
+        binding.btnQuickSubtitle.setOnClickListener {
+            lastFocusedQuickMenuBtnId = it.id
+            setQuickMenuVisible(false)
+            showSubtitlePicker()
+        }
+
         // Streamlined single-layer right-side settings drawer (OK or Left/Right direct adjustment)
         binding.btnQuickResize.setOnClickListener { handleQuickMenuAdjust(binding.btnQuickResize.id, +1) }
         binding.btnQuickBoost.setOnClickListener { handleQuickMenuAdjust(binding.btnQuickBoost.id, +1) }
@@ -408,47 +406,44 @@ class PlayerActivity : AppCompatActivity() {
             )
         }
 
-        // Tactile focus scale polish inside the refined quick settings drawer
+        // Remember last focused item in quick menu across open/close cycles
         listOf(
-            binding.btnQuickResize,
-            binding.btnQuickBoost,
-            binding.btnQuickPlayEnd,
-            binding.btnQuickSleep,
-            binding.btnQuickDmSize,
-            binding.btnQuickDmAlpha,
-            binding.btnQuickDmArea,
-            binding.btnPlayerDanmakuSettings,
-            binding.btnPlayerAudioTrack,
-            binding.btnPlayerChapter,
-            binding.btnPlayerSendDanmaku,
-            binding.btnPlayerAudioOnly,
-            binding.btnPlayerMore,
-            binding.btnPlayerDetail
+            binding.btnQuickQuality, binding.btnQuickSpeed, binding.btnQuickDanmaku, binding.btnQuickSubtitle,
+            binding.btnQuickResize, binding.btnQuickPlayEnd, binding.btnQuickBoost, binding.btnQuickSleep,
+            binding.btnQuickDmSize, binding.btnQuickDmAlpha, binding.btnQuickDmArea, binding.btnPlayerDanmakuSettings,
+            binding.btnPlayerAudioTrack, binding.btnPlayerChapter, binding.btnPlayerSendDanmaku,
+            binding.btnPlayerAudioOnly, binding.btnPlayerMore, binding.btnPlayerDetail
         ).forEach { btn ->
             btn.setOnFocusChangeListener { v, hasFocus ->
+                if (hasFocus) lastFocusedQuickMenuBtnId = v.id
                 v.animate().cancel()
-                val s = if (hasFocus) 1.03f else 1.0f
-                v.animate().scaleX(s).scaleY(s).setDuration(if (hasFocus) 100L else 85L).start()
+                val s = if (hasFocus) 1.02f else 1.0f
+                v.animate().scaleX(s).scaleY(s).setDuration(90L).start()
             }
         }
 
-        // Bottom icon-first quick-action bar
+        // Bottom icon-first quick-action bar (explicitly persist focus id on click as well)
         binding.btnCtrlQuality.setOnClickListener {
+            lastFocusedCtrlBtnId = it.id
             hideCustomController()
             showQualityPicker()
         }
         binding.btnCtrlSpeed.setOnClickListener {
+            lastFocusedCtrlBtnId = it.id
             showSpeedPicker()
         }
         binding.btnCtrlEpisodes.setOnClickListener {
+            lastFocusedCtrlBtnId = it.id
             hideCustomController()
             showEpisodePicker()
         }
         binding.btnCtrlSubtitle.setOnClickListener {
+            lastFocusedCtrlBtnId = it.id
             hideCustomController()
             showSubtitlePicker()
         }
         binding.btnCtrlDanmaku.setOnClickListener {
+            lastFocusedCtrlBtnId = it.id
             authStorage.danmakuEnabled = !authStorage.danmakuEnabled
             binding.danmakuView.isDanmakuVisible = authStorage.danmakuEnabled
             updateMenuLabels()
@@ -751,8 +746,6 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     internal fun handlePlaybackEnded() {
-        if (isHandlingPlaybackEnd) return
-        isHandlingPlaybackEnd = true
         hideUpNextOverlay()
         val endDurMs = player?.duration?.coerceAtLeast(0L) ?: 0L
         com.bililitetv.util.WatchProgressStore.record(bvid, endDurMs, endDurMs, forceFinished = true)
@@ -773,49 +766,39 @@ class PlayerActivity : AppCompatActivity() {
                 finish()
             }
             com.bililitetv.ui.player.PlayerEndAction.DISMISSED_STAY,
-            com.bililitetv.ui.player.PlayerEndAction.NONE -> {
-                isHandlingPlaybackEnd = false
-            }
+            com.bililitetv.ui.player.PlayerEndAction.NONE -> Unit
             com.bililitetv.ui.player.PlayerEndAction.PAUSE_AT_END -> {
-                isHandlingPlaybackEnd = false
                 showCustomController()
                 binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
-                binding.layoutCustomController.removeCallbacks(commitSeekRunnable)
+        binding.layoutCustomController.removeCallbacks(commitSeekRunnable)
                 showNotice("本集已播完（已设为播完暂停）")
             }
             com.bililitetv.ui.player.PlayerEndAction.NEXT_PART -> {
-                switchToPart(currentPartIndex + 1, resumeSec = 0, showToast = true)
+                currentPartIndex += 1
+                val nextTitle = partTitles.getOrNull(currentPartIndex).orEmpty()
+                if (bvids.isNotEmpty() && nextTitle.isNotBlank()) {
+                    binding.tvPlayerTitle.text = nextTitle
+                }
+                showNotice("自动连播：${nextTitle.ifBlank { "下一 P" }.take(22)}")
+                loadPart(currentPartIndex, resumeSec = 0)
             }
             com.bililitetv.ui.player.PlayerEndAction.ZAP_CHANNEL -> zapChannel(+1)
             com.bililitetv.ui.player.PlayerEndAction.AUTO_RELATED -> {
-                val cachedNext = pickNextRelatedVideo()
-                if (cachedNext != null) {
-                    showNotice("自动连播相关推荐：${cachedNext.title}")
-                    switchToVideoInPlace(cachedNext)
-                    return
-                }
                 lifecycleScope.launch {
-                    val related = runCatching { biliApi.fetchRelatedVideos(bvid) }.getOrDefault(emptyList())
-                    if (relatedVideos.isEmpty() && related.isNotEmpty()) relatedVideos = related
-                    val next = pickNextRelatedVideo() ?: related.firstOrNull { it.bvid != bvid }
-                    if (next != null) {
-                        showNotice("自动连播相关推荐：${next.title}")
-                        switchToVideoInPlace(next)
-                    } else {
-                        isHandlingPlaybackEnd = false
-                    }
+                    val related = biliApi.fetchRelatedVideos(bvid)
+                    val next = related.firstOrNull() ?: return@launch
+                    showNotice("自动连播相关推荐：${next.title}")
+                    switchToVideoInPlace(next)
                 }
             }
         }
     }
 
     internal fun loadPart(partIdx: Int, resumeSec: Int, keepDecodeFallback: Boolean = false, autoPlay: Boolean = true) {
-        isHandlingPlaybackEnd = false
         if (!keepDecodeFallback) {
             failedCodecIdsForCurrent.clear()
             decodeFallbackCount = 0
         }
-        player?.stop()
         binding.layoutPlayerLoading.visibility = View.VISIBLE
         binding.pbPlayerLoading.visibility = View.VISIBLE
         binding.tvPlayerStatus.text = "正在解析 4K/HDR 视频流…"
@@ -854,13 +837,6 @@ class PlayerActivity : AppCompatActivity() {
         binding.tvCtrlChapter.visibility = View.GONE
         val resolvedPartBvid = bvids.getOrNull(partIdx)?.takeIf { it.isNotBlank() } ?: bvid
         bvid = resolvedPartBvid
-        if (resolvedPartBvid.isNotBlank()) {
-            playedSessionBvids.add(resolvedPartBvid)
-            while (playedSessionBvids.size > 40) {
-                val oldest = playedSessionBvids.firstOrNull() ?: break
-                playedSessionBvids.remove(oldest)
-            }
-        }
         aids.getOrNull(partIdx)?.takeIf { it > 0L }?.let { aid = it }
         relatedLoadJob = lifecycleScope.launch {
             val rel = runCatching { biliApi.fetchRelatedVideos(resolvedPartBvid) }.getOrDefault(emptyList())
@@ -906,17 +882,20 @@ class PlayerActivity : AppCompatActivity() {
                     aid = d.aid
                     upMid = d.upMid
                     if (binding.tvPlayerTitle.text.isNullOrBlank()) binding.tvPlayerTitle.text = d.title
+                    if (currentCoverUrl.isBlank() && d.coverUrl.isNotBlank()) currentCoverUrl = d.coverUrl
                     if (authorName.isBlank()) authorName = d.author
                     if (d.pubDateSec > 0L) pubDateSec = d.pubDateSec
                     if (d.pages.size > 1) {
                         cids = d.pages.map { it.cid }.toLongArray()
                         partTitles = d.pages.map { "P${it.page} ${it.partTitle}" }.toTypedArray()
+                        partCovers = emptyArray()
                         cid = cids.getOrNull(partIdx) ?: d.cid
                     } else if (d.seasonEpisodes.size > 1 && !isTvChannelMode) {
                         bvids = d.seasonEpisodes.map { it.bvid }.toTypedArray()
                         aids = d.seasonEpisodes.map { it.aid }.toLongArray()
                         cids = d.seasonEpisodes.map { it.cid }.toLongArray()
                         partTitles = d.seasonEpisodes.mapIndexed { i, ep -> "${i + 1}. ${ep.title}" }.toTypedArray()
+                        partCovers = d.seasonEpisodes.map { it.coverUrl }.toTypedArray()
                         currentPartIndex = bvids.indexOf(bvid).coerceAtLeast(0)
                         cid = cids.getOrNull(currentPartIndex) ?: d.cid
                     } else {
@@ -958,6 +937,7 @@ class PlayerActivity : AppCompatActivity() {
                         runCatching { biliApi.fetchVideoDetail(bvid) }.onSuccess { d ->
                             if (upMid <= 0L) upMid = d.upMid
                             if (aid <= 0L) aid = d.aid
+                            if (currentCoverUrl.isBlank() && d.coverUrl.isNotBlank()) currentCoverUrl = d.coverUrl
                             if (authorName.isBlank()) authorName = d.author
                             if (d.pubDateSec > 0L) {
                                 pubDateSec = d.pubDateSec
@@ -968,12 +948,14 @@ class PlayerActivity : AppCompatActivity() {
                                 aids = d.seasonEpisodes.map { it.aid }.toLongArray()
                                 cids = d.seasonEpisodes.map { it.cid }.toLongArray()
                                 partTitles = d.seasonEpisodes.mapIndexed { i, ep -> "${i + 1}. ${ep.title}" }.toTypedArray()
+                                partCovers = d.seasonEpisodes.map { it.coverUrl }.toTypedArray()
                                 currentPartIndex = bvids.indexOf(bvid).coerceAtLeast(0)
                             }
                             updateMenuLabels()
                             if (binding.layoutRelatedShelf.visibility == View.VISIBLE) {
                                 binding.btnShelfTabEpisodes.visibility = if (cids.size > 1) View.VISIBLE else View.GONE
                                 binding.btnShelfTabUpVideos.visibility = if (upMid > 0L) View.VISIBLE else View.GONE
+                                if (shelfTabMode == 1) refreshRelatedShelfContent()
                             }
                         }
                     }
@@ -1244,22 +1226,47 @@ class PlayerActivity : AppCompatActivity() {
 
         val qLabel = currentQualityLabel.ifBlank { AuthStorage.qnToLabel(currentQn) }
 
+        // Top 2x2 high-frequency quick tiles
+        val qShort = currentQualityLabel.ifBlank { AuthStorage.qnToLabel(currentQn) }
+            .replace("超清 ", "").replace("高清 ", "").replace("流畅 ", "").replace("大会员", "")
+            .trim().let {
+                when {
+                    it.contains("杜比") -> "杜比"
+                    it.contains("HDR") -> "HDR"
+                    it.contains("8K") -> "8K"
+                    it.contains("4K") -> "4K"
+                    it.contains("1080P60") || it.contains("60帧") -> "1080P60"
+                    it.contains("1080") -> "1080P"
+                    it.contains("720") -> "720P"
+                    else -> it.take(6).ifBlank { "自动" }
+                }
+            }
+        binding.btnQuickQuality.text = "画质 · $qShort"
+        binding.btnQuickSpeed.text = "倍速 · ${speedSteps[speedIndex]}×"
+        binding.btnQuickDanmaku.text = if (authStorage.danmakuEnabled) "弹幕 · 开" else "弹幕 · 关"
+        val activeSubNow = subtitleManager.activeTrack
+        binding.btnQuickSubtitle.text = when {
+            activeSubNow != null -> "字幕 · ${activeSubNow.langDoc.take(4)}"
+            subtitleManager.tracks.isEmpty() -> "字幕 · 无"
+            else -> "字幕 · 关"
+        }
+
         // Direct-adjust rows in streamlined right drawer (concise labels)
         val shortResize = resizeModeLabel().replace("原始比例", "原始").replace("充满画面", "铺满").replace("拉伸填满", "拉伸")
-        binding.btnQuickResize.text = "画面  ‹ $shortResize ›"
+        binding.btnQuickResize.text = "画面比例    ‹ $shortResize ›"
         val boostText = when (boostLevelIndex) {
             1 -> "+6dB"
             2 -> "+12dB"
             else -> "关"
         }
-        binding.btnQuickBoost.text = "音量  ‹ $boostText ›"
+        binding.btnQuickBoost.text = "音量增强    ‹ $boostText ›"
         val shortEnd = authStorage.playEndModeLabel().replace("自动连播", "连播").replace("单集循环", "循环").replace("播完暂停", "暂停")
-        binding.btnQuickPlayEnd.text = "播完  ‹ $shortEnd ›"
+        binding.btnQuickPlayEnd.text = "播完动作    ‹ $shortEnd ›"
         val shortSleep = sleepTimerLabel().replace("关闭", "关").replace("播完本集", "本集后")
-        binding.btnQuickSleep.text = "定时  ‹ $shortSleep ›"
-        binding.btnQuickDmSize.text = "字号  ‹ ${authStorage.danmakuTextSizeSp.toInt()}sp ›"
-        binding.btnQuickDmAlpha.text = "透明  ‹ ${(authStorage.danmakuAlpha * 100).toInt()}% ›"
-        binding.btnQuickDmArea.text = "区域  ‹ ${(authStorage.danmakuAreaRatio * 100).toInt()}% ›"
+        binding.btnQuickSleep.text = "定时关闭    ‹ $shortSleep ›"
+        binding.btnQuickDmSize.text = "弹幕字号    ‹ ${authStorage.danmakuTextSizeSp.toInt()}sp ›"
+        binding.btnQuickDmAlpha.text = "透明度        ‹ ${(authStorage.danmakuAlpha * 100).toInt()}% ›"
+        binding.btnQuickDmArea.text = "显示区域    ‹ ${(authStorage.danmakuAreaRatio * 100).toInt()}% ›"
 
         val tracks = currentStreamInfo?.audioTracks.orEmpty()
         if (tracks.size > 1) {
@@ -1520,8 +1527,7 @@ class PlayerActivity : AppCompatActivity() {
                 val fid = currentFocus?.id
                 val isTab = fid == binding.btnShelfTabRelated.id ||
                     fid == binding.btnShelfTabEpisodes.id ||
-                    fid == binding.btnShelfTabUpVideos.id ||
-                    fid == binding.btnShelfPrevVideo.id
+                    fid == binding.btnShelfTabUpVideos.id
                 val inRv = run {
                     var c: View? = currentFocus
                     var found = false
@@ -1531,18 +1537,13 @@ class PlayerActivity : AppCompatActivity() {
                     }
                     found
                 }
-                val span = 4
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_DPAD_UP -> {
                         if (inRv) {
-                            val holder = currentFocus?.let { binding.rvPlayerRelated.findContainingViewHolder(it) }
-                            val pos = holder?.bindingAdapterPosition ?: 0
-                            if (pos in 0 until span) {
-                                activeShelfTabButton().requestFocus()
-                                return true
-                            }
-                            // Lower rows: let TvGridLayoutManager move up one row
-                        } else if (isTab) {
+                            activeShelfTabButton().requestFocus()
+                            return true
+                        }
+                        if (isTab) {
                             setRelatedShelfVisible(false)
                             updatePlayerEndTime()
                             showCustomController()
@@ -1554,39 +1555,26 @@ class PlayerActivity : AppCompatActivity() {
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
                         if (isTab) {
-                            val targetPos = if (shelfTabMode == 1 && cids.size > 1) {
-                                currentPartIndex.coerceIn(0, (miniRelatedAdapter.itemCount - 1).coerceAtLeast(0))
-                            } else {
-                                val lm = binding.rvPlayerRelated.layoutManager as? LinearLayoutManager
-                                lm?.findFirstCompletelyVisibleItemPosition()?.takeIf { it >= 0 }
-                                    ?: lm?.findFirstVisibleItemPosition()?.takeIf { it >= 0 } ?: 0
-                            }
-                            val target = binding.rvPlayerRelated.findViewHolderForAdapterPosition(targetPos)?.itemView
+                            val lm = binding.rvPlayerRelated.layoutManager as? LinearLayoutManager
+                            val firstPos = lm?.findFirstCompletelyVisibleItemPosition()?.takeIf { it >= 0 }
+                                ?: lm?.findFirstVisibleItemPosition()?.takeIf { it >= 0 } ?: 0
+                            val target = binding.rvPlayerRelated.findViewHolderForAdapterPosition(firstPos)?.itemView
                                 ?: binding.rvPlayerRelated.findViewHolderForAdapterPosition(0)?.itemView
-                            if (target != null) {
-                                target.requestFocus()
-                            } else if (miniRelatedAdapter.itemCount > 0) {
-                                binding.rvPlayerRelated.scrollToPosition(targetPos)
-                                binding.rvPlayerRelated.post {
-                                    binding.rvPlayerRelated.findViewHolderForAdapterPosition(targetPos)?.itemView?.requestFocus()
-                                }
-                            }
+                            target?.requestFocus()
                             return true
                         }
-                        // Inside rvPlayerRelated: let TvGridLayoutManager page down vertically
+                        if (inRv) return true
                     }
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
                         if (isTab && fid == binding.btnShelfTabRelated.id) return true
                         if (inRv) {
                             val holder = currentFocus?.let { binding.rvPlayerRelated.findContainingViewHolder(it) }
-                            val pos = holder?.bindingAdapterPosition ?: 0
-                            if (pos % span == 0) return true
+                            if (holder == null || holder.bindingAdapterPosition <= 0) return true
                         }
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
                         if (isTab) {
                             val rightmostId = when {
-                                binding.btnShelfPrevVideo.visibility == View.VISIBLE -> binding.btnShelfPrevVideo.id
                                 binding.btnShelfTabUpVideos.visibility == View.VISIBLE -> binding.btnShelfTabUpVideos.id
                                 binding.btnShelfTabEpisodes.visibility == View.VISIBLE -> binding.btnShelfTabEpisodes.id
                                 else -> binding.btnShelfTabRelated.id
@@ -1596,8 +1584,7 @@ class PlayerActivity : AppCompatActivity() {
                         if (inRv) {
                             val holder = currentFocus?.let { binding.rvPlayerRelated.findContainingViewHolder(it) }
                             val lastIdx = (miniRelatedAdapter.itemCount - 1).coerceAtLeast(0)
-                            val pos = holder?.bindingAdapterPosition ?: -1
-                            if (pos >= 0 && (pos % span == span - 1 || pos >= lastIdx)) return true
+                            if (holder != null && holder.bindingAdapterPosition >= lastIdx) return true
                         }
                     }
                 }
@@ -1837,6 +1824,22 @@ class PlayerActivity : AppCompatActivity() {
                 }
                 true
             }
+            KeyEvent.KEYCODE_CHANNEL_UP -> {
+                if (isTvChannelMode) {
+                    zapChannel(+1)
+                    true
+                } else {
+                    super.onKeyDown(keyCode, event)
+                }
+            }
+            KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                if (isTvChannelMode) {
+                    zapChannel(-1)
+                    true
+                } else {
+                    super.onKeyDown(keyCode, event)
+                }
+            }
             KeyEvent.KEYCODE_MEDIA_PLAY -> {
                 if (!exo.isPlaying) {
                     exo.play()
@@ -1866,15 +1869,10 @@ class PlayerActivity : AppCompatActivity() {
                 if (isTvChannelMode) {
                     zapChannel(+1)
                 } else if (currentPartIndex + 1 < cids.size) {
-                    switchToPart(currentPartIndex + 1, resumeSec = 0, showToast = true)
+                    currentPartIndex += 1
+                    loadPart(currentPartIndex, resumeSec = 0)
                 } else {
-                    val next = pickNextRelatedVideo()
-                    if (next != null) {
-                        showNotice("切换推荐：${next.title.take(20)}")
-                        switchToVideoInPlace(next)
-                    } else {
-                        showNotice("已经是最后一集了")
-                    }
+                    showNotice("已经是最后一集了")
                 }
                 true
             }
@@ -1882,9 +1880,8 @@ class PlayerActivity : AppCompatActivity() {
                 if (isTvChannelMode) {
                     zapChannel(-1)
                 } else if (currentPartIndex > 0) {
-                    switchToPart(currentPartIndex - 1, resumeSec = 0, showToast = true)
-                } else if (playHistoryStack.isNotEmpty()) {
-                    returnToPreviousVideo()
+                    currentPartIndex -= 1
+                    loadPart(currentPartIndex, resumeSec = 0)
                 } else {
                     showNotice("已经是第一集了")
                 }
@@ -2099,9 +2096,9 @@ class PlayerActivity : AppCompatActivity() {
             nextBvid = bvids.getOrNull(currentPartIndex + 1)?.takeIf { it.isNotBlank() } ?: bvid
             nextCid = cids[currentPartIndex + 1]
         } else if (!isTvChannelMode && relatedVideos.isNotEmpty()) {
-            val picked = pickNextRelatedVideo() ?: return
-            nextBvid = picked.bvid
-            nextCid = picked.cid
+            val firstRel = relatedVideos.first()
+            nextBvid = firstRel.bvid
+            nextCid = firstRel.cid
         } else {
             return
         }
@@ -2311,89 +2308,11 @@ class PlayerActivity : AppCompatActivity() {
 
 
 
-    internal fun pickNextRelatedVideo(): VideoItem? {
-        if (relatedVideos.isEmpty()) return null
-        return relatedVideos.firstOrNull { it.bvid.isNotBlank() && it.bvid != bvid && it.bvid !in playedSessionBvids }
-            ?: relatedVideos.firstOrNull { it.bvid.isNotBlank() && it.bvid != bvid }
-    }
-
-    private fun pushCurrentToHistory() {
-        if (bvid.isBlank()) return
-        val curCid = cids.getOrNull(currentPartIndex) ?: 0L
-        val resumeSec = ((player?.currentPosition ?: 0L) / 1000L).toInt().coerceAtLeast(0)
-        val entry = PlayHistoryEntry(
-            bvid = bvid,
-            aid = aid,
-            cid = curCid,
-            title = binding.tvPlayerTitle.text?.toString().orEmpty(),
-            author = authorName,
-            coverUrl = currentCoverUrl,
-            pubDateSec = pubDateSec,
-            resumeSec = resumeSec
-        )
-        if (playHistoryStack.lastOrNull()?.bvid == entry.bvid) {
-            playHistoryStack.removeLast()
-        }
-        playHistoryStack.addLast(entry)
-        while (playHistoryStack.size > 12) playHistoryStack.removeFirst()
-    }
-
-    internal fun returnToPreviousVideo(): Boolean {
-        val prev = playHistoryStack.removeLastOrNull() ?: return false
-        setRelatedShelfVisible(false)
-        reportFinalProgress()
-        relatedVideos = emptyList()
-        upMoreVideos = emptyList()
-        upMoreVideosMid = 0L
-        upMoreVideosPage = 1
-        upMoreVideosHasMore = true
-        lastShelfRenderKey = ""
-        shelfTabMode = 0
-        bvid = prev.bvid
-        aid = prev.aid
-        upMid = 0L
-        authorName = prev.author
-        pubDateSec = prev.pubDateSec
-        currentCoverUrl = prev.coverUrl
-        binding.tvPlayerTitle.text = prev.title
-        binding.layoutTopHud.visibility = View.VISIBLE
-        hideTopHudDelayed()
-        bvids = emptyArray()
-        aids = longArrayOf()
-        epIds = longArrayOf()
-        cids = if (prev.cid > 0L) longArrayOf(prev.cid) else longArrayOf()
-        partTitles = emptyArray()
-        currentPartIndex = 0
-        showNotice("已返回：${prev.title.take(20)}")
-        loadPart(0, resumeSec = prev.resumeSec)
-        return true
-    }
-
-    internal fun switchToPart(targetIdx: Int, resumeSec: Int = 0, showToast: Boolean = true) {
-        if (targetIdx !in cids.indices) return
-        reportFinalProgress()
-        currentPartIndex = targetIdx
-        val nextTitle = partTitles.getOrNull(targetIdx).orEmpty()
-        if (bvids.isNotEmpty() && nextTitle.isNotBlank()) {
-            binding.tvPlayerTitle.text = nextTitle
-        }
-        binding.layoutTopHud.visibility = View.VISIBLE
-        hideTopHudDelayed()
-        if (showToast) {
-            showNotice("正在播放：${nextTitle.ifBlank { "P${targetIdx + 1}" }.take(22)}")
-        }
-        loadPart(targetIdx, resumeSec = resumeSec)
-    }
-
     internal fun switchToVideoInPlace(next: VideoItem) {
-        if (next.bvid.isBlank()) return
-        if (next.bvid != bvid) pushCurrentToHistory()
         reportFinalProgress()
         relatedVideos = emptyList()
         upMoreVideos = emptyList()
         upMoreVideosMid = 0L
-        upMoreVideosPage = 1
-        upMoreVideosHasMore = true
         lastShelfRenderKey = ""
         shelfTabMode = 0
         bvid = next.bvid
@@ -2412,33 +2331,6 @@ class PlayerActivity : AppCompatActivity() {
         partTitles = emptyArray()
         currentPartIndex = 0
         loadPart(0, resumeSec = 0)
-    }
-
-    internal fun loadMoreUpVideos() {
-        val targetMid = upMid
-        if (targetMid <= 0L || isLoadingMoreUpVideos || !upMoreVideosHasMore || upMoreVideosMid != targetMid) return
-        isLoadingMoreUpVideos = true
-        val nextPage = upMoreVideosPage + 1
-        lifecycleScope.launch {
-            runCatching { biliApi.fetchUpSpaceVideos(targetMid, page = nextPage) }
-                .onSuccess { fetched ->
-                    if (upMid != targetMid) return@onSuccess
-                    val existing = upMoreVideos.mapTo(HashSet(upMoreVideos.size + 1)) { it.bvid }
-                    existing.add(bvid)
-                    val more = fetched.filter { existing.add(it.bvid) }
-                    if (more.isEmpty()) {
-                        upMoreVideosHasMore = false
-                    } else {
-                        upMoreVideosPage = nextPage
-                        upMoreVideos = upMoreVideos + more
-                        if (fetched.size < 10) upMoreVideosHasMore = false
-                        if (binding.layoutRelatedShelf.visibility == View.VISIBLE && shelfTabMode == 2) {
-                            miniRelatedAdapter.append(more)
-                        }
-                    }
-                }
-            isLoadingMoreUpVideos = false
-        }
     }
 
 

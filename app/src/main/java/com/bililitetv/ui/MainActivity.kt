@@ -159,15 +159,11 @@ class MainActivity : AppCompatActivity() {
 
     private var pendingFocusContentAfterLoad = false
     private val recommendHistory = FeedSnapshotStack<VideoItem>(maxDepth = 10)
-    private var lastAccountKey: String = ""
-
-    private fun currentAccountKey(): String =
-        "${authStorage.dedeUserId}|${authStorage.sessdata.hashCode()}"
 
     private val subScreenLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-            val accountChanged = updateAccountLabel()
-            if (accountChanged || res.resultCode == RESULT_OK) reloadCurrentSection()
+            updateAccountLabel()
+            if (res.resultCode == RESULT_OK) reloadCurrentSection()
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -564,19 +560,7 @@ class MainActivity : AppCompatActivity() {
         binding.navAccount.setOnClickListener { cancelPendingTopTabSwitch(); subScreenLauncher.launch(Intent(this, LoginActivity::class.java)) }
     }
 
-    private fun updateAccountLabel(): Boolean {
-        val curKey = currentAccountKey()
-        val accountChanged = lastAccountKey.isNotEmpty() && lastAccountKey != curKey
-        lastAccountKey = curKey
-        if (accountChanged) {
-            tabCache.clear()
-            favFolders = emptyList()
-            dynamicUps = emptyList()
-            selectedDynamicUpMid = 0L
-            cachedRecommendItems = emptyList()
-            recommendHistory.clear()
-            suppressCacheOnNextReload = true
-        }
+    private fun updateAccountLabel() {
         binding.navAccount.contentDescription = if (authStorage.isLoggedIn()) {
             authStorage.userName.ifBlank { "UID ${authStorage.dedeUserId.takeLast(4)}" }
         } else {
@@ -613,7 +597,6 @@ class MainActivity : AppCompatActivity() {
             binding.ivMainUserAvatar.visibility = View.GONE
             binding.ivMainAccountIcon.visibility = View.VISIBLE
         }
-        return accountChanged
     }
 
     private fun applyOvalAvatarOutline(view: View) {
@@ -898,7 +881,6 @@ class MainActivity : AppCompatActivity() {
             return
         }
         isLoading = true
-        val shouldRestoreGridFocus = reset && findRecyclerChild(binding.rvVideos, currentFocus) != null
         if (reset) {
             binding.rvVideos.animate().cancel()
             binding.rvVideos.visibility = View.INVISIBLE
@@ -1017,11 +999,11 @@ class MainActivity : AppCompatActivity() {
                         } else {
                             "暂无内容"
                         }
-                        if ((pendingFocusContentAfterLoad || shouldRestoreGridFocus) && !isFocusOnUtilityTopButton()) {
+                        if (pendingFocusContentAfterLoad && !isFocusOnUtilityTopButton()) {
                             pendingFocusContentAfterLoad = false
                             getActiveNavView().requestFocus()
                         }
-                    } else if ((pendingFocusContentAfterLoad || shouldRestoreGridFocus) && !isFocusOnUtilityTopButton()) {
+                    } else if (pendingFocusContentAfterLoad && !isFocusOnUtilityTopButton()) {
                         pendingFocusContentAfterLoad = false
                         binding.rvVideos.post {
                             binding.rvVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
@@ -1489,9 +1471,6 @@ class MainActivity : AppCompatActivity() {
                         } else if (binding.btnMainRetry.visibility == View.VISIBLE) {
                             binding.btnMainRetry.requestFocus()
                             return true
-                        } else if (isLoading || binding.layoutSkeleton.visibility == View.VISIBLE) {
-                            pendingFocusContentAfterLoad = true
-                            return true
                         }
                     }
                     val chipChild = findRecyclerChild(binding.rvFavFolders, focused)
@@ -1525,7 +1504,6 @@ class MainActivity : AppCompatActivity() {
                         val span = (binding.rvVideos.layoutManager as? GridLayoutManager)?.spanCount ?: 4
                         val delta = TabBoundaryHelper.gridBoundaryDelta(isLeft, isRight, pos, adapter.itemCount, span)
                         if (delta != 0) {
-                            if (event.repeatCount == 0) switchSectionByDelta(delta)
                             return true
                         }
                     }
@@ -1535,24 +1513,13 @@ class MainActivity : AppCompatActivity() {
                         val pos = binding.rvFavFolders.getChildAdapterPosition(chipChild)
                         val delta = TabBoundaryHelper.linearBoundaryDelta(isLeft, isRight, pos, subTabAdapter.itemCount)
                         if (delta != 0) {
-                            if (event.repeatCount == 0) switchSectionByDelta(delta)
                             return true
                         }
                     }
 
                     if (focused === binding.btnMainRetry) {
-                        val delta = if (isLeft) -1 else 1
-                        if (event.repeatCount == 0) switchSectionByDelta(delta)
                         return true
                     }
-                }
-                KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_BUTTON_L1 -> {
-                    if (event.repeatCount == 0) switchSectionByDelta(-1)
-                    return true
-                }
-                KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_BUTTON_R1 -> {
-                    if (event.repeatCount == 0) switchSectionByDelta(+1)
-                    return true
                 }
             }
         }

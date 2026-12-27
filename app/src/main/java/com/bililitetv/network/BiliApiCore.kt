@@ -166,13 +166,17 @@ class BiliApiCore(
                 val bvid = ep.optString("bvid")
                 val cid = ep.optLong("cid")
                 if (bvid.isBlank() || cid <= 0L) continue
+                val epCover = ep.optJSONObject("arc")?.optString("pic").orEmpty()
+                    .ifBlank { ep.optString("cover") }
+                    .ifBlank { ugcSeason.optString("cover") }
                 out.add(
                     BangumiEpisode(
                         epId = 0L,
                         aid = ep.optLong("aid"),
                         bvid = bvid,
                         cid = cid,
-                        title = ep.optString("title").ifBlank { "第 ${out.size + 1} 集" }
+                        title = ep.optString("title").ifBlank { "第 ${out.size + 1} 集" },
+                        coverUrl = normalizeUrl(epCover)
                     )
                 )
             }

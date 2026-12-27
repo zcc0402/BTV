@@ -25,11 +25,8 @@ class ChapterProgressBar @JvmOverloads constructor(
 
     var max: Int = 1000
         set(value) {
-            val next = value.coerceAtLeast(1)
-            if (field != next) {
-                field = next
-                invalidate()
-            }
+            field = value.coerceAtLeast(1)
+            invalidate()
         }
 
     var progress: Int = 0
@@ -115,11 +112,8 @@ class ChapterProgressBar @JvmOverloads constructor(
     }
 
     fun setChapterFractions(fractions: List<Float>) {
-        val filtered = fractions.filter { it > 0.01f && it < 0.99f }
-        if (chapterFractions != filtered) {
-            chapterFractions = filtered
-            invalidate()
-        }
+        chapterFractions = fractions.filter { it > 0.01f && it < 0.99f }
+        invalidate()
     }
 
     fun setSkipSegments(segments: List<SkipSegment>, durationSec: Double) {

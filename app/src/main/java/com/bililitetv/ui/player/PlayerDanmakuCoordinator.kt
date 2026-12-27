@@ -22,25 +22,20 @@ class PlayerDanmakuCoordinator(
     }
 
     private val loadedSegs = HashSet<Int>()
-    private val segmentsByIndex = HashMap<Int, List<DanmakuItem>>()
     private val allLoaded = mutableListOf<DanmakuItem>()
     private val activeJobs = mutableListOf<Job>()
     private var currentGen: Long = 0L
-    private var mergeSeq: Long = 0L
 
     fun reset(newGen: Long) {
         currentGen = newGen
-        mergeSeq += 1L
         activeJobs.forEach { it.cancel() }
         activeJobs.clear()
         loadedSegs.clear()
-        segmentsByIndex.clear()
         allLoaded.clear()
     }
 
     fun cancelAll() {
         currentGen += 1L
-        mergeSeq += 1L
         activeJobs.forEach { it.cancel() }
         activeJobs.clear()
     }
@@ -73,15 +68,11 @@ class PlayerDanmakuCoordinator(
                 )
             }
             if (sessionGen != currentGen || segItems.isEmpty()) return@launch
-            val wasFirstSegment = segmentsByIndex.isEmpty()
-            segmentsByIndex[segIndex] = segItems
-            val myMergeSeq = ++mergeSeq
-            val snapshotLists = segmentsByIndex.entries.sortedBy { it.key }.map { it.value }
+            val baseSnapshot = allLoaded.toList()
             val mergedSorted = withContext(Dispatchers.Default) {
-                var total = 0
-                for (l in snapshotLists) total += l.size
-                val combined = ArrayList<DanmakuItem>(total)
-                for (l in snapshotLists) combined.addAll(l)
+                val combined = ArrayList<DanmakuItem>(baseSnapshot.size + segItems.size)
+                combined.addAll(baseSnapshot)
+                combined.addAll(segItems)
                 combined.sortBy { it.timeSec }
                 if (combined.size > MAX_LOADED_DANMAKU) {
                     combined.subList(combined.size - MAX_LOADED_DANMAKU, combined.size).toList()
@@ -89,10 +80,10 @@ class PlayerDanmakuCoordinator(
                     combined
                 }
             }
-            if (sessionGen != currentGen || myMergeSeq != mergeSeq) return@launch
+            if (sessionGen != currentGen) return@launch
             allLoaded.clear()
             allLoaded.addAll(mergedSorted)
-            onApplied(mergedSorted, wasFirstSegment, currentPosSecProvider())
+            onApplied(mergedSorted, loadedSegs.size <= 1, currentPosSecProvider())
         }
         activeJobs.add(job)
         job.invokeOnCompletion { activeJobs.remove(job) }

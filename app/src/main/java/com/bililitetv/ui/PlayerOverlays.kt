@@ -52,7 +52,11 @@ internal fun PlayerActivity.setQuickMenuVisible(visible: Boolean) {
         binding.layoutTopHud.visibility = View.VISIBLE
         binding.layoutTopHud.removeCallbacks(hideHudRunnable)
         updatePlayerBackgroundFocus()
-        binding.btnQuickResize.requestFocus()
+        val targetBtn = if (lastFocusedQuickMenuBtnId != View.NO_ID) {
+            binding.layoutQuickMenu.findViewById<View>(lastFocusedQuickMenuBtnId)
+                ?.takeIf { it.visibility == View.VISIBLE && it.isFocusable }
+        } else null
+        (targetBtn ?: binding.btnQuickQuality).requestFocus()
     } else {
         if (activeOverlay == PlayerActivity.PlayerOverlay.QUICK_MENU) {
             activeOverlay = PlayerActivity.PlayerOverlay.NONE
@@ -393,28 +397,20 @@ internal fun PlayerActivity.setRelatedShelfVisible(visible: Boolean) {
     binding.btnShelfTabRelated.text = if (isTvChannelMode) "随心看节目单" else "相关推荐"
     binding.btnShelfTabEpisodes.visibility = if (cids.size > 1) View.VISIBLE else View.GONE
     binding.btnShelfTabUpVideos.visibility = if (upMid > 0L) View.VISIBLE else View.GONE
-    binding.btnShelfPrevVideo.visibility = if (!isTvChannelMode && playHistoryStack.isNotEmpty()) View.VISIBLE else View.GONE
     if (visible) {
         if (shelfTabMode == 1 && cids.size <= 1) shelfTabMode = 0
         if (shelfTabMode == 2 && upMid <= 0L) shelfTabMode = 0
         refreshRelatedShelfContent()
-        val focusIdx = when {
-            shelfTabMode == 1 && cids.size > 1 -> currentPartIndex.coerceIn(0, (cids.size - 1).coerceAtLeast(0))
-            isTvChannelMode && shelfTabMode == 0 -> {
-                val (win, curIdx) = BiliApp.tvChannelFeed.snapshotWindow()
-                if (win.isNotEmpty()) (curIdx + 1).coerceAtMost(win.lastIndex).coerceAtLeast(0) else 0
-            }
-            else -> 0
-        }
+        val focusIdx = if (isTvChannelMode && shelfTabMode == 0) {
+            val (win, curIdx) = BiliApp.tvChannelFeed.snapshotWindow()
+            if (win.isNotEmpty()) (curIdx + 1).coerceAtMost(win.lastIndex).coerceAtLeast(0) else 0
+        } else 0
         binding.rvPlayerRelated.post {
             if (miniRelatedAdapter.itemCount > 0) {
-                val safeIdx = focusIdx.coerceIn(0, (miniRelatedAdapter.itemCount - 1).coerceAtLeast(0))
-                binding.rvPlayerRelated.scrollToPosition(safeIdx)
-                binding.rvPlayerRelated.post {
-                    binding.rvPlayerRelated.findViewHolderForAdapterPosition(safeIdx)?.itemView?.requestFocus()
-                        ?: binding.rvPlayerRelated.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
-                        ?: activeShelfTabButton().requestFocus()
-                }
+                binding.rvPlayerRelated.scrollToPosition(focusIdx)
+                binding.rvPlayerRelated.findViewHolderForAdapterPosition(focusIdx)?.itemView?.requestFocus()
+                    ?: binding.rvPlayerRelated.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                    ?: activeShelfTabButton().requestFocus()
             } else {
                 activeShelfTabButton().requestFocus()
             }
@@ -429,15 +425,16 @@ internal fun PlayerActivity.refreshRelatedShelfContent() {
     binding.btnShelfTabUpVideos.isSelected = shelfTabMode == 2
     val targetList: List<VideoItem> = when {
         shelfTabMode == 1 && cids.size > 1 -> {
-            val cover = currentCoverUrl
+            val fallbackCover = currentCoverUrl
             cids.mapIndexed { idx, cidVal ->
                 val prefix = if (idx == currentPartIndex) "播放中 · " else "P${idx + 1} · "
+                val epCover = partCovers.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: fallbackCover
                 VideoItem(
                     bvid = bvids.getOrNull(idx) ?: bvid,
                     aid = aids.getOrNull(idx) ?: aid,
                     cid = cidVal,
                     title = "$prefix${partTitles.getOrNull(idx).orEmpty().ifBlank { "第 ${idx + 1} 集" }}",
-                    coverUrl = cover,
+                    coverUrl = epCover,
                     author = authorName,
                     durationSec = 0,
                     viewCount = 0L
@@ -467,7 +464,7 @@ internal fun PlayerActivity.refreshRelatedShelfContent() {
     } else {
         binding.tvShelfEmpty.visibility = View.GONE
     }
-    val renderKey = "$bvid|$shelfTabMode|$currentPartIndex|${targetList.size}|${targetList.firstOrNull()?.bvid.orEmpty()}"
+    val renderKey = "$bvid|$shelfTabMode|$currentPartIndex|${targetList.size}|${targetList.firstOrNull()?.bvid.orEmpty()}|${currentCoverUrl.hashCode()}|${targetList.firstOrNull()?.coverUrl.orEmpty().hashCode()}"
     if (renderKey == lastShelfRenderKey && miniRelatedAdapter.itemCount == targetList.size) {
         return
     }
@@ -498,7 +495,7 @@ internal fun PlayerActivity.updateUpNextCountdown(exo: ExoPlayer) {
             nextTitle = partTitles.getOrNull(currentPartIndex + 1).orEmpty().ifBlank { "下一 P (P${currentPartIndex + 2})" }
             nextCover = currentCoverUrl
         } else {
-            val rel = pickNextRelatedVideo() ?: return
+            val rel = relatedVideos.firstOrNull() ?: return
             nextTitle = rel.title
             nextCover = rel.coverUrl
         }

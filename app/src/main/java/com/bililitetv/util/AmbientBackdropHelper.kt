@@ -30,10 +30,9 @@ class AmbientBackdropHelper(
 
     private val baseColor = Color.parseColor("#000000")
     private var currentGlowColor = Color.parseColor("#121214")
-    private val gradientColors = intArrayOf(currentGlowColor, baseColor, baseColor)
     private val bgDrawable = GradientDrawable(
         GradientDrawable.Orientation.TOP_BOTTOM,
-        gradientColors
+        intArrayOf(currentGlowColor, baseColor, baseColor)
     )
     private var attached = false
     private var sampleJob: Job? = null
@@ -122,8 +121,7 @@ class AmbientBackdropHelper(
                 if (c != lastApplied) {
                     lastApplied = c
                     currentGlowColor = c
-                    gradientColors[0] = c
-                    bgDrawable.colors = gradientColors
+                    bgDrawable.colors = intArrayOf(c, baseColor, baseColor)
                 }
             }
             start()

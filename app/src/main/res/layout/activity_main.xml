@@ -136,6 +136,8 @@
                 android:gravity="center"
                 android:paddingStart="16dp"
                 android:paddingEnd="16dp"
+                android:nextFocusRight="@id/navSearch"
+                android:nextFocusUp="@id/navLibrary"
                 android:text="我的"
                 android:textColor="@color/pill_text_color"
                 android:textSize="14sp" />
@@ -155,6 +157,9 @@
             android:clickable="true"
             android:contentDescription="搜索"
             android:focusable="true"
+            android:nextFocusLeft="@id/navLibrary"
+            android:nextFocusRight="@id/navSettings"
+            android:nextFocusUp="@id/navSearch"
             android:padding="8dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_tv_search"
@@ -169,6 +174,9 @@
             android:clickable="true"
             android:contentDescription="设置"
             android:focusable="true"
+            android:nextFocusLeft="@id/navSearch"
+            android:nextFocusRight="@id/navAccount"
+            android:nextFocusUp="@id/navSettings"
             android:padding="8dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_tv_settings"
@@ -182,6 +190,9 @@
             android:clickable="true"
             android:contentDescription="账号"
             android:focusable="true"
+            android:nextFocusLeft="@id/navSettings"
+            android:nextFocusRight="@id/navAccount"
+            android:nextFocusUp="@id/navAccount"
             android:padding="2dp">
 
             <ImageView

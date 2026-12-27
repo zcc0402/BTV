@@ -46,16 +46,10 @@ object CrashLogger {
         val ver = runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
         }.getOrDefault("?")
-        writerExecutor.execute {
-            val hevc = CodecHelper.supportsHevc()
-            val av1 = CodecHelper.supportsAv1()
-            val dv = CodecHelper.supportsDolbyVision()
-            writeLineInternal(
-                "I",
-                "BOOT",
-                "BTV v$ver | ${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) | HEVC=$hevc AV1=$av1 DV=$dv"
-            )
-        }
+        logInfo(
+            "BOOT",
+            "BTV v$ver | ${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) | HEVC=${CodecHelper.supportsHevc()} AV1=${CodecHelper.supportsAv1()} DV=${CodecHelper.supportsDolbyVision()}"
+        )
     }
 
     fun logInfo(tag: String, msg: String) {

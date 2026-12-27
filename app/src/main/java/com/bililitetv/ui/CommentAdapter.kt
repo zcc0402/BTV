@@ -8,7 +8,6 @@ import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
-import coil.dispose
 import coil.load
 import android.graphics.Outline
 import android.view.ViewOutlineProvider
@@ -184,13 +183,6 @@ class CommentAdapter(
         if (position >= items.size - 4) {
             onNearEnd()
         }
-    }
-
-    override fun onViewRecycled(holder: CommentHolder) {
-        holder.binding.ivCommentAvatar.dispose()
-        holder.binding.ivCommentThumb.dispose()
-        holder.binding.layoutCommentAvatar.animate().cancel()
-        super.onViewRecycled(holder)
     }
 
     override fun getItemCount(): Int = items.size

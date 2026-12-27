@@ -868,7 +868,6 @@ class SettingsActivity : AppCompatActivity() {
                     UpdateProgressDialog.show(this@SettingsActivity, readyInfo, isAutoPrompt = false)
                 }
             }.onFailure { err ->
-                if (err is kotlinx.coroutines.CancellationException) throw err
                 val msg = if (err is java.net.SocketTimeoutException) {
                     "检查更新超时，请检查电视网络连接"
                 } else {
@@ -905,51 +904,39 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun openDiagnosticLogs() {
+        val logText = CrashLogger.buildDigest(8_000)
         activeLogServer?.stop()
         val server = LanLogServer()
-        lifecycleScope.launch {
-            val (logText, url, qrBitmap) = withContext(Dispatchers.IO) {
-                val digest = CrashLogger.buildDigest(8_000)
-                val serverUrl = server.start()
-                val qr = if (serverUrl != null) generateQrBitmap(serverUrl, 260) else null
-                Triple(digest, serverUrl, qr)
+        val url = server.start()
+        activeLogServer = server
+        val qrBitmap = if (url != null) generateQrBitmap(url, 260) else null
+        val sub = if (url != null) "同一 Wi-Fi 下手机扫码一键复制摘要 / 下载日志：$url" else "局域网服务未启动，以下为精简诊断摘要"
+        TvDarkModal.showQrDiagnostic(
+            context = this,
+            title = "诊断日志（手机扫码查看）",
+            subtitle = sub,
+            qrBitmap = qrBitmap,
+            logText = logText,
+            onClear = {
+                CrashLogger.clear()
+                TvToast.show(this, "已清空诊断日志")
+            },
+            onDismiss = {
+                activeLogServer?.stop()
+                activeLogServer = null
             }
-            if (isFinishing || isDestroyed) {
-                server.stop()
-                return@launch
-            }
-            activeLogServer = server
-            val sub = if (url != null) "同一 Wi-Fi 下手机扫码一键复制摘要 / 下载日志：$url" else "局域网服务未启动，以下为精简诊断摘要"
-            TvDarkModal.showQrDiagnostic(
-                context = this@SettingsActivity,
-                title = "诊断日志（手机扫码查看）",
-                subtitle = sub,
-                qrBitmap = qrBitmap,
-                logText = logText,
-                onClear = {
-                    CrashLogger.clear()
-                    TvToast.show(this@SettingsActivity, "已清空诊断日志")
-                },
-                onDismiss = {
-                    activeLogServer?.stop()
-                    activeLogServer = null
-                }
-            )
-        }
+        )
     }
 
     private fun generateQrBitmap(content: String, sizePx: Int): Bitmap? = runCatching {
         val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx)
-        val pixels = IntArray(sizePx * sizePx)
-        for (y in 0 until sizePx) {
-            val rowOffset = y * sizePx
-            for (x in 0 until sizePx) {
-                pixels[rowOffset + x] = if (matrix.get(x, y)) Color.BLACK else Color.WHITE
+        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.RGB_565)
+        for (x in 0 until sizePx) {
+            for (y in 0 until sizePx) {
+                bmp.setPixel(x, y, if (matrix.get(x, y)) Color.BLACK else Color.WHITE)
             }
         }
-        Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.RGB_565).apply {
-            setPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
-        }
+        bmp
     }.getOrNull()
 
     private fun showDiscoverPartitionsManager() {

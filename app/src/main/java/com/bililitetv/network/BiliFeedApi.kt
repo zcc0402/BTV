@@ -208,7 +208,7 @@ class BiliFeedApi(private val core: BiliApiCore) {
                     val name = o.optString("uname").trim()
                     if (mid > 0L && name.isNotBlank()) out.add(mid to name)
                 }
-                out.take(18)
+                out
             }
         }.getOrDefault(emptyList())
     }
@@ -727,7 +727,8 @@ class BiliFeedApi(private val core: BiliApiCore) {
                             aid = ep.optLong("aid", 0L),
                             bvid = bvid,
                             cid = cid,
-                            title = title
+                            title = title,
+                            coverUrl = core.normalizeUrl(ep.optString("cover"))
                         )
                     )
                 }
@@ -735,7 +736,7 @@ class BiliFeedApi(private val core: BiliApiCore) {
             }
         }
 
-    suspend fun fetchFollowings(page: Int = 1, pageSize: Int = 20): List<VideoItem> = withContext(Dispatchers.IO) {
+    suspend fun fetchFollowings(page: Int = 1, pageSize: Int = 50): List<VideoItem> = withContext(Dispatchers.IO) {
         val uid = core.authStorage.dedeUserId.toLongOrNull() ?: return@withContext emptyList()
         val url = "https://api.bilibili.com/x/relation/followings" +
             "?vmid=$uid&pn=$page&ps=$pageSize&order=desc&order_type=attention"

@@ -298,7 +298,6 @@ class LivePlayerActivity : AppCompatActivity() {
                     playStreamUrl(liveStreamUrls[activeLineIndex])
                 }
                 .onFailure { err ->
-                    if (err is kotlinx.coroutines.CancellationException) throw err
                     if (targetRoomId != roomId) return@onFailure
                     binding.pbLiveLoading.visibility = View.GONE
                     TvToast.show(this@LivePlayerActivity, "获取直播地址失败: ${err.message}", 3200L)
@@ -500,33 +499,53 @@ class LivePlayerActivity : AppCompatActivity() {
             val nameTv = android.widget.TextView(this).apply {
                 text = label
                 textSize = 14f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 setTextColor(androidx.core.content.ContextCompat.getColorStateList(this@LivePlayerActivity, com.bililitetv.R.color.setting_row_text_color))
             }
             val valTv = android.widget.TextView(this).apply {
                 textSize = 12.5f
+                maxLines = 1
                 setTypeface(null, android.graphics.Typeface.BOLD)
                 setPadding(dpLive(10), dpLive(3), dpLive(10), dpLive(3))
             }
-            fun refreshValue() {
+            fun refreshValue(focused: Boolean = row.hasFocus()) {
                 valTv.text = valueProvider()
                 val accented = accentProvider()
-                valTv.setTextColor(
-                    if (accented) android.graphics.Color.parseColor("#FF22D3EE")
-                    else android.graphics.Color.parseColor("#D1D6E0")
-                )
-                valTv.background = android.graphics.drawable.GradientDrawable().apply {
-                    setColor(
-                        if (accented) android.graphics.Color.parseColor("#2822D3EE")
-                        else android.graphics.Color.parseColor("#1AFFFFFF")
+                if (focused) {
+                    valTv.setTextColor(
+                        if (accented) android.graphics.Color.parseColor("#FF006B7D")
+                        else android.graphics.Color.parseColor("#FF111827")
                     )
-                    cornerRadius = dpLive(8).toFloat()
+                    valTv.background = android.graphics.drawable.GradientDrawable().apply {
+                        setColor(
+                            if (accented) android.graphics.Color.parseColor("#2606B6D4")
+                            else android.graphics.Color.parseColor("#14000000")
+                        )
+                        cornerRadius = dpLive(8).toFloat()
+                    }
+                } else {
+                    valTv.setTextColor(
+                        if (accented) android.graphics.Color.parseColor("#FF22D3EE")
+                        else android.graphics.Color.parseColor("#FFD1D6E0")
+                    )
+                    valTv.background = android.graphics.drawable.GradientDrawable().apply {
+                        setColor(
+                            if (accented) android.graphics.Color.parseColor("#2822D3EE")
+                            else android.graphics.Color.parseColor("#1EFFFFFF")
+                        )
+                        cornerRadius = dpLive(8).toFloat()
+                    }
                 }
             }
-            refreshValue()
+            refreshValue(false)
 
-            row.addView(nameTv, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(nameTv, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dpLive(10)
+            })
             row.addView(valTv)
             row.setOnFocusChangeListener { v, hasFocus ->
+                refreshValue(hasFocus)
                 v.animate().cancel()
                 v.animate().scaleX(if (hasFocus) 1.02f else 1f).scaleY(if (hasFocus) 1.02f else 1f).setDuration(100L).start()
             }

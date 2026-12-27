@@ -10,7 +10,6 @@ import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
-import coil.dispose
 import coil.load
 import coil.request.CachePolicy
 import com.bililitetv.databinding.ItemVideoCardBinding
@@ -168,7 +167,7 @@ class VideoCardAdapter(
     }
 
     override fun onViewRecycled(holder: VideoViewHolder) {
-        holder.onRecycled()
+        holder.stopHoverPreview(null)
         super.onViewRecycled(holder)
     }
 
@@ -201,17 +200,6 @@ class VideoCardAdapter(
         }
         private var hoverStartRunnable: Runnable? = null
         private var frameCycleRunnable: Runnable? = null
-
-        fun onRecycled() {
-            stopHoverPreview(null)
-            titleExpandRunnable?.let { binding.root.removeCallbacks(it) }
-            titleExpandRunnable = null
-            titleScrollAnimator?.cancel()
-            titleScrollAnimator = null
-            binding.root.animate().cancel()
-            binding.ivCover.dispose()
-            binding.ivAvatar.dispose()
-        }
 
         fun stopHoverPreview(restoreCoverUrl: String?) {
             hoverStartRunnable?.let { binding.root.removeCallbacks(it) }

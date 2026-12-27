@@ -269,5 +269,6 @@ data class BangumiEpisode(
     val aid: Long,
     val bvid: String,
     val cid: Long,
-    val title: String
+    val title: String,
+    val coverUrl: String = ""
 )
