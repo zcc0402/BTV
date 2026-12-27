@@ -148,6 +148,26 @@ class PlayerActivity : AppCompatActivity() {
     internal lateinit var danmakuCoordinator: com.bililitetv.ui.player.PlayerDanmakuCoordinator
     internal var commentsLoadJob: Job? = null
     internal var hasRefreshedExpiredStream = false
+    private val bufferingTimeoutMs = 8500L
+    private val bufferingWatchdogRunnable = Runnable {
+        val exo = player ?: return@Runnable
+        if (exo.playbackState != Player.STATE_BUFFERING || !exo.playWhenReady) return@Runnable
+        val info = currentStreamInfo ?: return@Runnable
+        val posSec = (exo.currentPosition / 1000L).toInt().coerceAtLeast(0)
+        if (cdnIndex + 1 < info.videoUrls.size) {
+            cdnIndex += 1
+            binding.layoutPlayerLoading.visibility = View.VISIBLE
+            binding.tvPlayerStatus.text = "当前线路卡顿，自动切换备用线路 ${cdnIndex + 1}/${info.videoUrls.size}…"
+            showNotice("线路卡顿，已自动切换备用线路 (${cdnIndex + 1}/${info.videoUrls.size})")
+            startExoPlayback(info, posSec, autoPlay = true)
+        } else if (!hasRefreshedExpiredStream) {
+            hasRefreshedExpiredStream = true
+            binding.layoutPlayerLoading.visibility = View.VISIBLE
+            binding.tvPlayerStatus.text = "正在重新获取可用线路…"
+            showNotice("线路无响应，正在自动刷新流地址…")
+            loadPart(currentPartIndex, resumeSec = posSec, autoPlay = true)
+        }
+    }
     internal val failedCodecIdsForCurrent = mutableSetOf<Int>()
     internal var decodeFallbackCount = 0
     internal var lastStatsUpdateMs = 0L
@@ -650,7 +670,11 @@ class PlayerActivity : AppCompatActivity() {
             }
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
+                binding.root.removeCallbacks(bufferingWatchdogRunnable)
                 if (playbackState == Player.STATE_BUFFERING) {
+                    if (player?.playWhenReady == true) {
+                        binding.root.postDelayed(bufferingWatchdogRunnable, bufferingTimeoutMs)
+                    }
                     if (binding.layoutPlayerLoading.visibility != View.VISIBLE && !isAudioOnlyMode) {
                         binding.pbMidBuffering.visibility = View.VISIBLE
                     }
@@ -689,6 +713,7 @@ class PlayerActivity : AppCompatActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                binding.root.removeCallbacks(bufferingWatchdogRunnable)
                 binding.layoutPlayerLoading.visibility = View.GONE
                 val info = currentStreamInfo
                 val shouldAutoPlay = (player?.playWhenReady == true) &&
@@ -2167,6 +2192,7 @@ class PlayerActivity : AppCompatActivity() {
         if (isFinishing) {
             releasePlayerSilently()
         } else {
+            binding.root.removeCallbacks(bufferingWatchdogRunnable)
             wasPlayingBeforeStop = player?.isPlaying == true
             reportFinalProgress()
             player?.pause()

@@ -108,7 +108,7 @@ object ImagePreviewDialog {
             }
             imageView.layoutParams = lp
             scrollView.scrollTo(0, 0)
-            val modeTag = if (isLongOrZoomed) "长图/宽屏滚动" else "适应全屏"
+            val modeTag = if (isLongOrZoomed) "放大滚动 · 确定键适应全屏" else "适应全屏 · 确定键放大滚动"
             hud.text = "${currentIndex + 1} / ${images.size} · $modeTag"
         }
 
@@ -125,7 +125,7 @@ object ImagePreviewDialog {
 
         fun loadCurrent() {
             val img = images[currentIndex]
-            isLongOrZoomed = img.width > 0 && img.height > (img.width * 1.8)
+            isLongOrZoomed = img.width > 0 && img.height > (img.width * 3.5)
             applyDisplayMode()
             progressBar.visibility = View.VISIBLE
             imageView.load(img.url) {
@@ -136,7 +136,7 @@ object ImagePreviewDialog {
                     onSuccess = { _, result ->
                         progressBar.visibility = View.GONE
                         val d = result.drawable
-                        if (img.width <= 0 && d.intrinsicWidth > 0 && d.intrinsicHeight > d.intrinsicWidth * 1.8) {
+                        if (img.width <= 0 && d.intrinsicWidth > 0 && d.intrinsicHeight > d.intrinsicWidth * 3.5) {
                             isLongOrZoomed = true
                             applyDisplayMode()
                         }

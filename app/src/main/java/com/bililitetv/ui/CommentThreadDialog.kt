@@ -167,7 +167,9 @@ object CommentThreadDialog {
             win.attributes = params
         }
 
-        runCatching { dialog.show() }
+        runCatching { dialog.setOnDismissListener { TvToast.clearOverlayWindow(dialog.window) }
+        dialog.show()
+        TvToast.setOverlayWindow(dialog.window) }
         if (rootComment.previewReplies.isNotEmpty()) {
             threadAdapter.submitReplies(rootComment.previewReplies)
         }

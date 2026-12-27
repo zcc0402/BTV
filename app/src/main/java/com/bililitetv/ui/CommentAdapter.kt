@@ -125,10 +125,22 @@ class CommentAdapter(
             holder.binding.tvCommentLinks.visibility = View.GONE
         }
 
-        val timeText = TimeFormat.relativeTime(item.ctimeSec).let { if (it.isNotBlank()) " · $it" else "" }
-        val ipText = if (item.ipLocation.isNotBlank()) " · ${item.ipLocation}" else ""
-        val replyTag = if (item.replyCount > 0) " · 回复 ${item.replyCount}" else ""
-        holder.binding.tvCommentLikes.text = "赞 ${item.likes}$replyTag$timeText$ipText"
+        val metaParts = mutableListOf<String>()
+        val relTime = TimeFormat.relativeTime(item.ctimeSec)
+        if (relTime.isNotBlank()) metaParts.add(relTime)
+        if (item.ipLocation.isNotBlank()) metaParts.add(item.ipLocation)
+        holder.binding.tvCommentLikes.text = metaParts.joinToString(" · ")
+        holder.binding.tvCommentLikes.visibility = if (metaParts.isEmpty()) View.GONE else View.VISIBLE
+        holder.binding.tvCommentLikeCount.text = formatCompactCount(item.likes)
+        val likeColor = if (item.upLiked) VIP_PINK else Color.parseColor("#FF9CA3AF")
+        holder.binding.tvCommentLikeCount.setTextColor(likeColor)
+        holder.binding.ivCommentLikeIcon.setColorFilter(likeColor)
+        if (item.replyCount > 0) {
+            holder.binding.tvCommentReplyCount.visibility = View.VISIBLE
+            holder.binding.tvCommentReplyCount.text = "${formatCompactCount(item.replyCount)} 条回复"
+        } else {
+            holder.binding.tvCommentReplyCount.visibility = View.GONE
+        }
 
         if (item.images.isNotEmpty()) {
             val first = item.images.first()
@@ -183,6 +195,12 @@ class CommentAdapter(
         if (position >= items.size - 4) {
             onNearEnd()
         }
+    }
+
+    private fun formatCompactCount(count: Int): String = when {
+        count >= 10000 -> "%.1f万".format(count / 10000.0).replace(".0万", "万")
+        count > 0 -> count.toString()
+        else -> "点赞"
     }
 
     override fun getItemCount(): Int = items.size

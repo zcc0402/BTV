@@ -28,8 +28,19 @@ object TvToast {
         var generation: Long = 0L
     )
 
-    private val holders = WeakHashMap<Activity, ToastHolder>()
+    private val holders = WeakHashMap<android.view.Window, ToastHolder>()
+    private var activeOverlayWindow: java.lang.ref.WeakReference<android.view.Window>? = null
     private val genSeq = AtomicLong(0L)
+
+    fun setOverlayWindow(window: android.view.Window?) {
+        activeOverlayWindow = window?.let { java.lang.ref.WeakReference(it) }
+    }
+
+    fun clearOverlayWindow(window: android.view.Window?) {
+        if (window != null && activeOverlayWindow?.get() === window) {
+            activeOverlayWindow = null
+        }
+    }
 
     private fun resolveActivity(context: Context): Activity? {
         var ctx: Context? = context
@@ -50,11 +61,15 @@ object TvToast {
         if (activity.isFinishing || activity.isDestroyed) return
         activity.runOnUiThread {
             if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
-            val decor = activity.window?.decorView as? FrameLayout ?: return@runOnUiThread
+            val targetWindow = activeOverlayWindow?.get()
+                ?.takeIf { (it.decorView as? FrameLayout)?.isAttachedToWindow == true }
+                ?: activity.window
+                ?: return@runOnUiThread
+            val decor = targetWindow.decorView as? FrameLayout ?: return@runOnUiThread
             val density = activity.resources.displayMetrics.density
             fun dp(v: Int): Int = (v * density).toInt()
 
-            val holder = holders.getOrPut(activity) {
+            val holder = holders.getOrPut(targetWindow) {
                 val tv = TextView(activity).apply {
                     setBackgroundResource(R.drawable.toast_pill_bg)
                     setTextColor(Color.parseColor("#F3F6FB"))

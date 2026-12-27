@@ -88,7 +88,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:textColor="@color/tv_text_secondary"
-                android:textSize="11.5sp" />
+                android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
 
@@ -145,6 +145,42 @@
             android:layout_marginEnd="6dp"
             android:textColor="@color/tv_text_secondary"
             android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- Clean Action Meta Row (Like icon + count, Reply count) -->
+    <LinearLayout
+        android:id="@+id/layoutCommentMetaRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="44dp"
+        android:layout_marginTop="7dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/ivCommentLikeIcon"
+            android:layout_width="13dp"
+            android:layout_height="13dp"
+            android:contentDescription="点赞"
+            android:src="@drawable/ic_tv_thumb_up"
+            android:tint="@color/tv_text_secondary" />
+
+        <TextView
+            android:id="@+id/tvCommentLikeCount"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="5dp"
+            android:textColor="@color/tv_text_secondary"
+            android:textSize="11.5sp" />
+
+        <TextView
+            android:id="@+id/tvCommentReplyCount"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="16dp"
+            android:textColor="@color/tv_text_secondary"
+            android:textSize="11.5sp"
+            android:visibility="gone" />
     </LinearLayout>
 
     <!-- Inline Nested Sub-Replies Preview -->
