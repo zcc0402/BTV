@@ -248,7 +248,7 @@ class PlayerActivity : AppCompatActivity() {
         currentCoverUrl = initCover
         if (isTvChannelMode && initCover.isNotBlank()) showChannelBackdrop(initCover)
         if (isTvChannelMode) {
-            showNotice("随心看 · 上/下键切换视频 · 确定键呼出控制栏", 3000L)
+            showNotice("随心看 · 上/下键切换视频 · 确定键呼出控制栏")
         }
         binding.btnCtrlNextChannel.visibility = if (isTvChannelMode) View.VISIBLE else View.GONE
         binding.btnCtrlNextChannel.setOnClickListener {
