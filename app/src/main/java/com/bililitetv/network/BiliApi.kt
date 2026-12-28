@@ -59,8 +59,10 @@ class BiliApi(
     suspend fun fetchWebRecommendations(
         freshIdx: Int = 1,
         freshIdx1h: Int = freshIdx,
-        pageSize: Int = 16
-    ): List<VideoItem> = feed.fetchWebRecommendations(freshIdx, freshIdx1h, pageSize)
+        pageSize: Int = 16,
+        fetchRow: Int = 1,
+        lastShowlist: String = ""
+    ): List<VideoItem> = feed.fetchWebRecommendations(freshIdx, freshIdx1h, pageSize, fetchRow, lastShowlist)
     suspend fun fetchPopular(page: Int, pageSize: Int = 20): List<VideoItem> = feed.fetchPopular(page, pageSize)
     suspend fun fetchPartitionVideos(rid: Int, page: Int = 1): List<VideoItem> = feed.fetchPartitionVideos(rid, page)
     suspend fun fetchDynamicPortalUps(): List<Pair<Long, String>> = feed.fetchDynamicPortalUps()

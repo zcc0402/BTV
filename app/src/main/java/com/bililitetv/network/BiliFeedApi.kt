@@ -53,18 +53,25 @@ class BiliFeedApi(private val core: BiliApiCore) {
     suspend fun fetchWebRecommendations(
         freshIdx: Int = 1,
         freshIdx1h: Int = freshIdx,
-        pageSize: Int = 16
+        pageSize: Int = 16,
+        fetchRow: Int = 1,
+        lastShowlist: String = ""
     ): List<VideoItem> =
         withContext(Dispatchers.IO) {
-            val baseParams = mapOf(
+            val baseParams = linkedMapOf(
                 "fresh_type" to "4",
                 "feed_version" to "V8",
+                "homepage_ver" to "1",
+                "web_location" to "1430650",
                 "brush" to freshIdx.toString(),
                 "fresh_idx" to freshIdx.toString(),
                 "fresh_idx_1h" to freshIdx1h.toString(),
+                "fetch_row" to fetchRow.coerceAtLeast(1).toString(),
                 "ps" to pageSize.toString(),
                 "y_num" to "4"
-            )
+            ).apply {
+                if (lastShowlist.isNotBlank()) put("last_showlist", lastShowlist)
+            }
             val url = try {
                 "https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?${core.wbiSigner.signParams(baseParams)}"
             } catch (_: Exception) {

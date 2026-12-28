@@ -12,7 +12,22 @@ import com.bililitetv.model.VideoItem
 class RecommendFeedEngine(private val authStorage: AuthStorage) {
 
     private val seenBvids = LinkedHashSet<String>()
+    private val recentShowlistAids = ArrayDeque<Long>()
     private val maxSeenSize = 500
+    private val maxShowlistSize = 24
+    private var fetchRowCounter = 0
+
+    @Synchronized
+    fun nextFetchRow(reset: Boolean): Int {
+        fetchRowCounter = if (reset) 1 else (fetchRowCounter + 1).coerceAtLeast(1)
+        return fetchRowCounter
+    }
+
+    @Synchronized
+    fun buildLastShowlistParam(): String {
+        if (recentShowlistAids.isEmpty()) return ""
+        return recentShowlistAids.joinToString(",") { "av_$it" }
+    }
 
     @Synchronized
     fun nextFreshPair(): Pair<Int, Int> {
@@ -54,7 +69,12 @@ class RecommendFeedEngine(private val authStorage: AuthStorage) {
                 item.bvid !in disliked &&
                 (item.upMid <= 0L || item.upMid !in blockedUps)
         }
-        val unseen = allowed.filter { it.bvid !in seenBvids }
+        for (item in raw) {
+            if (item.aid > 0L) rememberShownAid(item.aid)
+        }
+        val unseen = allowed.filter { item ->
+            item.bvid !in seenBvids && WatchProgressStore.get(item.bvid)?.isFinished != true
+        }
         val chosen = if (unseen.size >= 4) unseen else allowed
         for (item in chosen) rememberSeen(item.bvid)
         return chosen
@@ -63,6 +83,14 @@ class RecommendFeedEngine(private val authStorage: AuthStorage) {
     @Synchronized
     fun clearSeenSession() {
         seenBvids.clear()
+    }
+
+    private fun rememberShownAid(aid: Long) {
+        recentShowlistAids.remove(aid)
+        recentShowlistAids.addLast(aid)
+        while (recentShowlistAids.size > maxShowlistSize) {
+            recentShowlistAids.removeFirst()
+        }
     }
 
     private fun rememberSeen(bvid: String) {

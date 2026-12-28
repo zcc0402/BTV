@@ -121,7 +121,14 @@ class TvChannelFeed {
         if (current() != null) return@withContext true
         val (idx, idx1h) = BiliApp.recommendEngine.nextFreshPair()
         val fresh = try {
-            BiliApp.recommendEngine.filterFresh(biliApi.fetchWebRecommendations(idx, idx1h))
+            BiliApp.recommendEngine.filterFresh(
+                biliApi.fetchWebRecommendations(
+                    freshIdx = idx,
+                    freshIdx1h = idx1h,
+                    fetchRow = BiliApp.recommendEngine.nextFetchRow(reset = true),
+                    lastShowlist = BiliApp.recommendEngine.buildLastShowlistParam()
+                )
+            )
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
         } catch (_: Throwable) {
@@ -137,7 +144,14 @@ class TvChannelFeed {
                 if (remainingCount() < 4) {
                     val (idx, idx1h) = BiliApp.recommendEngine.nextFreshPair()
                     val more = try {
-                        BiliApp.recommendEngine.filterFresh(biliApi.fetchWebRecommendations(idx, idx1h))
+                        BiliApp.recommendEngine.filterFresh(
+                            biliApi.fetchWebRecommendations(
+                                freshIdx = idx,
+                                freshIdx1h = idx1h,
+                                fetchRow = BiliApp.recommendEngine.nextFetchRow(reset = false),
+                                lastShowlist = BiliApp.recommendEngine.buildLastShowlistParam()
+                            )
+                        )
                     } catch (ce: kotlinx.coroutines.CancellationException) {
                         throw ce
                     } catch (_: Throwable) {

@@ -952,7 +952,12 @@ class MainActivity : AppCompatActivity() {
                         val (idx, idx1h) = BiliApp.recommendEngine.nextFreshPair()
                         val blockedKws = authStorage.getBlockedTitleKeywordList()
                         BiliApp.recommendEngine.filterFresh(
-                            biliApi.fetchWebRecommendations(freshIdx = idx, freshIdx1h = idx1h)
+                            biliApi.fetchWebRecommendations(
+                                freshIdx = idx,
+                                freshIdx1h = idx1h,
+                                fetchRow = BiliApp.recommendEngine.nextFetchRow(reset),
+                                lastShowlist = BiliApp.recommendEngine.buildLastShowlistParam()
+                            )
                         ).filter { v ->
                             blockedKws.isEmpty() || blockedKws.none { kw -> v.title.contains(kw, ignoreCase = true) }
                         }

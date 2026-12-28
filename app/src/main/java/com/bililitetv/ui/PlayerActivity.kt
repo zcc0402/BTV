@@ -247,6 +247,9 @@ class PlayerActivity : AppCompatActivity() {
         val initCover = intent.getStringExtra(EXTRA_COVER).orEmpty()
         currentCoverUrl = initCover
         if (isTvChannelMode && initCover.isNotBlank()) showChannelBackdrop(initCover)
+        if (isTvChannelMode) {
+            showNotice("随心看 · 上/下键切换视频 · 确定键呼出控制栏", 3000L)
+        }
         binding.btnCtrlNextChannel.visibility = if (isTvChannelMode) View.VISIBLE else View.GONE
         binding.btnCtrlNextChannel.setOnClickListener {
             hideCustomController()
@@ -871,6 +874,7 @@ class PlayerActivity : AppCompatActivity() {
         relatedLoadJob?.cancel()
         danmakuCoordinator.reset(sessionGen)
         latestDanmakuItems = emptyList()
+        binding.danmakuView.setDanmakuList(emptyList())
         heatmapComputedCount = 0
         heatmapComputedDurSec = 0.0
         binding.pbCtrlProgress.setHeatmapCurve(FloatArray(0))
@@ -1897,8 +1901,7 @@ class PlayerActivity : AppCompatActivity() {
                     binding.layoutTopHud.removeCallbacks(hideHudRunnable)
                     binding.layoutTopHud.visibility = View.GONE
                 } else if (isTvChannelMode) {
-                    shelfTabMode = 0
-                    setRelatedShelfVisible(true)
+                    zapChannel(-1)
                 } else {
                     updatePlayerEndTime()
                     showCustomController()
@@ -1917,6 +1920,8 @@ class PlayerActivity : AppCompatActivity() {
                     binding.layoutTopHud.visibility = View.GONE
                     if (isTvChannelMode) shelfTabMode = 0
                     setRelatedShelfVisible(true)
+                } else if (isTvChannelMode && !isCustomControllerVisible()) {
+                    zapChannel(+1)
                 } else {
                     updatePlayerEndTime()
                     showCustomController()
@@ -2324,16 +2329,25 @@ class PlayerActivity : AppCompatActivity() {
 
 
 
+    private var zapFetchJob: Job? = null
+
     internal fun zapChannel(delta: Int) {
         val next = BiliApp.tvChannelFeed.step(delta)
         if (next == null) {
             if (delta < 0) {
                 showNotice("已经是第一个频道了")
             } else {
+                if (zapFetchJob?.isActive == true) return
                 showNotice("正在加载更多推荐频道…")
-                lifecycleScope.launch {
+                zapFetchJob = lifecycleScope.launch {
                     BiliApp.tvChannelFeed.ensureBufferAndPrefetch(biliApi, currentQn)
-                    BiliApp.tvChannelFeed.step(+1)?.let { switchToChannelItem(it) }
+                    if (isFinishing || isDestroyed) return@launch
+                    val fetchedNext = BiliApp.tvChannelFeed.step(+1)
+                    if (fetchedNext != null) {
+                        switchToChannelItem(fetchedNext)
+                    } else {
+                        showNotice("暂时没有更多推荐视频，请稍后再试")
+                    }
                 }
             }
             return
@@ -2343,6 +2357,9 @@ class PlayerActivity : AppCompatActivity() {
 
     internal fun switchToChannelItem(item: com.bililitetv.model.VideoItem) {
         reportFinalProgress()
+        runCatching { player?.pause() }
+        binding.danmakuView.setDanmakuList(emptyList())
+        hideCustomController()
         bvid = item.bvid
         aid = item.aid
         upMid = item.upMid
@@ -2352,6 +2369,7 @@ class PlayerActivity : AppCompatActivity() {
         binding.tvPlayerTitle.text = item.title
         if (item.coverUrl.isNotBlank()) showChannelBackdrop(item.coverUrl)
         binding.layoutTopHud.visibility = View.VISIBLE
+        hideTopHudDelayed()
         bvids = emptyArray()
         aids = longArrayOf()
         epIds = longArrayOf()
@@ -2377,6 +2395,7 @@ class PlayerActivity : AppCompatActivity() {
         binding.layoutSeekPreview.removeCallbacks(hideSeekPreviewRunnable)
         binding.root.removeCallbacks(bufferingWatchdogRunnable)
         partSessionGen += 1L
+        zapFetchJob?.cancel()
         loadPartJob?.cancel()
         metaLoadJob?.cancel()
         onlineLoadJob?.cancel()
@@ -2415,6 +2434,8 @@ class PlayerActivity : AppCompatActivity() {
 
     internal fun switchToVideoInPlace(next: VideoItem) {
         reportFinalProgress()
+        runCatching { player?.pause() }
+        binding.danmakuView.setDanmakuList(emptyList())
         relatedVideos = emptyList()
         upMoreVideos = emptyList()
         upMoreVideosMid = 0L
