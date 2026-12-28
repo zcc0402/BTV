@@ -354,41 +354,6 @@ class VideoCardAdapter(
                 val useLargeFont = com.bililitetv.BiliApp.authStorage.largeFontModeEnabled
                 resetTitlePresentation(useLargeFont)
                 if (hasFocus) {
-                    val r = Runnable {
-                        val lay = binding.tvTitle.layout
-                        val truncated = lay != null && lay.lineCount >= 2 && lay.getEllipsisCount(lay.lineCount - 1) > 0
-                        if (!binding.root.hasFocus() || !truncated) return@Runnable
-                        val density = binding.root.resources.displayMetrics.density
-                        binding.tvTitle.isVerticalFadingEdgeEnabled = true
-                        binding.tvTitle.setFadingEdgeLength((8 * density).toInt())
-                        binding.tvTitle.ellipsize = null
-                        binding.tvTitle.maxLines = 6
-                        binding.tvTitle.post {
-                            if (!binding.root.hasFocus()) return@post
-                            val fullLay = binding.tvTitle.layout ?: return@post
-                            val visibleH = (binding.tvTitle.height - binding.tvTitle.paddingTop - binding.tvTitle.paddingBottom).coerceAtLeast(1)
-                            val maxScroll = (fullLay.height - visibleH).coerceAtLeast(0)
-                            if (maxScroll <= 2) return@post
-                            val scrollMs = (maxScroll * 36L).coerceIn(900L, 2600L)
-                            val down = android.animation.ObjectAnimator.ofInt(binding.tvTitle, "scrollY", 0, maxScroll).apply {
-                                duration = scrollMs
-                                interpolator = android.view.animation.LinearInterpolator()
-                            }
-                            val up = android.animation.ObjectAnimator.ofInt(binding.tvTitle, "scrollY", maxScroll, 0).apply {
-                                startDelay = 1200L
-                                duration = 420L
-                                interpolator = android.view.animation.DecelerateInterpolator()
-                            }
-                            titleScrollAnimator = android.animation.AnimatorSet().apply {
-                                playSequentially(down, up)
-                                start()
-                            }
-                        }
-                    }
-                    titleExpandRunnable = r
-                    binding.root.postDelayed(r, 650L)
-                }
-                if (hasFocus) {
                     onItemFocused(item)
                     startHoverPreview(item)
                 } else {

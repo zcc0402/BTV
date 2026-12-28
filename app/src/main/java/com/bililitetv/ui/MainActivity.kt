@@ -425,13 +425,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (baseInfo == null) return@launch
                 if (baseInfo.versionName == authStorage.skippedUpdateVersion) return@launch
-                val verified = runCatching { UpdateManager.probeBestDownloadRoute(baseInfo) }.getOrNull()
-                if (verified == null) return@launch
-                val readyInfo = baseInfo.copy(
-                    verifiedRouteLabel = verified.first,
-                    verifiedDownloadUrl = verified.second
-                )
-                showAutoUpdatePromptIfResumed(readyInfo)
+                showAutoUpdatePromptIfResumed(baseInfo)
             } finally {
                 autoUpdateCheckRunning = false
             }
@@ -658,7 +652,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun isFocusOnUtilityTopButton(): Boolean {
         val f = currentFocus ?: return false
-        return f === binding.navTvMode || f === binding.navSearch || f === binding.navSettings || f === binding.navAccount
+        return f === binding.navTvMode || f === binding.btnUndoRefresh || f === binding.navSearch || f === binding.navSettings || f === binding.navAccount
     }
 
     private fun submitSubTabsPreservingFocus(chips: List<String>, selectedIdx: Int) {
@@ -1350,6 +1344,12 @@ class MainActivity : AppCompatActivity() {
             recommendHistory.push(snapshot)
             updateUndoButton()
         }
+        recommendLastFocusedPos = 0
+        tabCache[currentTabCacheKey()]?.lastFocusedPos = 0
+        val focusInGrid = currentFocus != null && isDescendantOf(currentFocus!!, binding.rvVideos)
+        if (focusInGrid) {
+            pendingFocusContentAfterLoad = true
+        }
         suppressCacheOnNextReload = true
         reloadCurrentSection()
         TvToast.show(this, "已刷新推荐（可点击顶部「回溯」按钮恢复）")
@@ -1368,6 +1368,8 @@ class MainActivity : AppCompatActivity() {
         binding.rvVideos.animate().cancel()
         binding.rvVideos.alpha = 1f
         binding.rvVideos.visibility = View.VISIBLE
+        recommendLastFocusedPos = 0
+        tabCache[currentTabCacheKey()]?.lastFocusedPos = 0
         adapter.submitNewList(prev)
         cachedRecommendItems = prev
         binding.rvVideos.scrollToPosition(0)
@@ -1379,6 +1381,8 @@ class MainActivity : AppCompatActivity() {
     private fun updateUndoButton() {
         val visible = (currentSection == Section.RECOMMEND && !recommendHistory.isEmpty())
         binding.btnUndoRefresh.visibility = if (visible) View.VISIBLE else View.GONE
+        binding.navLibrary.nextFocusRightId = if (visible) binding.btnUndoRefresh.id else binding.navSearch.id
+        binding.navSearch.nextFocusLeftId = if (visible) binding.btnUndoRefresh.id else binding.navLibrary.id
         if (visible) binding.btnUndoRefresh.contentDescription = "回溯上次刷新 (${recommendHistory.size})"
     }
 

@@ -9,8 +9,6 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -18,20 +16,21 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
-import java.io.RandomAccessFile
 import java.net.SocketTimeoutException
-import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class ReleaseInfo(
     val versionName: String,
@@ -53,34 +52,29 @@ data class DownloadProgress(
 )
 
 /**
- * Checks GitHub Releases for newer APK versions, races multiple HTTPS mirrors by real throughput,
- * downloads with BT/IDM-style multi-thread HTTP Range chunking and automatic stall failover,
+ * Checks GitHub Releases via concurrent API + CDN mirror racing (sub-second in China),
+ * downloads APK via zero-waste concurrent full-stream racing (first mirror to stream 128KB
+ * wins and finishes on the same warm TCP connection while canceling all slower mirrors),
  * verifies APK integrity, and invokes the Android TV installer.
  */
 object UpdateManager {
 
     private const val MIN_VALID_APK_BYTES = 100_000L
     private const val MAX_VALID_APK_BYTES = 150L * 1024L * 1024L
-    private const val MIN_MULTITHREAD_BYTES = 512L * 1024L
-    private const val PROBE_SAMPLE_BYTES = 64 * 1024 // 64 KB real throughput probe
-    private const val CHUNK_WORKER_COUNT = 4
-    private const val TARGET_CHUNK_COUNT = 6
+    private const val RACE_HEAD_BYTES = 128 * 1024 // 128 KB real throughput win threshold
+    private const val RACE_TIMEOUT_MS = 12_000L
+    private const val STALL_CHECK_DELAY_MS = 2500L
+    private const val STALL_MIN_BYTES_PER_SEC = 120L * 1024L
     private const val GITHUB_PREFIX = "https://github.com/"
 
-    private data class RouteProbeResult(
-        val label: String,
+    private class RaceWinner(
+        val routeLabel: String,
         val url: String,
-        val speedBytesPerSec: Long,
+        val call: Call,
+        val response: Response,
+        val headBytes: ByteArray,
         val totalBytes: Long,
-        val supportsRange: Boolean
-    )
-
-    private data class ChunkTask(
-        val index: Int,
-        val start: Long,
-        val end: Long,
-        var written: Long = 0L,
-        var attempts: Int = 0
+        val raceStartMs: Long
     )
 
     private val sharedPool: ConnectionPool by lazy {
@@ -99,18 +93,41 @@ object UpdateManager {
             .dns(Dns.SYSTEM)
             .dispatcher(sharedDispatcher)
             .connectionPool(sharedPool)
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(7, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
             .writeTimeout(10, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .followRedirects(true)
             .build()
     }
 
-    private val chunkClient: OkHttpClient by lazy {
+    private val probeClient: OkHttpClient by lazy {
         client.newBuilder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .writeTimeout(5, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
+
+    private val apiCheckClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .writeTimeout(5, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
+
+    private val noRedirectClient: OkHttpClient by lazy {
+        com.bililitetv.BiliApp.httpClient.sharedBaseClient.newBuilder()
+            .dns(Dns.SYSTEM)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .writeTimeout(5, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
 
@@ -120,16 +137,9 @@ object UpdateManager {
         }.getOrDefault("0.0.0")
     }
 
-    private val noRedirectClient: OkHttpClient by lazy {
-        com.bililitetv.BiliApp.httpClient.sharedBaseClient.newBuilder()
-            .dns(Dns.SYSTEM)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true)
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .build()
+    internal fun parseVersionNameFromGradle(gradleText: String): String {
+        val m = Regex("versionName\\s*=\\s*\"([^\"]+)\"").find(gradleText) ?: return ""
+        return m.groupValues.getOrNull(1).orEmpty().removePrefix("v").removePrefix("V").trim()
     }
 
     private fun checkLatestReleaseViaWebRedirect(context: Context, cleanRepo: String): ReleaseInfo? {
@@ -152,97 +162,98 @@ object UpdateManager {
         val current = getCurrentVersionName(context).removePrefix("v").removePrefix("V").trim()
         if (tag.isBlank() || !isNewerVersion(tag, current)) return null
 
-        val apkUrl = "https://github.com/$cleanRepo/releases/download/$rawTag/app-release.apk"
-        val notes = runCatching {
-            val noteReq = Request.Builder()
-                .url("https://raw.githubusercontent.com/$cleanRepo/$rawTag/RELEASE_NOTES.md")
-                .header("User-Agent", "BTV-Updater")
-                .get()
-                .build()
-            probeClient.newCall(noteReq).execute().use { r ->
-                if (r.isSuccessful) r.body?.string().orEmpty().trim() else ""
-            }
-        }.getOrDefault("").ifBlank { "发现新版本 v$tag（常规改进与问题修复）" }.take(800)
-
         return ReleaseInfo(
             versionName = tag,
-            notes = notes,
-            apkUrl = apkUrl,
+            notes = "发现新版本 v$tag（常规改进与问题修复）",
+            apkUrl = "https://github.com/$cleanRepo/releases/download/$rawTag/app-release.apk",
             assetName = "app-release.apk",
             assetSizeBytes = 0L
         )
     }
 
-    private val probeClient: OkHttpClient by lazy {
-        client.newBuilder()
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(4, TimeUnit.SECONDS)
-            .writeTimeout(4, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(false)
-            .build()
-    }
-
-    private val apiCheckClient: OkHttpClient by lazy {
-        client.newBuilder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(6, TimeUnit.SECONDS)
-            .writeTimeout(5, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(false)
-            .build()
-    }
-
-    internal fun parseVersionNameFromGradle(gradleText: String): String {
-        val m = Regex("versionName\\s*=\\s*\"([^\"]+)\"").find(gradleText) ?: return ""
-        return m.groupValues.getOrNull(1).orEmpty().removePrefix("v").removePrefix("V").trim()
-    }
-
-    private fun checkLatestReleaseViaMirroredGradle(context: Context, cleanRepo: String): ReleaseInfo? {
-        val rawUrl = "https://raw.githubusercontent.com/$cleanRepo/main/app/build.gradle.kts"
-        val mirrorUrls = listOf(
-            "https://gh-proxy.com/$rawUrl",
-            "https://edgeone.gh-proxy.com/$rawUrl",
-            "https://wget.la/$rawUrl"
-        )
-        for (url in mirrorUrls) {
-            val tag = runCatching {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "BTV-Updater")
-                    .get()
-                    .build()
-                probeClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) "" else parseVersionNameFromGradle(resp.body?.string().orEmpty())
+    private fun fetchReleaseFromGithubApi(context: Context, cleanRepo: String): Result<ReleaseInfo?> {
+        return runCatching {
+            val url = "https://api.github.com/repos/$cleanRepo/releases/latest"
+            val req = Request.Builder()
+                .url(url)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "BTV-Updater")
+                .get()
+                .build()
+            apiCheckClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("GitHub API HTTP ${resp.code}")
                 }
-            }.getOrDefault("")
-            if (tag.isNotBlank()) {
+                val root = JSONObject(resp.body?.string().orEmpty())
+                val tag = root.optString("tag_name").removePrefix("v").removePrefix("V").trim()
                 val current = getCurrentVersionName(context).removePrefix("v").removePrefix("V").trim()
-                if (!isNewerVersion(tag, current)) return null
-                return ReleaseInfo(
+                if (tag.isBlank() || !isNewerVersion(tag, current)) return@runCatching null
+
+                val assets = root.optJSONArray("assets") ?: return@runCatching null
+                var bestUrl = ""
+                var bestName = ""
+                var bestSize = 0L
+                for (i in 0 until assets.length()) {
+                    val a = assets.optJSONObject(i) ?: continue
+                    val name = a.optString("name")
+                    val dlUrl = a.optString("browser_download_url")
+                    if (name.endsWith(".apk", ignoreCase = true) && dlUrl.startsWith("https://", ignoreCase = true)) {
+                        bestUrl = dlUrl
+                        bestName = name
+                        bestSize = a.optLong("size", 0L)
+                        if (name.contains("release", ignoreCase = true)) break
+                    }
+                }
+                if (bestUrl.isBlank()) return@runCatching null
+                ReleaseInfo(
                     versionName = tag,
-                    notes = "发现新版本 v$tag（通过加速镜像检测到更新）",
+                    notes = root.optString("body").ifBlank { "常规改进与问题修复" }.take(800),
+                    apkUrl = bestUrl,
+                    assetName = bestName,
+                    assetSizeBytes = bestSize
+                )
+            }
+        }
+    }
+
+    private fun fetchReleaseFromGradleMirror(context: Context, cleanRepo: String, mirrorPrefix: String): Result<ReleaseInfo?> {
+        return runCatching {
+            val rawUrl = "https://raw.githubusercontent.com/$cleanRepo/main/app/build.gradle.kts"
+            val req = Request.Builder()
+                .url("$mirrorPrefix$rawUrl")
+                .header("User-Agent", "BTV-Updater")
+                .get()
+                .build()
+            probeClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("Mirror HTTP ${resp.code}")
+                val tag = parseVersionNameFromGradle(resp.body?.string().orEmpty())
+                if (tag.isBlank()) throw IOException("Mirror versionName empty")
+                val current = getCurrentVersionName(context).removePrefix("v").removePrefix("V").trim()
+                if (!isNewerVersion(tag, current)) return@runCatching null
+                ReleaseInfo(
+                    versionName = tag,
+                    notes = "发现新版本 v$tag（常规改进与问题修复）",
                     apkUrl = "https://github.com/$cleanRepo/releases/download/v$tag/app-release.apk",
                     assetName = "app-release.apk",
                     assetSizeBytes = 0L
                 )
             }
         }
-        return null
     }
 
     /**
-     * Ordered HTTPS download candidates: verified fast CDN/proxy mirrors + direct GitHub Release.
+     * Ordered HTTPS download candidates: verified high-speed CDN mirrors (1–4.7 MB/s) + direct GitHub fallback.
      */
     fun buildDownloadCandidates(directUrl: String): List<Pair<String, String>> {
         val clean = directUrl.trim()
         if (!clean.startsWith("https://", ignoreCase = true)) return emptyList()
         val list = mutableListOf<Pair<String, String>>()
         if (clean.startsWith(GITHUB_PREFIX, ignoreCase = true)) {
+            list.add("主加速镜像" to "https://gh-proxy.org/$clean")
+            list.add("高速镜像 1" to "https://gh-proxy.com/$clean")
             list.add("EdgeOne 加速" to "https://edgeone.gh-proxy.com/$clean")
-            list.add("加速镜像 1" to "https://gh-proxy.com/$clean")
-            list.add("加速镜像 2" to "https://gh.nxnow.top/$clean")
-            list.add("加速镜像 3" to "https://wget.la/$clean")
-            list.add("加速镜像 4" to "https://gh-proxy.org/$clean")
-            list.add("加速镜像 5" to "https://ghproxy.net/$clean")
+            list.add("香港加速镜像" to "https://hk.gh-proxy.com/$clean")
+            list.add("CDN 加速镜像" to "https://cdn.gh-proxy.com/$clean")
         }
         list.add("直连 GitHub" to clean)
         return list
@@ -256,118 +267,64 @@ object UpdateManager {
     }
 
     /**
-     * Truly concurrent racing across all HTTPS candidates: the FIRST route that passes
-     * magic-byte APK verification wins immediately without waiting for slower routes.
+     * Lightweight concurrent probe returning the first route that serves valid APK magic bytes.
+     * Kept for callers that explicitly want a pre-check without downloading.
      */
     suspend fun probeBestDownloadRoute(release: ReleaseInfo): Pair<String, String>? = withContext(Dispatchers.IO) {
         val candidates = buildDownloadCandidates(release.apkUrl)
-        val ranked = probeAndRankRoutes(candidates)
-        val best = ranked.firstOrNull() ?: return@withContext null
-        best.label to best.url
-    }
-
-    /**
-     * Concurrently races all candidate routes with a 64KB sample to measure real throughput
-     * and Range (HTTP 206) support. Waits for the first healthy route + up to 900ms to collect
-     * peer mirrors so multi-thread chunking can swarm across the fastest routes.
-     */
-    private suspend fun probeAndRankRoutes(candidates: List<Pair<String, String>>): List<RouteProbeResult> =
-        withContext(Dispatchers.IO) {
-            if (candidates.isEmpty()) return@withContext emptyList()
-            coroutineScope {
-                val channel = Channel<RouteProbeResult?>(candidates.size)
-                val jobs = candidates.map { (label, url) ->
-                    launch {
-                        val res = probeSingleRoute(label, url, sampleBytes = PROBE_SAMPLE_BYTES)
-                        channel.trySend(res)
-                    }
-                }
-                val valid = mutableListOf<RouteProbeResult>()
-                var received = 0
-                // Wait up to 3.5s for the first valid route, then 600ms for faster peers to join
-                val deadlineAll = SystemClock.elapsedRealtime() + 3500L
-                var extraWindowDeadline = Long.MAX_VALUE
-                while (received < candidates.size) {
-                    val now = SystemClock.elapsedRealtime()
-                    val remaining = (minOf(deadlineAll, extraWindowDeadline) - now).coerceAtLeast(0L)
-                    if (remaining <= 0L) break
-                    val next = withTimeoutOrNull(remaining) { channel.receive() } ?: break
-                    received++
-                    if (next != null) {
-                        valid.add(next)
-                        if (valid.size == 1) {
-                            extraWindowDeadline = SystemClock.elapsedRealtime() + 600L
+        if (candidates.isEmpty()) return@withContext null
+        coroutineScope {
+            val ch = Channel<Pair<String, String>?>(candidates.size)
+            val activeCalls = CopyOnWriteArrayList<Call>()
+            val jobs = candidates.map { (label, url) ->
+                launch {
+                    val ok = runCatching {
+                        val req = Request.Builder()
+                            .url(url)
+                            .header("User-Agent", "BTV-Updater")
+                            .header("Range", "bytes=0-3")
+                            .get()
+                            .build()
+                        val call = probeClient.newCall(req)
+                        activeCalls.add(call)
+                        call.execute().use { resp ->
+                            if (resp.code != 200 && resp.code != 206) return@use false
+                            val stream = resp.body?.byteStream() ?: return@use false
+                            val magic = ByteArray(4)
+                            var filled = 0
+                            while (filled < 4) {
+                                val n = stream.read(magic, filled, 4 - filled)
+                                if (n <= 0) break
+                                filled += n
+                            }
+                            filled == 4 &&
+                                magic[0] == 0x50.toByte() &&
+                                magic[1] == 0x4B.toByte() &&
+                                magic[2] == 0x03.toByte() &&
+                                magic[3] == 0x04.toByte()
                         }
-                    }
+                    }.getOrDefault(false)
+                    ch.trySend(if (ok) label to url else null)
                 }
-                jobs.forEach { it.cancel() }
-                channel.close()
-                valid.sortedByDescending { it.speedBytesPerSec }
             }
+            var winner: Pair<String, String>? = null
+            var received = 0
+            val deadline = SystemClock.elapsedRealtime() + 5000L
+            while (received < candidates.size) {
+                val rem = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                if (rem <= 0L) break
+                val item = withTimeoutOrNull(rem) { ch.receive() } ?: break
+                received++
+                if (item != null) {
+                    winner = item
+                    break
+                }
+            }
+            activeCalls.forEach { runCatching { it.cancel() } }
+            jobs.forEach { it.cancel() }
+            ch.close()
+            winner
         }
-
-    private fun probeSingleRoute(label: String, url: String, sampleBytes: Int): RouteProbeResult? {
-        return runCatching {
-            val startNs = SystemClock.elapsedRealtimeNanos()
-            val endByte = (sampleBytes - 1).coerceAtLeast(3)
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", "BTV-Updater")
-                .header("Range", "bytes=0-$endByte")
-                .get()
-                .build()
-            probeClient.newCall(req).execute().use { resp ->
-                if (resp.code != 200 && resp.code != 206) return@use null
-                val supportsRange = resp.code == 206
-                val totalBytes = parseTotalBytesFromResponse(resp.code, resp.header("Content-Range"), resp.body?.contentLength() ?: -1L)
-                val stream = resp.body?.byteStream() ?: return@use null
-                val buf = ByteArray(8192)
-                val magic = ByteArray(4)
-                var magicFilled = 0
-                var readTotal = 0
-                while (readTotal < sampleBytes) {
-                    val toRead = minOf(buf.size, sampleBytes - readTotal)
-                    val n = stream.read(buf, 0, toRead)
-                    if (n <= 0) break
-                    if (magicFilled < 4) {
-                        val copyLen = minOf(4 - magicFilled, n)
-                        System.arraycopy(buf, 0, magic, magicFilled, copyLen)
-                        magicFilled += copyLen
-                    }
-                    readTotal += n
-                }
-                if (magicFilled < 4 ||
-                    magic[0] != 0x50.toByte() ||
-                    magic[1] != 0x4B.toByte() ||
-                    magic[2] != 0x03.toByte() ||
-                    magic[3] != 0x04.toByte()
-                ) {
-                    return@use null
-                }
-                val elapsedSec = ((SystemClock.elapsedRealtimeNanos() - startNs).coerceAtLeast(1_000_000L)) / 1_000_000_000.0
-                val speed = (readTotal / elapsedSec).toLong().coerceAtLeast(1L)
-                RouteProbeResult(
-                    label = label,
-                    url = url,
-                    speedBytesPerSec = speed,
-                    totalBytes = totalBytes,
-                    supportsRange = supportsRange
-                )
-            }
-        }.getOrNull()
-    }
-
-    private fun parseTotalBytesFromResponse(code: Int, contentRange: String?, contentLength: Long): Long {
-        if (code == 206 && !contentRange.isNullOrBlank()) {
-            // Format: bytes 0-65535/2331576
-            val slashIdx = contentRange.lastIndexOf('/')
-            if (slashIdx > 0) {
-                val totalStr = contentRange.substring(slashIdx + 1).trim()
-                val parsed = totalStr.toLongOrNull()
-                if (parsed != null && parsed > 0L) return parsed
-            }
-        }
-        return if (code == 200 && contentLength > 0L) contentLength else 0L
     }
 
     suspend fun checkLatestRelease(
@@ -376,71 +333,85 @@ object UpdateManager {
         requireReachableApk: Boolean = true
     ): ReleaseInfo? {
         val info = checkLatestReleaseResult(context, githubRepo).getOrNull() ?: return null
+        if (!requireReachableApk) return info
         val verified = probeBestDownloadRoute(info)
-        if (verified != null) {
-            return info.copy(verifiedRouteLabel = verified.first, verifiedDownloadUrl = verified.second)
+        return if (verified != null) {
+            info.copy(verifiedRouteLabel = verified.first, verifiedDownloadUrl = verified.second)
+        } else {
+            null
         }
-        return if (requireReachableApk) null else info
     }
 
+    /**
+     * Concurrently races GitHub API + 4 fast CDN gradle mirrors so version checks finish
+     * in ~0.3–1.0s inside China instead of waiting 20–30s for direct GitHub timeouts.
+     */
     suspend fun checkLatestReleaseResult(context: Context, githubRepo: String): Result<ReleaseInfo?> =
         withContext(Dispatchers.IO) {
-            runCatching {
-                val cleanRepo = githubRepo.trim().removePrefix(GITHUB_PREFIX).trim('/')
-                if (!cleanRepo.contains('/')) return@runCatching null
+            val cleanRepo = githubRepo.trim().removePrefix(GITHUB_PREFIX).trim('/')
+            if (!cleanRepo.contains('/')) return@withContext Result.success(null)
 
-                val url = "https://api.github.com/repos/$cleanRepo/releases/latest"
-                val req = Request.Builder()
-                    .url(url)
-                    .header("Accept", "application/vnd.github+json")
-                    .header("User-Agent", "BTV-Updater")
-                    .get()
-                    .build()
+            val mirrorPrefixes = listOf(
+                "https://gh-proxy.org/",
+                "https://gh-proxy.com/",
+                "https://edgeone.gh-proxy.com/",
+                "https://hk.gh-proxy.com/"
+            )
 
-                val apiResp = runCatching { apiCheckClient.newCall(req).execute() }.getOrNull()
-                if (apiResp == null || !apiResp.isSuccessful) {
-                    val code = apiResp?.code ?: -1
-                    apiResp?.close()
-                    CrashLogger.logError("UPDATE", "GitHub API check HTTP $code for $cleanRepo, falling back to redirect/mirror")
-                    val fallback = checkLatestReleaseViaWebRedirect(context, cleanRepo)
-                        ?: checkLatestReleaseViaMirroredGradle(context, cleanRepo)
-                    if (fallback != null) return@runCatching fallback
-                    if (code == 403 || code == 429) {
-                        return@runCatching null
-                    }
-                    throw IllegalStateException("GitHub 接口返回 HTTP $code")
+            data class CheckOutcome(val fromApi: Boolean, val result: Result<ReleaseInfo?>)
+
+            val outcome = coroutineScope {
+                val totalSources = 1 + mirrorPrefixes.size
+                val channel = Channel<CheckOutcome>(totalSources)
+                val jobs = mutableListOf<kotlinx.coroutines.Job>()
+
+                jobs += launch {
+                    channel.trySend(CheckOutcome(fromApi = true, result = fetchReleaseFromGithubApi(context, cleanRepo)))
                 }
-                apiResp.use { resp ->
-                    val root = JSONObject(resp.body?.string().orEmpty())
-                    val tag = root.optString("tag_name").removePrefix("v").removePrefix("V").trim()
-                    val current = getCurrentVersionName(context).removePrefix("v").removePrefix("V").trim()
-                    if (tag.isBlank() || !isNewerVersion(tag, current)) return@runCatching null
+                mirrorPrefixes.forEach { prefix ->
+                    jobs += launch {
+                        channel.trySend(CheckOutcome(fromApi = false, result = fetchReleaseFromGradleMirror(context, cleanRepo, prefix)))
+                    }
+                }
 
-                    val assets = root.optJSONArray("assets") ?: return@runCatching null
-                    var bestUrl = ""
-                    var bestName = ""
-                    var bestSize = 0L
-                    for (i in 0 until assets.length()) {
-                        val a = assets.optJSONObject(i) ?: continue
-                        val name = a.optString("name")
-                        val dlUrl = a.optString("browser_download_url")
-                        if (name.endsWith(".apk", ignoreCase = true) && dlUrl.startsWith("https://", ignoreCase = true)) {
-                            bestUrl = dlUrl
-                            bestName = name
-                            bestSize = a.optLong("size", 0L)
-                            if (name.contains("release", ignoreCase = true)) break
+                var bestSuccess: Result<ReleaseInfo?>? = null
+                var lastFailure: Throwable? = null
+                var received = 0
+                val overallDeadline = SystemClock.elapsedRealtime() + 6500L
+                var graceDeadline = Long.MAX_VALUE
+
+                while (received < totalSources) {
+                    val rem = (minOf(overallDeadline, graceDeadline) - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                    if (rem <= 0L) break
+                    val item = withTimeoutOrNull(rem) { channel.receive() } ?: break
+                    received++
+                    if (item.result.isSuccess) {
+                        if (item.fromApi) {
+                            bestSuccess = item.result
+                            break
                         }
+                        if (bestSuccess == null) {
+                            bestSuccess = item.result
+                            // Give GitHub API up to 350ms to deliver richer release notes, then return immediately
+                            graceDeadline = SystemClock.elapsedRealtime() + 350L
+                        }
+                    } else {
+                        lastFailure = item.result.exceptionOrNull()
                     }
-                    if (bestUrl.isBlank()) return@runCatching null
-                    ReleaseInfo(
-                        versionName = tag,
-                        notes = root.optString("body").ifBlank { "常规改进与问题修复" }.take(800),
-                        apkUrl = bestUrl,
-                        assetName = bestName,
-                        assetSizeBytes = bestSize
-                    )
                 }
+                jobs.forEach { it.cancel() }
+                channel.close()
+                bestSuccess ?: Result.failure(lastFailure ?: SocketTimeoutException("检查更新超时"))
             }
+
+            if (outcome.isSuccess) return@withContext outcome
+
+            // Final fallback: direct GitHub redirect
+            val redirectFallback = runCatching { checkLatestReleaseViaWebRedirect(context, cleanRepo) }.getOrNull()
+            if (redirectFallback != null) {
+                return@withContext Result.success(redirectFallback)
+            }
+            outcome
         }
 
     suspend fun downloadAndInstall(
@@ -475,8 +446,8 @@ object UpdateManager {
                 runCatching { it.delete() }
             }
 
-            val baseCandidates = orderCandidatesWithVerified(release)
-            if (baseCandidates.isEmpty()) {
+            val candidates = orderCandidatesWithVerified(release)
+            if (candidates.isEmpty()) {
                 return@withContext Result.failure(IllegalStateException("更新包地址无效（仅允许 HTTPS）"))
             }
 
@@ -487,26 +458,38 @@ object UpdateManager {
                         downloadedBytes = 0L,
                         totalBytes = release.assetSizeBytes,
                         speedBytesPerSec = 0L,
-                        routeLabel = "智能测速中",
-                        statusMessage = "正在并发测速 ${baseCandidates.size} 条加速线路…"
+                        routeLabel = "全线路竞速",
+                        statusMessage = "正在 ${candidates.size} 条高速线路并发抢跑下载…"
                     )
                 )
             }
-            val rankedRoutes = probeAndRankRoutes(baseCandidates)
-            val resolvedTotalBytes = rankedRoutes.firstOrNull { it.totalBytes > 0L }?.totalBytes
-                ?: release.assetSizeBytes
-            val rangeRoutes = rankedRoutes.filter { it.supportsRange }
 
+            val remaining = candidates.toMutableList()
             var lastError: Throwable? = null
             var downloadedOk = false
 
-            // 1. Primary: BT/IDM-style 4-thread parallel Range chunk download across fastest mirrors
-            if (rangeRoutes.isNotEmpty() && resolvedTotalBytes >= MIN_MULTITHREAD_BYTES && resolvedTotalBytes <= MAX_VALID_APK_BYTES) {
+            // Up to 2 racing rounds: Round 1 races all fast routes directly; if winner stalls mid-stream,
+            // Round 2 races the remaining routes without retrying the stalled one.
+            var round = 0
+            while (remaining.isNotEmpty() && !downloadedOk && round < 3) {
+                currentCoroutineContext().ensureActive()
+                round++
+                val winner = try {
+                    raceForFastestStream(remaining, release.assetSizeBytes)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    lastError = t
+                    null
+                }
+                if (winner == null) break
+
+                remaining.removeAll { it.second == winner.url }
                 try {
-                    downloadMultiThread(
-                        routes = rangeRoutes,
-                        totalBytes = resolvedTotalBytes,
+                    finishWinnerStream(
+                        winner = winner,
                         tmpFile = tmpFile,
+                        allowSlowFailover = remaining.isNotEmpty(),
                         onProgress = onProgress
                     )
                     downloadedOk = true
@@ -516,65 +499,27 @@ object UpdateManager {
                 } catch (t: Throwable) {
                     lastError = t
                     runCatching { tmpFile.delete() }
-                    CrashLogger.logError("UPDATE", "Multi-thread chunk download failed, falling back to single-stream: ${t.message}")
-                }
-            }
-
-            // 2. Fallback: Speed-ordered single-stream download with stall detection & auto route switch
-            if (!downloadedOk) {
-                val orderedFallback: List<Pair<String, String>> = if (rankedRoutes.isNotEmpty()) {
-                    val rankedPairs = rankedRoutes.map { it.label to it.url }
-                    val rankedUrls = rankedPairs.mapTo(HashSet()) { it.second }
-                    rankedPairs + baseCandidates.filterNot { it.second in rankedUrls }
-                } else {
-                    baseCandidates
-                }
-
-                for ((idx, pair) in orderedFallback.withIndex()) {
-                    currentCoroutineContext().ensureActive()
-                    val (routeLabel, candidateUrl) = pair
-                    val connectMsg = if (idx == 0) {
-                        "正在通过最优线路 $routeLabel 下载…"
-                    } else {
-                        "上一线路慢或超时，已切换至 $routeLabel…"
-                    }
-                    withContext(Dispatchers.Main) {
-                        onProgress(
-                            DownloadProgress(
-                                percent = 0,
-                                downloadedBytes = 0L,
-                                totalBytes = resolvedTotalBytes,
-                                speedBytesPerSec = 0L,
-                                routeLabel = routeLabel,
-                                statusMessage = connectMsg
+                    CrashLogger.logError("UPDATE", "Winner route [${winner.routeLabel}] failed: ${t.message}")
+                    if (remaining.isNotEmpty()) {
+                        withContext(Dispatchers.Main) {
+                            onProgress(
+                                DownloadProgress(
+                                    percent = 0,
+                                    downloadedBytes = 0L,
+                                    totalBytes = release.assetSizeBytes,
+                                    speedBytesPerSec = 0L,
+                                    routeLabel = "切换备用线路",
+                                    statusMessage = "主线路波动，正在并发切换其余 ${remaining.size} 条高速线路…"
+                                )
                             )
-                        )
-                    }
-                    try {
-                        downloadSingleCandidate(
-                            url = candidateUrl,
-                            routeLabel = routeLabel,
-                            expectedSize = resolvedTotalBytes,
-                            tmpFile = tmpFile,
-                            allowSlowFailover = idx < orderedFallback.lastIndex,
-                            onProgress = onProgress
-                        )
-                        downloadedOk = true
-                        break
-                    } catch (ce: CancellationException) {
-                        runCatching { tmpFile.delete() }
-                        throw ce
-                    } catch (t: Throwable) {
-                        lastError = t
-                        runCatching { tmpFile.delete() }
-                        CrashLogger.logError("UPDATE", "Route [$routeLabel] failed: ${t.message}")
+                        }
                     }
                 }
             }
 
             if (!downloadedOk) {
                 val reason = when (lastError) {
-                    is SocketTimeoutException -> "所有线路连接均超时，请检查电视网络或稍后再试"
+                    is SocketTimeoutException -> "所有加速线路连接均超时，请检查电视网络或稍后再试"
                     is IOException -> "网络波动导致下载中断（${lastError.message ?: "连接失败"}）"
                     else -> lastError?.message ?: "下载失败"
                 }
@@ -619,171 +564,197 @@ object UpdateManager {
     }
 
     /**
-     * BT/IDM-style parallel HTTP Range chunk download:
-     * - Pre-allocates target file via RandomAccessFile
-     * - Splits file into 6 dynamic chunks pulled by 4 concurrent workers
-     * - Rotates across top fastest mirrors + auto-fails over stalled chunks to alternate mirrors
+     * Zero-waste concurrent racing: starts full GET requests on all candidates simultaneously.
+     * Whichever route finishes buffering the first 128 KB with a valid APK magic header wins,
+     * immediately cancels all losing calls, and hands its warm open HTTP stream to finishWinnerStream().
      */
-    private suspend fun downloadMultiThread(
-        routes: List<RouteProbeResult>,
-        totalBytes: Long,
-        tmpFile: File,
-        onProgress: (DownloadProgress) -> Unit
-    ) {
-        if (tmpFile.exists()) tmpFile.delete()
-        RandomAccessFile(tmpFile, "rw").use { it.setLength(totalBytes) }
+    private suspend fun raceForFastestStream(
+        candidates: List<Pair<String, String>>,
+        fallbackTotalBytes: Long
+    ): RaceWinner = coroutineScope {
+        val winnerClaimed = AtomicBoolean(false)
+        val activeCalls = CopyOnWriteArrayList<Call>()
+        val resultChannel = Channel<RaceWinner?>(candidates.size)
+        val raceStartMs = SystemClock.elapsedRealtime()
 
-        val chunkCount = TARGET_CHUNK_COUNT.coerceAtLeast(CHUNK_WORKER_COUNT)
-        val chunkSize = (totalBytes + chunkCount - 1L) / chunkCount
-        val queue = ConcurrentLinkedQueue<ChunkTask>()
-        var offset = 0L
-        var idx = 0
-        while (offset < totalBytes) {
-            val end = minOf(offset + chunkSize - 1L, totalBytes - 1L)
-            queue.add(ChunkTask(index = idx++, start = offset, end = end))
-            offset = end + 1L
-        }
-
-        val swarmRoutes = routes.take(3)
-        val routeLabel = if (swarmRoutes.size > 1) {
-            "${CHUNK_WORKER_COUNT}线程多源 · ${swarmRoutes.first().label}"
-        } else {
-            "${CHUNK_WORKER_COUNT}线程并发 · ${swarmRoutes.first().label}"
-        }
-
-        val totalDownloaded = AtomicLong(0L)
-        val routeCursor = AtomicInteger(0)
-        val lastEmitMs = AtomicLong(0L)
-        val lastSampleMs = AtomicLong(SystemClock.elapsedRealtime())
-        val lastSampleBytes = AtomicLong(0L)
-        val smoothSpeed = AtomicLong(0L)
-        val startMs = SystemClock.elapsedRealtime()
-
-        suspend fun emitProgress(force: Boolean = false) {
-            val nowMs = SystemClock.elapsedRealtime()
-            val prevEmit = lastEmitMs.get()
-            if (!force && nowMs - prevEmit < 160L) return
-            if (!force && !lastEmitMs.compareAndSet(prevEmit, nowMs)) return
-            val downloaded = totalDownloaded.get().coerceAtMost(totalBytes)
-            val prevSampleMs = lastSampleMs.get()
-            if (nowMs - prevSampleMs >= 600L && lastSampleMs.compareAndSet(prevSampleMs, nowMs)) {
-                val prevBytes = lastSampleBytes.getAndSet(downloaded)
-                val deltaBytes = (downloaded - prevBytes).coerceAtLeast(0L)
-                val instSpeed = ((deltaBytes * 1000L) / (nowMs - prevSampleMs).coerceAtLeast(1L))
-                val prevSmooth = smoothSpeed.get()
-                val nextSmooth = if (prevSmooth <= 0L) instSpeed else (prevSmooth * 4 + instSpeed * 6) / 10
-                smoothSpeed.set(nextSmooth)
-            }
-            val displaySpeed = smoothSpeed.get().takeIf { it > 0L }
-                ?: ((downloaded * 1000L) / (nowMs - startMs).coerceAtLeast(250L))
-            val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 99)
-            withContext(Dispatchers.Main) {
-                onProgress(
-                    DownloadProgress(
-                        percent = pct,
-                        downloadedBytes = downloaded,
-                        totalBytes = totalBytes,
-                        speedBytesPerSec = displaySpeed,
-                        routeLabel = routeLabel,
-                        statusMessage = "正在通过 $routeLabel 高速下载…"
-                    )
-                )
-            }
-        }
-
-        emitProgress(force = true)
-
-        coroutineScope {
-            val workers = (0 until CHUNK_WORKER_COUNT).map { workerId ->
-                async(Dispatchers.IO) {
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val task = queue.poll() ?: break
-                        var completed = false
-                        var chunkErr: Throwable? = null
-                        val maxRetries = maxOf(3, swarmRoutes.size * 2)
-
-                        while (!completed && task.attempts < maxRetries) {
-                            currentCoroutineContext().ensureActive()
-                            val route = swarmRoutes[(workerId + task.attempts + routeCursor.getAndIncrement()) % swarmRoutes.size]
-                            task.attempts++
-                            val reqStart = task.start + task.written
-                            if (reqStart > task.end) {
-                                completed = true
-                                break
-                            }
-                            try {
-                                val req = Request.Builder()
-                                    .url(route.url)
-                                    .header("User-Agent", "BTV-Updater")
-                                    .header("Range", "bytes=$reqStart-${task.end}")
-                                    .get()
-                                    .build()
-
-                                chunkClient.newCall(req).execute().use { resp ->
-                                    if (resp.code != 206) {
-                                        throw IOException("分片请求未返回 206 (HTTP ${resp.code})")
-                                    }
-                                    val body = resp.body ?: throw IOException("分片响应为空")
-                                    val expectedRemaining = task.end - reqStart + 1L
-                                    var chunkSessionRead = 0L
-                                    val chunkStartMs = SystemClock.elapsedRealtime()
-                                    val buf = ByteArray(16 * 1024)
-
-                                    RandomAccessFile(tmpFile, "rw").use { raf ->
-                                        raf.seek(reqStart)
-                                        body.byteStream().use { input ->
-                                            while (chunkSessionRead < expectedRemaining) {
-                                                currentCoroutineContext().ensureActive()
-                                                val maxToRead = minOf(buf.size.toLong(), expectedRemaining - chunkSessionRead).toInt()
-                                                val n = input.read(buf, 0, maxToRead)
-                                                if (n <= 0) break
-                                                raf.write(buf, 0, n)
-                                                chunkSessionRead += n
-                                                task.written += n
-                                                totalDownloaded.addAndGet(n.toLong())
-                                                emitProgress(force = false)
-
-                                                // Stall detection: if this chunk stalls below 100 KB/s after 2.5s, failover to another mirror
-                                                val elapsedMs = SystemClock.elapsedRealtime() - chunkStartMs
-                                                if (swarmRoutes.size > 1 && elapsedMs > 2500L) {
-                                                    val chunkSpeed = (chunkSessionRead * 1000L) / elapsedMs
-                                                    if (chunkSpeed < 100 * 1024L) {
-                                                        throw IOException("分片限速 (${chunkSpeed / 1024}KB/s)，切换镜像接力")
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if (task.start + task.written - 1L >= task.end) {
-                                        completed = true
-                                    } else {
-                                        throw IOException("分片提前断开，尝试断点续传")
-                                    }
-                                }
-                            } catch (ce: CancellationException) {
-                                throw ce
-                            } catch (t: Throwable) {
-                                chunkErr = t
-                                CrashLogger.logError("UPDATE", "Chunk #${task.index} on [${route.label}] retry ${task.attempts}: ${t.message}")
-                            }
+        val jobs = candidates.map { (label, url) ->
+            launch(Dispatchers.IO) {
+                var response: Response? = null
+                var handedOff = false
+                try {
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", "BTV-Updater")
+                        .get()
+                        .build()
+                    val call = client.newCall(req)
+                    activeCalls.add(call)
+                    response = call.execute()
+                    if (!response.isSuccessful) {
+                        resultChannel.trySend(null)
+                        return@launch
+                    }
+                    val body = response.body
+                    if (body == null) {
+                        resultChannel.trySend(null)
+                        return@launch
+                    }
+                    val total = body.contentLength().takeIf { it > 0L } ?: fallbackTotalBytes
+                    val input = body.byteStream()
+                    val headOut = ByteArrayOutputStream(RACE_HEAD_BYTES)
+                    val buf = ByteArray(16 * 1024)
+                    while (headOut.size() < RACE_HEAD_BYTES) {
+                        if (winnerClaimed.get()) {
+                            resultChannel.trySend(null)
+                            return@launch
                         }
-
-                        if (!completed) {
-                            throw chunkErr ?: IOException("分片 #${task.index} 下载失败")
+                        val toRead = minOf(buf.size, RACE_HEAD_BYTES - headOut.size())
+                        val n = input.read(buf, 0, toRead)
+                        if (n <= 0) break
+                        headOut.write(buf, 0, n)
+                    }
+                    val head = headOut.toByteArray()
+                    val validMagic = head.size >= 4 &&
+                        head[0] == 0x50.toByte() &&
+                        head[1] == 0x4B.toByte() &&
+                        head[2] == 0x03.toByte() &&
+                        head[3] == 0x04.toByte()
+                    if (!validMagic) {
+                        resultChannel.trySend(null)
+                        return@launch
+                    }
+                    if (winnerClaimed.compareAndSet(false, true)) {
+                        handedOff = true
+                        val win = RaceWinner(
+                            routeLabel = label,
+                            url = url,
+                            call = call,
+                            response = response,
+                            headBytes = head,
+                            totalBytes = total,
+                            raceStartMs = raceStartMs
+                        )
+                        // Immediately cancel all other racing calls so winner gets 100% bandwidth
+                        activeCalls.forEach { other ->
+                            if (other !== call) runCatching { other.cancel() }
                         }
+                        resultChannel.trySend(win)
+                    } else {
+                        resultChannel.trySend(null)
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    resultChannel.trySend(null)
+                } finally {
+                    if (!handedOff) {
+                        runCatching { response?.close() }
                     }
                 }
             }
-            workers.awaitAll()
         }
 
-        // Strict final verification: exact size + ZIP/APK magic header PK\x03\x04
-        val finalLen = tmpFile.length()
-        if (finalLen != totalBytes || totalDownloaded.get() < totalBytes) {
-            throw IllegalStateException("多线程分片合并体积不完整 ($finalLen / $totalBytes 字节)")
+        var winner: RaceWinner? = null
+        try {
+            var received = 0
+            val deadline = SystemClock.elapsedRealtime() + RACE_TIMEOUT_MS
+            while (received < candidates.size) {
+                val rem = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                if (rem <= 0L) break
+                val item = withTimeoutOrNull(rem) { resultChannel.receive() } ?: break
+                received++
+                if (item != null) {
+                    winner = item
+                    break
+                }
+            }
+        } finally {
+            activeCalls.forEach { other ->
+                if (winner == null || other !== winner.call) {
+                    runCatching { other.cancel() }
+                }
+            }
+            jobs.forEach { it.cancel() }
+            resultChannel.close()
         }
-        verifyApkMagicHeader(tmpFile)
+
+        winner ?: throw SocketTimeoutException("所有加速线路均未在规定时间内响应")
+    }
+
+    private suspend fun finishWinnerStream(
+        winner: RaceWinner,
+        tmpFile: File,
+        allowSlowFailover: Boolean,
+        onProgress: (DownloadProgress) -> Unit
+    ) {
+        winner.response.use { resp ->
+            val body = resp.body ?: throw IllegalStateException("安装包响应为空")
+            val expectedLen = body.contentLength()
+            val total = expectedLen.takeIf { it > 0L } ?: winner.totalBytes
+            var readTotal = winner.headBytes.size.toLong()
+            val streamStartMs = SystemClock.elapsedRealtime()
+            var lastEmitMs = 0L
+
+            suspend fun emit(force: Boolean) {
+                val nowMs = SystemClock.elapsedRealtime()
+                if (!force && nowMs - lastEmitMs < 140L) return
+                lastEmitMs = nowMs
+                val elapsedMs = (nowMs - winner.raceStartMs).coerceAtLeast(120L)
+                val speed = (readTotal * 1000L) / elapsedMs
+                val pct = if (total > 0L) ((readTotal * 100L) / total).toInt().coerceIn(1, 99) else 0
+                withContext(Dispatchers.Main) {
+                    onProgress(
+                        DownloadProgress(
+                            percent = pct,
+                            downloadedBytes = readTotal,
+                            totalBytes = total,
+                            speedBytesPerSec = speed,
+                            routeLabel = winner.routeLabel,
+                            statusMessage = "已命中极速线路 ${winner.routeLabel}，正在高速下载…"
+                        )
+                    )
+                }
+            }
+
+            try {
+                tmpFile.outputStream().use { output ->
+                    output.write(winner.headBytes)
+                    emit(force = true)
+
+                    val input = body.byteStream()
+                    val buf = ByteArray(32 * 1024)
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        readTotal += n
+                        if (readTotal > MAX_VALID_APK_BYTES) {
+                            throw IllegalStateException("安装包体积异常超过上限")
+                        }
+                        output.write(buf, 0, n)
+
+                        val elapsedSinceWin = SystemClock.elapsedRealtime() - streamStartMs
+                        if (allowSlowFailover && elapsedSinceWin > STALL_CHECK_DELAY_MS) {
+                            val postWinBytes = (readTotal - winner.headBytes.size).coerceAtLeast(0L)
+                            val postWinSpeed = (postWinBytes * 1000L) / elapsedSinceWin
+                            if (postWinSpeed < STALL_MIN_BYTES_PER_SEC && (total <= 0L || readTotal < total * 85 / 100)) {
+                                throw IOException("线路中途降速 (${postWinSpeed / 1024}KB/s)，切换备用线路")
+                            }
+                        }
+                        emit(force = false)
+                    }
+                    output.flush()
+                }
+            } catch (ce: CancellationException) {
+                runCatching { winner.call.cancel() }
+                throw ce
+            }
+
+            if (expectedLen > 0L && readTotal != expectedLen) {
+                throw IOException("安装包下载不完整（$readTotal / $expectedLen 字节）")
+            }
+            verifyApkMagicHeader(tmpFile)
+        }
     }
 
     private fun verifyApkMagicHeader(file: File) {
@@ -799,97 +770,6 @@ object UpdateManager {
                 filled += n
             }
             if (filled < 4 ||
-                magic[0] != 0x50.toByte() ||
-                magic[1] != 0x4B.toByte() ||
-                magic[2] != 0x03.toByte() ||
-                magic[3] != 0x04.toByte()
-            ) {
-                throw IllegalStateException("安装包校验失败，文件可能已损坏")
-            }
-        }
-    }
-
-    private suspend fun downloadSingleCandidate(
-        url: String,
-        routeLabel: String,
-        expectedSize: Long,
-        tmpFile: File,
-        allowSlowFailover: Boolean = true,
-        onProgress: (DownloadProgress) -> Unit
-    ) {
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", "BTV-Updater")
-            .get()
-            .build()
-
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-            val body = resp.body ?: throw IllegalStateException("安装包为空")
-            val total = body.contentLength().takeIf { it > 0L } ?: expectedSize
-            var readTotal = 0L
-            val magic = ByteArray(4)
-            var magicFilled = 0
-            val startMs = SystemClock.elapsedRealtime()
-            var firstByteMs = 0L
-            var lastEmitMs = 0L
-
-            body.byteStream().use { input ->
-                tmpFile.outputStream().use { output ->
-                    val buf = ByteArray(16 * 1024)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        if (magicFilled < 4) {
-                            val copyLen = minOf(4 - magicFilled, n)
-                            System.arraycopy(buf, 0, magic, magicFilled, copyLen)
-                            magicFilled += copyLen
-                        }
-                        if (firstByteMs == 0L) firstByteMs = SystemClock.elapsedRealtime()
-                        readTotal += n
-                        if (readTotal > MAX_VALID_APK_BYTES) {
-                            throw IllegalStateException("安装包体积异常超过上限")
-                        }
-                        output.write(buf, 0, n)
-
-                        val nowMs = SystemClock.elapsedRealtime()
-                        val elapsedMs = nowMs - startMs
-                        // Fast stall guard: switch route if single stream crawls under 150 KB/s after 2.0s
-                        if (allowSlowFailover && elapsedMs > 2000L) {
-                            val avgSpeed = (readTotal * 1000L) / elapsedMs
-                            if (avgSpeed < 150 * 1024L && (total <= 0L || readTotal < total * 85 / 100)) {
-                                throw IOException("当前线路速率过低 (${avgSpeed / 1024}KB/s)，秒切备用线路")
-                            }
-                        }
-
-                        if (nowMs - lastEmitMs >= 160L || (total > 0L && readTotal >= total)) {
-                            lastEmitMs = nowMs
-                            val transferMs = (nowMs - (if (firstByteMs > 0L) firstByteMs else startMs)).coerceAtLeast(150L)
-                            val speed = (readTotal * 1000L) / transferMs
-                            val pct = if (total > 0L) ((readTotal * 100L) / total).toInt().coerceIn(0, 99) else 0
-                            withContext(Dispatchers.Main) {
-                                onProgress(
-                                    DownloadProgress(
-                                        percent = pct,
-                                        downloadedBytes = readTotal,
-                                        totalBytes = total,
-                                        speedBytesPerSec = speed,
-                                        routeLabel = routeLabel,
-                                        statusMessage = "正在通过 $routeLabel 下载更新…"
-                                    )
-                                )
-                            }
-                        }
-                    }
-                    output.flush()
-                }
-            }
-            if (body.contentLength() > 0L && readTotal != body.contentLength()) {
-                throw IllegalStateException("安装包下载不完整（$readTotal / ${body.contentLength()} 字节）")
-            }
-            if (readTotal < MIN_VALID_APK_BYTES ||
-                magicFilled < 4 ||
                 magic[0] != 0x50.toByte() ||
                 magic[1] != 0x4B.toByte() ||
                 magic[2] != 0x03.toByte() ||

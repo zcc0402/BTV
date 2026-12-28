@@ -872,15 +872,7 @@ class SettingsActivity : AppCompatActivity() {
                         "当前已是最新版本 v${UpdateManager.getCurrentVersionName(this@SettingsActivity)}"
                     )
                 } else {
-                    TvToast.show(this@SettingsActivity, "发现 v${info.versionName}，正在探测最优下载线路…")
-                    val verified = UpdateManager.probeBestDownloadRoute(info)
-                    if (isFinishing || isDestroyed) return@launch
-                    val readyInfo = if (verified != null) {
-                        info.copy(verifiedRouteLabel = verified.first, verifiedDownloadUrl = verified.second)
-                    } else {
-                        info
-                    }
-                    UpdateProgressDialog.show(this@SettingsActivity, readyInfo, isAutoPrompt = false)
+                    UpdateProgressDialog.show(this@SettingsActivity, info, isAutoPrompt = false)
                 }
             }.onFailure { err ->
                 val msg = if (err is java.net.SocketTimeoutException) {

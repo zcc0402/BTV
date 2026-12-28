@@ -155,6 +155,24 @@
             android:layout_weight="1" />
 
         <ImageButton
+            android:id="@+id/btnUndoRefresh"
+            android:layout_width="38dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/btn_focus_bg"
+            android:clickable="true"
+            android:contentDescription="回溯上次刷新"
+            android:focusable="true"
+            android:nextFocusLeft="@id/navLibrary"
+            android:nextFocusRight="@id/navSearch"
+            android:nextFocusUp="@id/btnUndoRefresh"
+            android:padding="8dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_tv_undo"
+            android:tint="@color/pill_text_color"
+            android:visibility="gone" />
+
+        <ImageButton
             android:id="@+id/navSearch"
             android:layout_width="38dp"
             android:layout_height="36dp"
@@ -372,21 +390,7 @@
                 android:textSize="13sp"
                 android:visibility="gone" />
         </LinearLayout>
-        <ImageButton
-            android:id="@+id/btnUndoRefresh"
-            android:layout_width="38dp"
-            android:layout_height="36dp"
-            android:layout_gravity="bottom|end"
-            android:layout_marginEnd="14dp"
-            android:layout_marginBottom="10dp"
-            android:background="@drawable/btn_focus_bg"
-            android:contentDescription="回溯上次刷新"
-            android:focusable="true"
-            android:padding="8dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_tv_undo"
-            android:tint="@color/pill_text_color"
-            android:visibility="gone" />
+
     </FrameLayout>
 
     <TextView

@@ -255,10 +255,10 @@ class BtvCoreUnitTest {
     fun updateManager_buildsDirectAndMirrorCandidatesForGithubHttps() {
         val githubUrl = "https://github.com/zcc0402/BTV/releases/download/v5.21.0/app-release.apk"
         val candidates = com.bililitetv.util.UpdateManager.buildDownloadCandidates(githubUrl)
-        assertEquals(7, candidates.size)
+        assertEquals(6, candidates.size)
         assertTrue(candidates.all { it.second.startsWith("https://") })
         assertTrue(candidates.any { it.second == githubUrl })
-        assertTrue(candidates[0].second.contains("edgeone.gh-proxy.com"))
+        assertTrue(candidates[0].second.contains("gh-proxy.org"))
 
         // Non-HTTPS URLs must be rejected
         assertTrue(com.bililitetv.util.UpdateManager.buildDownloadCandidates("http://example.com/a.apk").isEmpty())
@@ -373,10 +373,10 @@ class BtvCoreUnitTest {
             verifiedDownloadUrl = mirror1
         )
         val ordered = com.bililitetv.util.UpdateManager.orderCandidatesWithVerified(info)
-        assertEquals(7, ordered.size)
+        assertEquals(6, ordered.size)
         assertEquals(mirror1, ordered[0].second)
         assertEquals("加速镜像 1", ordered[0].first)
-        assertEquals(7, ordered.map { it.second }.distinct().size)
+        assertEquals(6, ordered.map { it.second }.distinct().size)
         assertTrue(ordered.any { it.second == direct })
     }
 
