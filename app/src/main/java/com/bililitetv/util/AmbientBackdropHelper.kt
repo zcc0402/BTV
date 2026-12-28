@@ -59,7 +59,7 @@ class AmbientBackdropHelper(
     }
 
     private suspend fun sampleAccentColor(url: String): Int? = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val req = ImageRequest.Builder(context)
                 .data(url)
                 .size(24, 24)
@@ -68,7 +68,11 @@ class AmbientBackdropHelper(
             val bmp = (context.imageLoader.execute(req).drawable as? BitmapDrawable)?.bitmap
                 ?: return@withContext null
             extractMutedGlow(bmp)
-        }.getOrNull()
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun extractMutedGlow(bmp: Bitmap): Int {

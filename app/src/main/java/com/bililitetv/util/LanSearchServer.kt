@@ -141,6 +141,7 @@ button{width:100%;margin-top:14px;padding:14px;border:none;border-radius:12px;ba
 <button type="submit">发送到电视</button></form><div class="tip" id="tip"></div></div>
 <script>
 function go(e){e.preventDefault();var v=document.getElementById('q').value.trim();if(!v)return;
-fetch('$prefix/search?q='+encodeURIComponent(v)).then(function(){document.getElementById('tip').textContent='已发送到电视：'+v;document.getElementById('q').select();});}
+var tip=document.getElementById('tip');tip.style.color='#22D3EE';tip.textContent='正在发送到电视…';
+fetch('$prefix/search?q='+encodeURIComponent(v)).then(function(r){if(!r.ok)throw new Error(r.status);tip.style.color='#22D3EE';tip.textContent='已发送到电视：'+v;document.getElementById('q').select();}).catch(function(){tip.style.color='#FF6B6B';tip.textContent='发送失败：电视端已退出或二维码已过期，请重新扫码';});}
 </script></body></html>"""
 }
