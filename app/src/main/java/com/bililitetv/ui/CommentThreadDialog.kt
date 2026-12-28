@@ -86,15 +86,21 @@ object CommentThreadDialog {
         fun loadPage(reset: Boolean) {
             if (isLoading || noMore) return
             isLoading = true
+            val reqPage = currentPage
             loadJob = activity.lifecycleScope.launch {
-                val list = biliApi.fetchSubReplies(aid, rootComment.rpid, page = currentPage)
-                if (!dialog.isShowing) return@launch
+                val list = runCatching {
+                    biliApi.fetchSubReplies(aid, rootComment.rpid, page = reqPage)
+                }.onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
+                }.getOrNull()
                 isLoading = false
+                if (activity.isFinishing || activity.isDestroyed || !dialog.isShowing) return@launch
+                if (list == null) return@launch
                 if (list.isEmpty()) {
                     noMore = true
                 } else {
                     if (reset) threadAdapter.submitReplies(list) else threadAdapter.appendReplies(list)
-                    currentPage += 1
+                    currentPage = reqPage + 1
                     if (list.size < 15) noMore = true
                 }
             }
@@ -151,6 +157,9 @@ object CommentThreadDialog {
         val rv = RecyclerView(activity).apply {
             layoutManager = LinearLayoutManager(activity)
             adapter = threadAdapter
+            clipChildren = true
+            clipToPadding = false
+            setPadding(0, dp(activity, 2), 0, dp(activity, 12))
             (itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
         }
         root.addView(rv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))

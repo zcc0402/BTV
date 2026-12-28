@@ -173,12 +173,7 @@ object ImagePreviewDialog {
             }
         }
 
-        dialog.setOnDismissListener {
-            hud.removeCallbacks(hideHudRunnable)
-            hud.animate().cancel()
-            imageView.dispose()
-            imageView.setImageDrawable(null)
-        }
+        // Dismiss cleanup is registered once below alongside TvToast.clearOverlayWindow.
 
         dialog.setOnKeyListener { _, keyCode, event ->
             if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
@@ -217,6 +212,10 @@ object ImagePreviewDialog {
         dialog.setContentView(root)
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         dialog.setOnDismissListener {
+            hud.removeCallbacks(hideHudRunnable)
+            hud.animate().cancel()
+            imageView.dispose()
+            imageView.setImageDrawable(null)
             TvToast.clearOverlayWindow(dialog.window)
         }
         val act = context as? android.app.Activity

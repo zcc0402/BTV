@@ -43,8 +43,15 @@ object TvDarkModal {
 
         val targetIdx = initialSelectedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
         var targetBtn: Button? = null
-        val scroll = ScrollView(context)
-        val listBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(context).apply {
+            clipToPadding = false
+            setPadding(dp(context, 4), dp(context, 4), dp(context, 4), dp(context, 4))
+        }
+        val listBox = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
         items.forEachIndexed { idx, label ->
             val btn = Button(context).apply {
                 text = label
@@ -363,6 +370,8 @@ object TvDarkModal {
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
+            clipChildren = false
+            clipToPadding = false
             setBackgroundResource(R.drawable.player_drawer_bg)
             setPadding(dp(context, 22), dp(context, 14), dp(context, 22), dp(context, 16))
         }
@@ -396,6 +405,8 @@ object TvDarkModal {
         val pillRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
         }
         val targetIdx = initialSelectedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
         val pillButtons = mutableListOf<Button>()
@@ -613,6 +624,8 @@ object TvDarkModal {
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
             setBackgroundResource(R.drawable.player_drawer_bg)
             setPadding(dp(context, 14), dp(context, 10), dp(context, 14), dp(context, 10))
         }
