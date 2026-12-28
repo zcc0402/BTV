@@ -56,6 +56,7 @@ class DetailActivity : AppCompatActivity() {
     private var commentsEnd = false
     private var isLoadingComments = false
     private var commentLoadJob: kotlinx.coroutines.Job? = null
+    private var commentLoadSeq: Long = 0L
     private var activeBottomTab = 0
     private var bottomTabFocusJob: kotlinx.coroutines.Job? = null
     private val relatedSeenBvids = LinkedHashSet<String>()
@@ -515,15 +516,24 @@ class DetailActivity : AppCompatActivity() {
         }
         isLoadingComments = true
         updateCommentsPaneVisibility()
+        val reqCursor = commentCursor
+        val reqSort = commentSortMode
+        val mySeq = ++commentLoadSeq
         commentLoadJob = lifecycleScope.launch {
-            runCatching { biliApi.fetchCommentsPage(aid, commentCursor, sortMode = commentSortMode) }
+            runCatching { biliApi.fetchCommentsPage(aid, reqCursor, sortMode = reqSort) }
                 .onSuccess { res ->
+                    if (mySeq != commentLoadSeq) return@onSuccess
                     commentCursor = res.nextCursor
                     commentsEnd = res.isEnd
                     if (reset) commentAdapter.submit(res.items) else commentAdapter.append(res.items)
                 }
-            isLoadingComments = false
-            updateCommentsPaneVisibility()
+                .onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
+                }
+            if (mySeq == commentLoadSeq) {
+                isLoadingComments = false
+                updateCommentsPaneVisibility()
+            }
         }
     }
 

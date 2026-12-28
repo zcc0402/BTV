@@ -90,6 +90,7 @@ class SearchActivity : AppCompatActivity() {
     private var hotWords: List<String> = emptyList()
     private var suggestJob: Job? = null
     private var searchJob: Job? = null
+    private var searchSeq: Long = 0L
     private var lanSearchServer: LanSearchServer? = null
     private var lanSearchUrl: String? = null
     private var phoneQrDialog: Dialog? = null
@@ -247,7 +248,14 @@ class SearchActivity : AppCompatActivity() {
                 }
                 suggestJob = lifecycleScope.launch {
                     delay(220L)
-                    val suggestions = runCatching { biliApi.fetchSearchSuggest(term) }.getOrDefault(emptyList())
+                    val suggestions = try {
+                        biliApi.fetchSearchSuggest(term)
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                    if (term != binding.etSearch.text?.toString()?.trim().orEmpty()) return@launch
                     if (suggestions.isNotEmpty()) {
                         binding.rvSuggestions.visibility = View.VISIBLE
                         suggestionAdapter.submit(suggestions)
@@ -699,10 +707,11 @@ class SearchActivity : AppCompatActivity() {
         val targetPage = searchPage
         val requestKey = "$keyword|$reqType|$orderParam|$targetPage"
         activeSearchRequestKey = requestKey
+        val mySearchSeq = ++searchSeq
         searchJob = lifecycleScope.launch {
             runCatching { biliApi.searchByType(keyword, reqType, page = targetPage, order = orderParam) }
                 .onSuccess { list ->
-                    if (requestKey != activeSearchRequestKey) return@onSuccess
+                    if (mySearchSeq != searchSeq || requestKey != activeSearchRequestKey) return@onSuccess
                     isSearching = false
                     if (reset) {
                         totalLoaded = list.size
@@ -743,7 +752,8 @@ class SearchActivity : AppCompatActivity() {
                     }
                 }
                 .onFailure { err ->
-                    if (requestKey != activeSearchRequestKey) return@onFailure
+                    if (err is kotlinx.coroutines.CancellationException) throw err
+                    if (mySearchSeq != searchSeq || requestKey != activeSearchRequestKey) return@onFailure
                     isSearching = false
                     if (reset) {
                         resultAdapter.submitNewList(emptyList())

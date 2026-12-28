@@ -54,6 +54,7 @@ class SpaceActivity : AppCompatActivity() {
     private var dynamicOffset = ""
     private var isLoading = false
     private var spaceLoadJob: kotlinx.coroutines.Job? = null
+    private var spaceLoadSeq: Long = 0L
     private var hasMore = true
     private var isFollowing = false
     private var liveStatus: UpLiveStatus = UpLiveStatus(false)
@@ -389,22 +390,30 @@ class SpaceActivity : AppCompatActivity() {
         val tabSnapshot = currentTab
         val cacheKeySnapshot = currentCacheKey()
         val sortKeySnapshot = sortOptions[sortIndex].first
+        val reqPage = page
+        val reqOffset = dynamicOffset
+        val mySeq = ++spaceLoadSeq
         spaceLoadJob = lifecycleScope.launch {
+            var nextDynOffset = reqOffset
+            var dynHasMore = hasMore
             runCatching {
                 when (tabSnapshot) {
-                    SpaceTab.VIDEOS -> biliApi.fetchUpSpaceVideos(mid, page, sortKeySnapshot)
-                    SpaceTab.ARTICLES -> biliApi.fetchUpSpaceArticles(mid, page)
+                    SpaceTab.VIDEOS -> biliApi.fetchUpSpaceVideos(mid, reqPage, sortKeySnapshot)
+                    SpaceTab.ARTICLES -> biliApi.fetchUpSpaceArticles(mid, reqPage)
                     SpaceTab.DYNAMICS -> {
-                        val res = biliApi.fetchUpSpaceDynamics(mid, dynamicOffset)
-                        dynamicOffset = res.nextOffset
-                        if (dynamicOffset.isBlank()) hasMore = false
+                        val res = biliApi.fetchUpSpaceDynamics(mid, reqOffset)
+                        nextDynOffset = res.nextOffset
+                        if (nextDynOffset.isBlank()) dynHasMore = false
                         res.items
                     }
                 }
             }.onSuccess { list ->
-                if (tabSnapshot != currentTab || cacheKeySnapshot != currentCacheKey()) {
-                    isLoading = false
+                if (mySeq != spaceLoadSeq || tabSnapshot != currentTab || cacheKeySnapshot != currentCacheKey()) {
                     return@onSuccess
+                }
+                if (tabSnapshot == SpaceTab.DYNAMICS) {
+                    dynamicOffset = nextDynOffset
+                    hasMore = dynHasMore
                 }
                 binding.tvSpaceStatus.text = if (list.isEmpty() && reset) "暂无${tabSnapshot.label}" else tabSnapshot.label
                 if (reset) {
@@ -430,8 +439,8 @@ class SpaceActivity : AppCompatActivity() {
                 }
                 saveCurrentCache()
             }.onFailure { err ->
-                if (tabSnapshot != currentTab || cacheKeySnapshot != currentCacheKey()) {
-                    isLoading = false
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                if (mySeq != spaceLoadSeq || tabSnapshot != currentTab || cacheKeySnapshot != currentCacheKey()) {
                     return@onFailure
                 }
                 if (reset) {
@@ -443,7 +452,9 @@ class SpaceActivity : AppCompatActivity() {
                     }
                 }
             }
-            isLoading = false
+            if (mySeq == spaceLoadSeq) {
+                isLoading = false
+            }
         }
     }
 

@@ -78,6 +78,7 @@ class MainActivity : AppCompatActivity() {
     private var hasMore = true
     private var isOpeningBangumi = false
     private var loadJob: Job? = null
+    private var loadSeq: Long = 0L
     private var prefetchJob: Job? = null
     private var silentRefreshJob: Job? = null
     private var pendingTopTabRunnable: Runnable? = null
@@ -944,6 +945,7 @@ class MainActivity : AppCompatActivity() {
         val reqHistMax = historyMax
         val reqHistViewAt = historyViewAt
 
+        val myLoadSeq = ++loadSeq
         loadJob = lifecycleScope.launch {
             var nextDynOffset = reqDynOffset
             var nextHistMax = reqHistMax
@@ -1016,8 +1018,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }.onSuccess { videos ->
-                if (currentTabCacheKey() != reqKey) {
-                    isLoading = false
+                if (myLoadSeq != loadSeq || currentTabCacheKey() != reqKey) {
                     return@onSuccess
                 }
                 dynamicOffset = nextDynOffset
@@ -1070,8 +1071,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (reset) scheduleNeighborTabPrefetch()
             }.onFailure { err ->
-                if (currentTabCacheKey() != reqKey) {
-                    isLoading = false
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                if (myLoadSeq != loadSeq || currentTabCacheKey() != reqKey) {
                     return@onFailure
                 }
                 pendingFocusContentAfterLoad = false
@@ -1097,7 +1098,9 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-            isLoading = false
+            if (myLoadSeq == loadSeq) {
+                isLoading = false
+            }
         }
     }
 
