@@ -33,7 +33,11 @@ class VideoshotPreviewer(private val httpClient: BiliHttpClient) {
         generation.incrementAndGet()
         meta = newMeta
         cachedSheetIndex = -1
+        val old = cachedSheetBitmap
         cachedSheetBitmap = null
+        if (old != null && !old.isRecycled) {
+            runCatching { old.recycle() }
+        }
         sheetLocks.clear()
     }
 
@@ -60,7 +64,10 @@ class VideoshotPreviewer(private val httpClient: BiliHttpClient) {
         val h = m.ySize.coerceAtMost(sheet.height - top)
         if (w <= 0 || h <= 0) return@withContext null
 
-        runCatching { Bitmap.createBitmap(sheet, left, top, w, h) }.getOrNull()
+        synchronized(this) {
+            if (gen != generation.get() || sheet.isRecycled) return@withContext null
+            runCatching { Bitmap.createBitmap(sheet, left, top, w, h) }.getOrNull()
+        }
     }
 
     private fun loadSheet(gen: Long, sheetIdx: Int, url: String): Bitmap? {
@@ -98,8 +105,12 @@ class VideoshotPreviewer(private val httpClient: BiliHttpClient) {
                             bmp.recycle()
                             return@use null
                         }
+                        val prev = cachedSheetBitmap
                         cachedSheetBitmap = bmp
                         cachedSheetIndex = sheetIdx
+                        if (prev != null && prev !== bmp && !prev.isRecycled) {
+                            runCatching { prev.recycle() }
+                        }
                     }
                     bmp
                 }

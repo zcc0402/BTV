@@ -1,6 +1,6 @@
 package com.bililitetv.util
 
-import java.util.concurrent.ConcurrentHashMap
+import java.util.LinkedHashMap
 
 /**
  * In-memory watch progress cache updated immediately by PlayerActivity so Home, Search, Space,
@@ -15,8 +15,12 @@ object WatchProgressStore {
     )
 
     private const val MAX_ENTRIES = 600
-    private val map = ConcurrentHashMap<String, WatchProgress>()
+    private val map = object : LinkedHashMap<String, WatchProgress>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, WatchProgress>?): Boolean =
+            size > MAX_ENTRIES
+    }
 
+    @Synchronized
     fun record(bvid: String, positionMs: Long, durationMs: Long, forceFinished: Boolean = false) {
         if (bvid.isBlank()) return
         val posSec = (positionMs / 1000L).toInt().coerceAtLeast(0)
@@ -27,10 +31,6 @@ object WatchProgressStore {
             (durSec > 15 && posSec >= durSec - 10) ||
             (durSec > 20 && posSec.toFloat() / durSec.toFloat() >= 0.92f)
 
-        if (map.size >= MAX_ENTRIES && !map.containsKey(bvid)) {
-            val firstKey = map.keys.firstOrNull()
-            if (firstKey != null) map.remove(firstKey)
-        }
         map[bvid] = WatchProgress(
             progressSec = if (finished) -1 else posSec,
             durationSec = durSec,
@@ -38,8 +38,13 @@ object WatchProgressStore {
         )
     }
 
+    @Synchronized
     fun get(bvid: String): WatchProgress? = if (bvid.isBlank()) null else map[bvid]
 
+    @Synchronized
+    fun size(): Int = map.size
+
+    @Synchronized
     fun clear() {
         map.clear()
     }
