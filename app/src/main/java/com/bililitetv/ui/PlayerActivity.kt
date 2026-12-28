@@ -1585,6 +1585,16 @@ class PlayerActivity : AppCompatActivity() {
                         }
                         return true
                     }
+                    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        val f = currentFocus
+                        val dir = if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) View.FOCUS_UP else View.FOCUS_DOWN
+                        if (f != null && isDescendantOf(f, binding.layoutQuickMenu)) {
+                            val next = f.focusSearch(dir)
+                            if (next == null || !isDescendantOf(next, binding.layoutQuickMenu)) {
+                                return true
+                            }
+                        }
+                    }
                 }
             } else if (binding.layoutRelatedShelf.visibility == View.VISIBLE) {
                 val fid = currentFocus?.id

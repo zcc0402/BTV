@@ -149,6 +149,13 @@ class SettingsActivity : AppCompatActivity() {
             }
             if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP && focused === binding.catPlayback) return true
             if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && focused === binding.catAccount) return true
+        if (!inLeftRail && focused != null &&
+            (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN)
+        ) {
+            val dir = if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) View.FOCUS_UP else View.FOCUS_DOWN
+            val next = focused.focusSearch(dir)
+            if (next == null || next in cats) return true
+        }
         }
         return super.dispatchKeyEvent(event)
     }
