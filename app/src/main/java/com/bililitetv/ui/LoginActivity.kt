@@ -29,6 +29,7 @@ class LoginActivity : AppCompatActivity() {
     private lateinit var authStorage: AuthStorage
     private lateinit var biliApi: BiliApi
     private var pollJob: Job? = null
+    private var currentQrBitmap: Bitmap? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,6 +50,7 @@ class LoginActivity : AppCompatActivity() {
         }
 
         binding.btnRefreshQr.setOnClickListener { loadQrAndStartPolling() }
+        binding.btnRefreshQr.requestFocus()
         loadQrAndStartPolling()
     }
 
@@ -59,13 +61,22 @@ class LoginActivity : AppCompatActivity() {
         pollJob = lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (currentCoroutineContext().isActive) {
-                    val qrData = runCatching { biliApi.generateQrCode() }.getOrElse { err ->
+                    val qrData = try {
+                        biliApi.generateQrCode()
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (err: Throwable) {
                         binding.tvLoginStatus.text = "获取二维码失败: ${err.message}"
                         binding.btnRefreshQr.requestFocus()
                         return@repeatOnLifecycle
                     }
                     val bmp = withContext(Dispatchers.Default) { renderQrBitmap(qrData.url, 460) }
+                    val prevBmp = currentQrBitmap
+                    currentQrBitmap = bmp
                     binding.ivQrCode.setImageBitmap(bmp)
+                    if (prevBmp != null && prevBmp !== bmp && !prevBmp.isRecycled) {
+                        runCatching { prevBmp.recycle() }
+                    }
                     binding.tvLoginStatus.text = "请使用手机哔哩哔哩 App 扫码登录"
                     val expired = pollUntilDoneOrExpired(qrData.qrcodeKey)
                     if (!expired) return@repeatOnLifecycle
@@ -79,7 +90,13 @@ class LoginActivity : AppCompatActivity() {
     private suspend fun pollUntilDoneOrExpired(qrcodeKey: String): Boolean {
         while (currentCoroutineContext().isActive) {
             delay(2000L)
-            val result = runCatching { biliApi.pollQrCode(qrcodeKey) }.getOrNull() ?: continue
+            val result = try {
+                biliApi.pollQrCode(qrcodeKey)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            } ?: continue
             binding.tvLoginStatus.text = result.message
             when (result.state) {
                 QrPollState.SUCCESS -> {
@@ -111,6 +128,11 @@ class LoginActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         pollJob?.cancel()
+        binding.ivQrCode.setImageDrawable(null)
+        currentQrBitmap?.let { bmp ->
+            if (!bmp.isRecycled) runCatching { bmp.recycle() }
+        }
+        currentQrBitmap = null
         super.onDestroy()
     }
 }

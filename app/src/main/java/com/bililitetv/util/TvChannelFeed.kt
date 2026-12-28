@@ -120,7 +120,13 @@ class TvChannelFeed {
     suspend fun ensureSeeded(biliApi: BiliApi): Boolean = withContext(Dispatchers.IO) {
         if (current() != null) return@withContext true
         val (idx, idx1h) = BiliApp.recommendEngine.nextFreshPair()
-        val fresh = runCatching { BiliApp.recommendEngine.filterFresh(biliApi.fetchWebRecommendations(idx, idx1h)) }.getOrDefault(emptyList())
+        val fresh = try {
+            BiliApp.recommendEngine.filterFresh(biliApi.fetchWebRecommendations(idx, idx1h))
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            emptyList()
+        }
         seed(fresh, 0)
         current() != null
     }
@@ -130,7 +136,13 @@ class TvChannelFeed {
             fetchMutex.withLock {
                 if (remainingCount() < 4) {
                     val (idx, idx1h) = BiliApp.recommendEngine.nextFreshPair()
-                    val more = runCatching { BiliApp.recommendEngine.filterFresh(biliApi.fetchWebRecommendations(idx, idx1h)) }.getOrDefault(emptyList())
+                    val more = try {
+                        BiliApp.recommendEngine.filterFresh(biliApi.fetchWebRecommendations(idx, idx1h))
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
                     synchronized(this@TvChannelFeed) {
                         for (item in more) {
                             if (isPlayableVideo(item) && seenBvids.add(item.bvid)) {
@@ -154,7 +166,7 @@ class TvChannelFeed {
         if (existing != null && System.currentTimeMillis() - existing.fetchedAtMs <= PREFETCH_TTL_MS) {
             return@withContext
         }
-        runCatching {
+        try {
             var cid = next.cid
             if (cid <= 0L) {
                 cid = biliApi.fetchVideoDetail(next.bvid).cid
@@ -166,6 +178,10 @@ class TvChannelFeed {
                 val info = biliApi.fetchPlayStream(next.bvid, cid, preferredQn)
                 prefetchedStreams[next.bvid] = PrefetchedStream(info, System.currentTimeMillis())
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            Unit
         }
     }
 }
