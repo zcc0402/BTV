@@ -68,6 +68,7 @@ class LivePlayerActivity : AppCompatActivity() {
     private var liveDanmuConnectJob: Job? = null
     private var isRoomOffline = false
     private var liveLoadJob: Job? = null
+    private var liveLoadSeq: Long = 0L
     private var cloudFilters: List<String> = emptyList()
     private var lastBackPressMs = 0L
     private var liveStreamUrls: List<String> = emptyList()
@@ -275,11 +276,12 @@ class LivePlayerActivity : AppCompatActivity() {
     private fun loadLiveStream(targetQn: Int) {
         liveLoadJob?.cancel()
         val targetRoomId = roomId
+        val myLiveSeq = ++liveLoadSeq
         binding.pbLiveLoading.visibility = View.VISIBLE
         liveLoadJob = lifecycleScope.launch {
             runCatching { biliApi.fetchLiveStreamInfo(targetRoomId, targetQn) }
                 .onSuccess { info ->
-                    if (targetRoomId != roomId) return@onSuccess
+                    if (myLiveSeq != liveLoadSeq || targetRoomId != roomId) return@onSuccess
                     currentLiveQn = info.currentQn
                     availableLiveQns = filterSupportedLiveQns(info.availableQns)
                     if (info.uid > 0L) {
@@ -331,7 +333,8 @@ class LivePlayerActivity : AppCompatActivity() {
                     playStreamUrl(liveStreamUrls[activeLineIndex])
                 }
                 .onFailure { err ->
-                    if (targetRoomId != roomId) return@onFailure
+                    if (err is kotlinx.coroutines.CancellationException) throw err
+                    if (myLiveSeq != liveLoadSeq || targetRoomId != roomId) return@onFailure
                     binding.pbLiveLoading.visibility = View.GONE
                     TvToast.show(this@LivePlayerActivity, "获取直播地址失败: ${err.message}", 3200L)
                 }

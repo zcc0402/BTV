@@ -1032,7 +1032,8 @@ class PlayerActivity : AppCompatActivity() {
                     else -> biliApi.fetchPlayStream(bvid, cid, currentQn, epId = epId, excludeCodecIds = failedCodecIdsForCurrent.toSet())
                 }
             }.onSuccess { streamInfo ->
-                        currentStreamInfo = streamInfo
+                if (sessionGen != partSessionGen) return@onSuccess
+                currentStreamInfo = streamInfo
                 activeAudioTrackIndex = streamInfo.activeAudioIndex
                 currentQn = streamInfo.actualQn
                 currentQualityLabel = streamInfo.qualityLabel
@@ -1043,6 +1044,7 @@ class PlayerActivity : AppCompatActivity() {
                     lifecycleScope.launch { BiliApp.tvChannelFeed.ensureBufferAndPrefetch(biliApi, currentQn) }
                 }
             }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
                 if (sessionGen != partSessionGen) return@onFailure
                 CrashLogger.logError("PLAYURL", "Resolve failed bvid=$bvid qn=$currentQn", err)
                 binding.pbPlayerLoading.visibility = View.GONE

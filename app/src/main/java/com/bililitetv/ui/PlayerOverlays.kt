@@ -348,14 +348,20 @@ internal fun PlayerActivity.loadPlayerSidebarComments(reset: Boolean = true, clo
         }
     }
     commentsLoadJob?.cancel()
+    val reqCursor = sidebarCommentCursor
+    val reqSort = commentSortMode
     commentsLoadJob = lifecycleScope.launch {
         val targetAid = ensureAid()
         val res = if (targetAid > 0L) {
-            runCatching { biliApi.fetchCommentsPage(targetAid, sidebarCommentCursor, sortMode = commentSortMode) }
-                .getOrNull()
+            try {
+                biliApi.fetchCommentsPage(targetAid, reqCursor, sortMode = reqSort)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
         } else null
-        if (aid != targetAid && targetAid > 0L) {
-            sidebarCommentsLoading = false
+        if ((aid != targetAid && targetAid > 0L) || reqSort != commentSortMode) {
             return@launch
         }
         sidebarCommentsLoading = false
