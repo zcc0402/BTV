@@ -1470,6 +1470,15 @@ class PlayerActivity : AppCompatActivity() {
     }
 
 
+    internal fun isDescendantOf(child: View, ancestor: View): Boolean {
+        var cur: View? = child
+        while (cur != null) {
+            if (cur === ancestor) return true
+            cur = cur.parent as? View
+        }
+        return false
+    }
+
     internal fun isFocusInCtrlQuickBar(): Boolean {
         var cur: View? = currentFocus?.parent as? View
         while (cur != null) {
