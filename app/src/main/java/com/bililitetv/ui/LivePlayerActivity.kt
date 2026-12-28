@@ -125,7 +125,9 @@ class LivePlayerActivity : AppCompatActivity() {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_BUFFERING) {
                     binding.pbLiveLoading.visibility = View.VISIBLE
+                    scheduleLiveBufferingWatchdog()
                 } else {
+                    cancelLiveBufferingWatchdog()
                     binding.pbLiveLoading.visibility = View.GONE
                     if (playbackState == Player.STATE_READY) {
                         scheduleHideHud()
@@ -136,6 +138,7 @@ class LivePlayerActivity : AppCompatActivity() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 binding.root.keepScreenOn = isPlaying
                 if (isPlaying) {
+                    cancelLiveBufferingWatchdog()
                     liveRetryCount = 0
                     liveRetryJob?.cancel()
                     binding.pbLiveLoading.visibility = View.GONE
@@ -144,6 +147,7 @@ class LivePlayerActivity : AppCompatActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                cancelLiveBufferingWatchdog()
                 val errorRoomId = roomId
                 if (activeLineIndex + 1 < liveStreamUrls.size) {
                     activeLineIndex += 1
@@ -197,6 +201,35 @@ class LivePlayerActivity : AppCompatActivity() {
         startLiveDanmaku(authStorage.dedeUserId.toLongOrNull() ?: 0L)
         loadLiveStream(currentLiveQn)
         scheduleHideHud()
+    }
+
+    private val liveBufferingWatchdogRunnable = Runnable {
+        val exo = player ?: return@Runnable
+        if (isFinishing || isDestroyed) return@Runnable
+        if (exo.playbackState != Player.STATE_BUFFERING || !exo.playWhenReady) return@Runnable
+        if (activeLineIndex + 1 < liveStreamUrls.size) {
+            activeLineIndex += 1
+            binding.pbLiveLoading.visibility = View.VISIBLE
+            TvToast.show(
+                this@LivePlayerActivity,
+                "直播线路卡顿，自动切换备用线路 (${activeLineIndex + 1}/${liveStreamUrls.size})…"
+            )
+            playStreamUrl(liveStreamUrls[activeLineIndex])
+        } else if (liveRetryCount < 3) {
+            liveRetryCount += 1
+            binding.pbLiveLoading.visibility = View.VISIBLE
+            TvToast.show(this@LivePlayerActivity, "直播缓冲超时，自动重新拉流 ($liveRetryCount/3)…")
+            loadLiveStream(currentLiveQn)
+        }
+    }
+
+    private fun scheduleLiveBufferingWatchdog() {
+        binding.root.removeCallbacks(liveBufferingWatchdogRunnable)
+        binding.root.postDelayed(liveBufferingWatchdogRunnable, 10_000L)
+    }
+
+    private fun cancelLiveBufferingWatchdog() {
+        binding.root.removeCallbacks(liveBufferingWatchdogRunnable)
     }
 
     private fun scheduleHideHud() {
@@ -938,6 +971,7 @@ class LivePlayerActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        cancelLiveBufferingWatchdog()
         if (isFinishing) {
             releaseLivePlayerSilently()
         } else {
@@ -947,6 +981,7 @@ class LivePlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        cancelLiveBufferingWatchdog()
         binding.layoutLiveHud.removeCallbacks(hideLiveHudRunnable)
         liveLoadJob?.cancel()
         liveRetryJob?.cancel()

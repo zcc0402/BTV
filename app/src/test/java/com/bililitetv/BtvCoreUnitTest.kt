@@ -379,4 +379,16 @@ class BtvCoreUnitTest {
         assertEquals(7, ordered.map { it.second }.distinct().size)
         assertTrue(ordered.any { it.second == direct })
     }
+
+    @Test
+    fun updateManager_parsesVersionNameFromGradleFallback() {
+        val sample = """
+            defaultConfig {
+                versionCode = 99
+                versionName = "5.50.0"
+            }
+        """.trimIndent()
+        assertEquals("5.50.0", com.bililitetv.util.UpdateManager.parseVersionNameFromGradle(sample))
+        assertEquals("", com.bililitetv.util.UpdateManager.parseVersionNameFromGradle("no version here"))
+    }
 }

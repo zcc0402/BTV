@@ -842,15 +842,22 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    private var manualUpdateJob: kotlinx.coroutines.Job? = null
+
     private fun checkForUpdateInteractive() {
+        if (manualUpdateJob?.isActive == true) {
+            TvToast.show(this, "正在检查更新，请稍候…")
+            return
+        }
         val repo = authStorage.githubRepo.trim()
         if (repo.isBlank()) {
             TvToast.show(this, "请先设置 GitHub 更新仓库")
             return
         }
         TvToast.show(this, "正在检查新版本…")
-        lifecycleScope.launch {
+        manualUpdateJob = lifecycleScope.launch {
             val result = UpdateManager.checkLatestReleaseResult(this@SettingsActivity, repo)
+            if (isFinishing || isDestroyed) return@launch
             result.onSuccess { info ->
                 if (info == null) {
                     TvToast.show(
@@ -860,6 +867,7 @@ class SettingsActivity : AppCompatActivity() {
                 } else {
                     TvToast.show(this@SettingsActivity, "发现 v${info.versionName}，正在探测最优下载线路…")
                     val verified = UpdateManager.probeBestDownloadRoute(info)
+                    if (isFinishing || isDestroyed) return@launch
                     val readyInfo = if (verified != null) {
                         info.copy(verifiedRouteLabel = verified.first, verifiedDownloadUrl = verified.second)
                     } else {

@@ -182,6 +182,53 @@ object UpdateManager {
             .build()
     }
 
+    private val apiCheckClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .writeTimeout(5, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
+
+    internal fun parseVersionNameFromGradle(gradleText: String): String {
+        val m = Regex("versionName\\s*=\\s*\"([^\"]+)\"").find(gradleText) ?: return ""
+        return m.groupValues.getOrNull(1).orEmpty().removePrefix("v").removePrefix("V").trim()
+    }
+
+    private fun checkLatestReleaseViaMirroredGradle(context: Context, cleanRepo: String): ReleaseInfo? {
+        val rawUrl = "https://raw.githubusercontent.com/$cleanRepo/main/app/build.gradle.kts"
+        val mirrorUrls = listOf(
+            "https://gh-proxy.com/$rawUrl",
+            "https://edgeone.gh-proxy.com/$rawUrl",
+            "https://wget.la/$rawUrl"
+        )
+        for (url in mirrorUrls) {
+            val tag = runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "BTV-Updater")
+                    .get()
+                    .build()
+                probeClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) "" else parseVersionNameFromGradle(resp.body?.string().orEmpty())
+                }
+            }.getOrDefault("")
+            if (tag.isNotBlank()) {
+                val current = getCurrentVersionName(context).removePrefix("v").removePrefix("V").trim()
+                if (!isNewerVersion(tag, current)) return null
+                return ReleaseInfo(
+                    versionName = tag,
+                    notes = "发现新版本 v$tag（通过加速镜像检测到更新）",
+                    apkUrl = "https://github.com/$cleanRepo/releases/download/v$tag/app-release.apk",
+                    assetName = "app-release.apk",
+                    assetSizeBytes = 0L
+                )
+            }
+        }
+        return null
+    }
+
     /**
      * Ordered HTTPS download candidates: verified fast CDN/proxy mirrors + direct GitHub Release.
      */
@@ -350,12 +397,13 @@ object UpdateManager {
                     .get()
                     .build()
 
-                val apiResp = runCatching { client.newCall(req).execute() }.getOrNull()
+                val apiResp = runCatching { apiCheckClient.newCall(req).execute() }.getOrNull()
                 if (apiResp == null || !apiResp.isSuccessful) {
                     val code = apiResp?.code ?: -1
                     apiResp?.close()
-                    CrashLogger.logError("UPDATE", "GitHub API check HTTP $code for $cleanRepo, falling back to web redirect")
+                    CrashLogger.logError("UPDATE", "GitHub API check HTTP $code for $cleanRepo, falling back to redirect/mirror")
                     val fallback = checkLatestReleaseViaWebRedirect(context, cleanRepo)
+                        ?: checkLatestReleaseViaMirroredGradle(context, cleanRepo)
                     if (fallback != null) return@runCatching fallback
                     if (code == 403 || code == 429) {
                         return@runCatching null
