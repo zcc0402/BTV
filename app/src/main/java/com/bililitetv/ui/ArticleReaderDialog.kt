@@ -203,7 +203,9 @@ object ArticleReaderDialog {
 
         val scrollListener = android.view.ViewTreeObserver.OnScrollChangedListener { updateProgressLabel() }
         scroll.viewTreeObserver.addOnScrollChangedListener(scrollListener)
+        var loadJob: kotlinx.coroutines.Job? = null
         dialog.setOnDismissListener {
+            loadJob?.cancel()
             TvToast.clearOverlayWindow(dialog.window)
             if (scroll.viewTreeObserver.isAlive) {
                 scroll.viewTreeObserver.removeOnScrollChangedListener(scrollListener)
@@ -279,7 +281,7 @@ object ArticleReaderDialog {
         TvToast.setOverlayWindow(dialog.window)
         scroll.requestFocus()
 
-        activity.lifecycleScope.launch {
+        loadJob = activity.lifecycleScope.launch {
             val detail = when (link.type) {
                 CommentLinkType.DYNAMIC -> biliApi.fetchDynamicDetail(link.target)
                 CommentLinkType.ARTICLE -> biliApi.fetchArticleDetail(link.target)

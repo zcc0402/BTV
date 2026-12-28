@@ -3,6 +3,8 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/apple_ambient_bg"
+    android:clipChildren="false"
+    android:clipToPadding="false"
     android:orientation="vertical"
     android:paddingStart="28dp"
     android:paddingTop="16dp"
@@ -14,8 +16,12 @@
         android:id="@+id/layoutTopBar"
         android:layout_width="match_parent"
         android:layout_height="48dp"
+        android:clipChildren="false"
+        android:clipToPadding="false"
         android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp">
 
         <TextView
             android:layout_width="wrap_content"
