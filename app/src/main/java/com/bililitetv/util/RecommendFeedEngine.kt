@@ -24,9 +24,22 @@ class RecommendFeedEngine(private val authStorage: AuthStorage) {
     }
 
     @Synchronized
-    fun buildLastShowlistParam(): String {
-        if (recentShowlistAids.isEmpty()) return ""
-        return recentShowlistAids.joinToString(",") { "av_$it" }
+    fun buildLastShowlistParam(): String = formatLastShowlist(recentShowlistAids)
+
+    companion object {
+        fun formatLastShowlist(aids: Collection<Long>, limit: Int = 24): String {
+            if (aids.isEmpty() || limit <= 0) return ""
+            val deduped = LinkedHashSet<Long>()
+            for (aid in aids) {
+                if (aid > 0L) {
+                    deduped.remove(aid)
+                    deduped.add(aid)
+                }
+            }
+            val list = deduped.toList()
+            val tail = if (list.size > limit) list.subList(list.size - limit, list.size) else list
+            return tail.joinToString(",") { "av_$it" }
+        }
     }
 
     @Synchronized

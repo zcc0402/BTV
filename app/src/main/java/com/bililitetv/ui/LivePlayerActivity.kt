@@ -243,6 +243,7 @@ class LivePlayerActivity : AppCompatActivity() {
         liveDanmuConnectJob?.cancel()
         liveDanmakuClient?.disconnect()
         liveDanmakuClient = null
+        binding.liveDanmakuView.setDanmakuList(emptyList())
         val targetRoomId = roomId
         dmTickJob = lifecycleScope.launch {
             while (isActive) {
@@ -438,6 +439,7 @@ class LivePlayerActivity : AppCompatActivity() {
         if (nextMin > 0) {
             liveSleepJob = lifecycleScope.launch {
                 delay(nextMin * 60_000L)
+                if (isFinishing || isDestroyed) return@launch
                 binding.root.keepScreenOn = false
                 TvToast.show(this@LivePlayerActivity, "直播定时已到，已退出直播间")
                 finish()
@@ -500,9 +502,14 @@ class LivePlayerActivity : AppCompatActivity() {
 
         val scroll = android.widget.ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
+            clipChildren = false
+            clipToPadding = false
         }
         val listBox = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+            setPadding(dpLive(4), dpLive(2), dpLive(4), dpLive(4))
         }
         var firstFocusRow: View? = null
 
@@ -719,12 +726,21 @@ class LivePlayerActivity : AppCompatActivity() {
                 if (anchorUid <= 0L) {
                     TvToast.show(this, "未获取到主播信息")
                 } else {
+                    val targetUid = anchorUid
+                    val targetName = anchorName
                     lifecycleScope.launch {
                         val target = !isFollowingAnchor
-                        if (biliApi.modifyFollow(anchorUid, target)) {
-                            isFollowingAnchor = target
-                            followRowRefresh?.invoke()
-                            TvToast.show(this@LivePlayerActivity, if (target) "已关注 $anchorName" else "已取消关注")
+                        val ok = runCatching { biliApi.modifyFollow(targetUid, target) }.getOrElse { err ->
+                            if (err is kotlinx.coroutines.CancellationException) throw err
+                            false
+                        }
+                        if (isFinishing || isDestroyed) return@launch
+                        if (ok) {
+                            if (anchorUid == targetUid) {
+                                isFollowingAnchor = target
+                                if (dialog.isShowing) followRowRefresh?.invoke()
+                            }
+                            TvToast.show(this@LivePlayerActivity, if (target) "已关注 $targetName" else "已取消关注")
                         } else {
                             TvToast.show(this@LivePlayerActivity, "操作失败或未登录")
                         }
@@ -734,17 +750,32 @@ class LivePlayerActivity : AppCompatActivity() {
         )
         followRowRefresh = {
             val valView = (followRow as? android.widget.LinearLayout)?.getChildAt(1) as? android.widget.TextView
+            val focused = followRow.hasFocus()
             valView?.text = if (isFollowingAnchor) "已关注" else "+ 关注"
-            valView?.setTextColor(
-                if (isFollowingAnchor) android.graphics.Color.parseColor("#FF22D3EE")
-                else android.graphics.Color.parseColor("#D1D6E0")
-            )
-            valView?.background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(
-                    if (isFollowingAnchor) android.graphics.Color.parseColor("#2822D3EE")
-                    else android.graphics.Color.parseColor("#1AFFFFFF")
+            if (focused) {
+                valView?.setTextColor(
+                    if (isFollowingAnchor) android.graphics.Color.parseColor("#FF006B7D")
+                    else android.graphics.Color.parseColor("#FF111827")
                 )
-                cornerRadius = dpLive(8).toFloat()
+                valView?.background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(
+                        if (isFollowingAnchor) android.graphics.Color.parseColor("#2606B6D4")
+                        else android.graphics.Color.parseColor("#14000000")
+                    )
+                    cornerRadius = dpLive(8).toFloat()
+                }
+            } else {
+                valView?.setTextColor(
+                    if (isFollowingAnchor) android.graphics.Color.parseColor("#FF22D3EE")
+                    else android.graphics.Color.parseColor("#FFD1D6E0")
+                )
+                valView?.background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(
+                        if (isFollowingAnchor) android.graphics.Color.parseColor("#2822D3EE")
+                        else android.graphics.Color.parseColor("#1EFFFFFF")
+                    )
+                    cornerRadius = dpLive(8).toFloat()
+                }
             }
         }
         addControlRow(
@@ -841,6 +872,10 @@ class LivePlayerActivity : AppCompatActivity() {
         isRoomOffline = false
         liveRetryCount = 0
         liveRetryJob?.cancel()
+        cancelLiveBufferingWatchdog()
+        player?.pause()
+        player?.clearMediaItems()
+        binding.liveDanmakuView.setDanmakuList(emptyList())
         liveStreamUrls = emptyList()
         activeLineIndex = 0
         binding.tvLiveTitle.text = if (anchorName.isNotBlank()) "$nextTitle  ·  $anchorName" else nextTitle

@@ -377,7 +377,9 @@ class MainActivity : AppCompatActivity() {
         if (!authStorage.isLoggedIn()) return
         lifecycleScope.launch {
             val status = biliApi.checkCookieStatus()
-            if (!status.loggedIn || status.needsRefresh) {
+            // B 站 cookie/info 的 data.refresh=true 属于每日例行轮换提示，账号实际仍有效；
+            // 仅在登录态真正失效（code=-101）时首页主动弹窗提醒，避免每次启动刷屏。
+            if (!status.loggedIn && !isFinishing && !isDestroyed) {
                 TvToast.show(this@MainActivity, status.message, 4200L)
             }
         }

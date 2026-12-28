@@ -409,4 +409,14 @@ class BtvCoreUnitTest {
         assertTrue(store.get("BV601") != null)
         store.clear()
     }
+
+    @Test
+    fun recommendFeedEngine_formatsLastShowlistWithDedupAndLimit() {
+        val fmt = com.bililitetv.util.RecommendFeedEngine.formatLastShowlist(
+            listOf(0L, -5L, 101L, 102L, 101L, 103L),
+            limit = 2
+        )
+        assertEquals("av_101,av_103", fmt)
+        assertEquals("", com.bililitetv.util.RecommendFeedEngine.formatLastShowlist(emptyList()))
+    }
 }

@@ -178,7 +178,7 @@ class BiliAuthApi(private val core: BiliApiCore) {
             val uname = core.authStorage.userName
             val msg = when {
                 !loggedIn -> "登录凭证已失效，请重新扫码登录"
-                needsRefresh -> "Cookie 需要续期，建议重新扫码以维持 4K/杜比画质"
+                needsRefresh -> "账号有效（B 站常规建议刷新 Cookie，可继续正常使用）"
                 else -> "Cookie 状态正常"
             }
             CookieHealthStatus(loggedIn = loggedIn, needsRefresh = needsRefresh, uname = uname, message = msg)
