@@ -168,6 +168,7 @@ class VideoCardAdapter(
 
     override fun onViewRecycled(holder: VideoViewHolder) {
         holder.stopHoverPreview(null)
+        holder.cancelTitleAnimations()
         super.onViewRecycled(holder)
     }
 
@@ -183,6 +184,14 @@ class VideoCardAdapter(
         private var previewBoundBvid = ""
         private var titleExpandRunnable: Runnable? = null
         private var titleScrollAnimator: android.animation.Animator? = null
+
+        fun cancelTitleAnimations() {
+            titleExpandRunnable?.let { binding.root.removeCallbacks(it) }
+            titleExpandRunnable = null
+            titleScrollAnimator?.cancel()
+            titleScrollAnimator = null
+            binding.tvTitle.scrollTo(0, 0)
+        }
 
         private fun resetTitlePresentation(largeFont: Boolean) {
             titleExpandRunnable?.let { binding.root.removeCallbacks(it) }

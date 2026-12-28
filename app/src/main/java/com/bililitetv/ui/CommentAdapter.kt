@@ -218,6 +218,13 @@ class CommentAdapter(
         else -> count.toString()
     }
 
+    override fun onViewRecycled(holder: CommentHolder) {
+        holder.binding.layoutCommentAvatar.animate().cancel()
+        holder.binding.layoutCommentAvatar.scaleX = 1f
+        holder.binding.layoutCommentAvatar.scaleY = 1f
+        super.onViewRecycled(holder)
+    }
+
     override fun getItemCount(): Int = items.size
 
     class CommentHolder(val binding: ItemCommentBinding) : RecyclerView.ViewHolder(binding.root)

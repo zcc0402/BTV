@@ -173,7 +173,11 @@ class DetailActivity : AppCompatActivity() {
         binding.btnPlayNow.setOnClickListener {
             launchPlayer(selectedPartIndex, startSec = initialProgressSec)
         }
-        binding.btnPlayNow.requestFocus()
+        binding.btnPlayNow.post {
+            if (!isFinishing && !isDestroyed && currentFocus == null) {
+                binding.btnPlayNow.requestFocus()
+            }
+        }
         val actionHintPairs: List<Pair<View, () -> String>> = listOf(
             binding.btnPlayNow to { "立即播放" },
             binding.btnLike to { if (interactState.liked) "已点赞（点击取消）" else "点赞" },
@@ -671,9 +675,12 @@ class DetailActivity : AppCompatActivity() {
             }
             modalLoading = true
             updateModalEmpty()
+            val reqCursor = modalCursor
+            val reqSort = commentSortMode
             modalJob = lifecycleScope.launch {
-                runCatching { biliApi.fetchCommentsPage(aid, modalCursor, sortMode = commentSortMode) }
+                runCatching { biliApi.fetchCommentsPage(aid, reqCursor, sortMode = reqSort) }
                     .onSuccess { res ->
+                        if (isFinishing || isDestroyed || !dialog.isShowing) return@onSuccess
                         modalCursor = res.nextCursor
                         modalEnd = res.isEnd
                         if (reset) modalAdapter.submit(res.items) else modalAdapter.append(res.items)
@@ -684,11 +691,15 @@ class DetailActivity : AppCompatActivity() {
                             updateCommentsPaneVisibility()
                         }
                     }
+                    .onFailure { err ->
+                        if (err is kotlinx.coroutines.CancellationException) throw err
+                    }
+                if (isFinishing || isDestroyed || !dialog.isShowing) return@launch
                 modalLoading = false
                 updateModalEmpty()
                 if (reset && modalAdapter.itemCount > 0) {
                     rv.post {
-                        rv.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                        (rv.findViewHolderForAdapterPosition(0)?.itemView ?: closeBtn).requestFocus()
                     }
                 }
             }
@@ -749,7 +760,7 @@ class DetailActivity : AppCompatActivity() {
             modalAdapter.submit(cached)
             updateModalEmpty()
             rv.post {
-                rv.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                (rv.findViewHolderForAdapterPosition(0)?.itemView ?: closeBtn).requestFocus()
             }
         } else {
             loadModalPage(reset = true)

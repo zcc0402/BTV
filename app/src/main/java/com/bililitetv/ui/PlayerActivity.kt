@@ -1275,14 +1275,24 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     internal fun updateMenuLabels() {
-        val partLabel = partTitles.getOrNull(currentPartIndex).orEmpty()
+        val rawPartLabel = partTitles.getOrNull(currentPartIndex).orEmpty().trim()
+        val mainTitle = binding.tvPlayerTitle.text?.toString().orEmpty().trim()
+        val strippedPart = rawPartLabel.replace(Regex("^P\\d+\\s+"), "").trim()
+        val shouldShowPart = rawPartLabel.isNotBlank() && (
+            cids.size > 1 || (
+                strippedPart.isNotBlank() &&
+                strippedPart != mainTitle &&
+                !mainTitle.startsWith(strippedPart.take(12)) &&
+                !strippedPart.startsWith(mainTitle.take(12))
+            )
+        )
         val parts = mutableListOf<String>()
         if (isTvChannelMode) parts.add("随心看 #${BiliApp.tvChannelFeed.channelNumber()}")
         if (authorName.isNotBlank()) parts.add(authorName)
         if (pubDateSec > 0L) {
             parts.add("发布于 " + java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date(pubDateSec * 1000L)))
         }
-        if (partLabel.isNotBlank()) parts.add(partLabel)
+        if (shouldShowPart) parts.add(rawPartLabel)
         binding.tvPlayerMeta.text = parts.joinToString("  ·  ")
         updatePlayerEndTime()
 

@@ -61,6 +61,10 @@
                 android:ellipsize="end"
                 android:lineSpacingExtra="2dp"
                 android:maxLines="2"
+                android:shadowColor="#E6000000"
+                android:shadowDx="0"
+                android:shadowDy="1.5"
+                android:shadowRadius="6"
                 android:textColor="@color/tv_text_primary"
                 android:textSize="22sp"
                 android:textStyle="bold" />
@@ -96,7 +100,11 @@
                     android:layout_weight="1"
                     android:ellipsize="end"
                     android:maxLines="1"
-                    android:textColor="@color/tv_text_secondary"
+                    android:shadowColor="#E6000000"
+                    android:shadowDx="0"
+                    android:shadowDy="1"
+                    android:shadowRadius="4"
+                    android:textColor="#FFD0D7E2"
                     android:textSize="12sp" />
             </LinearLayout>
 

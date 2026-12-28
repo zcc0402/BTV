@@ -45,6 +45,14 @@ object TvToast {
         synchronized(overlayWindowStack) {
             overlayWindowStack.removeAll { it.get() == null || (window != null && it.get() === window) }
         }
+        if (window != null) {
+            holders.remove(window)?.let { holder ->
+                holder.hideRunnable?.let { holder.pill.removeCallbacks(it) }
+                holder.hideRunnable = null
+                holder.pill.animate().cancel()
+                (holder.pill.parent as? ViewGroup)?.removeView(holder.pill)
+            }
+        }
     }
 
     private fun resolveActivity(context: Context): Activity? {

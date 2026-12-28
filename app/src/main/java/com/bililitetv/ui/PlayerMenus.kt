@@ -91,10 +91,14 @@ internal fun PlayerActivity.switchQualityInPlace(targetQn: Int) {
     binding.pbPlayerLoading.visibility = View.VISIBLE
     showNotice("正在切换画质: ${AuthStorage.qnToLabel(targetQn)}…")
 
-    lifecycleScope.launch {
+    partSessionGen += 1L
+    val sessionGen = partSessionGen
+    loadPartJob?.cancel()
+    loadPartJob = lifecycleScope.launch {
         runCatching {
             biliApi.fetchPlayStream(bvid, cid, targetQn, epId = epId)
         }.onSuccess { streamInfo ->
+            if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@onSuccess
             currentStreamInfo = streamInfo
             activeAudioTrackIndex = streamInfo.activeAudioIndex
             currentQn = streamInfo.actualQn
@@ -109,6 +113,8 @@ internal fun PlayerActivity.switchQualityInPlace(targetQn: Int) {
             }
             showNotice(msg)
         }.onFailure { err ->
+            if (err is kotlinx.coroutines.CancellationException) throw err
+            if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@onFailure
             currentQn = prevQn
             binding.pbPlayerLoading.visibility = View.GONE
             TvToast.show(this@switchQualityInPlace, "画质切换失败: ${err.message}", 2800L)
@@ -411,6 +417,7 @@ internal suspend fun PlayerActivity.ensureAid(): Long {
 internal fun PlayerActivity.showInteractModal() {
     setQuickMenuVisible(false)
     showNotice("正在读取互动状态…")
+    val reqSessionGen = partSessionGen
     lifecycleScope.launch {
         val targetAid = ensureAid()
         val st = if (targetAid > 0L) {
@@ -418,7 +425,7 @@ internal fun PlayerActivity.showInteractModal() {
         } else {
             com.bililitetv.model.VideoInteractState()
         }
-        if (isFinishing || isDestroyed) return@launch
+        if (reqSessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
         hideCustomController()
         val actions = listOf(
             if (st.liked) "✓ 已点赞" else "点赞",
@@ -455,6 +462,7 @@ internal fun PlayerActivity.showInteractModal() {
                 }
                 3 -> lifecycleScope.launch {
                     val folders = runCatching { biliApi.fetchFavFolders(rid = targetAid) }.getOrDefault(emptyList())
+                    if (isFinishing || isDestroyed) return@launch
                     if (targetAid <= 0L || folders.isEmpty()) {
                         showNotice("请先登录或创建收藏夹")
                     } else {
