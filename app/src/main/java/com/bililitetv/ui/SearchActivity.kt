@@ -90,6 +90,7 @@ class SearchActivity : AppCompatActivity() {
     private var hotWords: List<String> = emptyList()
     private var suggestJob: Job? = null
     private var searchJob: Job? = null
+    private var bangumiOpenJob: Job? = null
     private var searchSeq: Long = 0L
     private var lanSearchServer: LanSearchServer? = null
     private var lanSearchUrl: String? = null
@@ -350,14 +351,25 @@ class SearchActivity : AppCompatActivity() {
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
                         val lastPos = (typeAdapter.itemCount - 1).coerceAtLeast(0)
-                        binding.rvSearchTypes.findViewHolderForAdapterPosition(lastPos)?.itemView?.requestFocus()
+                        binding.rvSearchTypes.scrollToPosition(lastPos)
+                        binding.rvSearchTypes.post {
+                            binding.rvSearchTypes.findViewHolderForAdapterPosition(lastPos)?.itemView?.requestFocus()
+                        }
                         return true
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
                         if (resultAdapter.itemCount > 0) {
-                            binding.rvSearchResults.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                            binding.rvSearchResults.scrollToPosition(0)
+                            binding.rvSearchResults.post {
+                                binding.rvSearchResults.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                            }
                             return true
                         }
+                        if (binding.btnSearchRetry.visibility == View.VISIBLE) {
+                            binding.btnSearchRetry.requestFocus()
+                            return true
+                        }
+                        return true
                     }
                 }
             }
@@ -417,6 +429,10 @@ class SearchActivity : AppCompatActivity() {
     }
 
     private fun showDiscoveryPane() {
+        searchJob?.cancel()
+        searchSeq++
+        isSearching = false
+        activeSearchRequestKey = ""
         binding.layoutSearchDiscovery.visibility = View.VISIBLE
         binding.layoutSearchResults.visibility = View.GONE
         refreshDiscoveryPane()
@@ -544,6 +560,9 @@ class SearchActivity : AppCompatActivity() {
     }.getOrNull()
 
     override fun onDestroy() {
+        suggestJob?.cancel()
+        searchJob?.cancel()
+        bangumiOpenJob?.cancel()
         phoneQrDialog?.dismiss()
         lanSearchServer?.stop()
         super.onDestroy()
@@ -580,8 +599,16 @@ class SearchActivity : AppCompatActivity() {
             return
         }
         if (item.seasonId > 0L) {
-            lifecycleScope.launch {
-                val eps = runCatching { biliApi.fetchBangumiEpisodes(item.seasonId) }.getOrDefault(emptyList())
+            bangumiOpenJob?.cancel()
+            bangumiOpenJob = lifecycleScope.launch {
+                val eps = try {
+                    biliApi.fetchBangumiEpisodes(item.seasonId)
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+                if (isFinishing || isDestroyed) return@launch
                 if (eps.isEmpty()) {
                     TvToast.show(this@SearchActivity, "暂无可播放剧集")
                     return@launch

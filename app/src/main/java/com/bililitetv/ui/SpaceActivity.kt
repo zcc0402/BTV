@@ -57,6 +57,7 @@ class SpaceActivity : AppCompatActivity() {
     private var spaceLoadSeq: Long = 0L
     private var hasMore = true
     private var isFollowing = false
+    private var isModifyingFollow = false
     private var liveStatus: UpLiveStatus = UpLiveStatus(false)
     private val sortOptions = listOf("pubdate" to "最新发布", "click" to "最多播放", "stow" to "最多收藏")
     private var sortIndex = 0
@@ -152,15 +153,28 @@ class SpaceActivity : AppCompatActivity() {
                 }
                 return@setOnClickListener
             }
+            if (isModifyingFollow) return@setOnClickListener
+            isModifyingFollow = true
             lifecycleScope.launch {
-                val target = !isFollowing
-                val ok = biliApi.modifyFollow(mid, target)
-                if (ok) {
-                    isFollowing = target
-                    updateFollowButton()
-                    TvToast.show(this@SpaceActivity, if (isFollowing) "已关注" else "已取消关注")
-                } else {
-                    TvToast.show(this@SpaceActivity, "操作失败，请稍后重试")
+                try {
+                    val target = !isFollowing
+                    val ok = try {
+                        biliApi.modifyFollow(mid, target)
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        false
+                    }
+                    if (isFinishing || isDestroyed) return@launch
+                    if (ok) {
+                        isFollowing = target
+                        updateFollowButton()
+                        TvToast.show(this@SpaceActivity, if (isFollowing) "已关注" else "已取消关注")
+                    } else {
+                        TvToast.show(this@SpaceActivity, "操作失败，请稍后重试")
+                    }
+                } finally {
+                    isModifyingFollow = false
                 }
             }
         }
@@ -286,6 +300,16 @@ class SpaceActivity : AppCompatActivity() {
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (focused === binding.btnFollowUp || focused === binding.btnSortSpace || focused === binding.btnSpaceHome || focused === binding.btnUpLive) {
+                        if (tabAdapter.itemCount > 0) {
+                            val sel = tabAdapter.getSelectedPos().coerceIn(0, tabAdapter.itemCount - 1)
+                            binding.rvSpaceTabs.scrollToPosition(sel)
+                            binding.rvSpaceTabs.post {
+                                binding.rvSpaceTabs.findViewHolderForAdapterPosition(sel)?.itemView?.requestFocus()
+                            }
+                            return true
+                        }
+                    }
                     val tabChild = findRecyclerChild(binding.rvSpaceTabs, focused)
                     if (tabChild != null) {
                         val pos = binding.rvSpaceTabs.getChildAdapterPosition(tabChild)
@@ -449,6 +473,11 @@ class SpaceActivity : AppCompatActivity() {
                     binding.btnSpaceRetry.visibility = View.VISIBLE
                     if (!isFocusInTabsOrHeader()) {
                         binding.btnSpaceRetry.requestFocus()
+                    }
+                } else {
+                    page = (page - 1).coerceAtLeast(1)
+                    if (!isFinishing && !isDestroyed) {
+                        TvToast.show(this@SpaceActivity, "加载更多失败，请稍后重试")
                     }
                 }
             }

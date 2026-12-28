@@ -118,11 +118,13 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
                 android:layout_weight="1"
+                android:duplicateParentState="true"
                 android:orientation="vertical">
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:duplicateParentState="true"
                     android:text="手机扫码搜片 / 推片"
                     android:textColor="@color/setting_row_text_color"
                     android:textSize="13sp"
@@ -133,9 +135,10 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="3dp"
+                    android:duplicateParentState="true"
                     android:lineSpacingExtra="2dp"
                     android:text="同 Wi-Fi 扫码输词或粘贴链接\n按确定放大二维码"
-                    android:textColor="@color/tv_text_secondary"
+                    android:textColor="@color/setting_row_value_color"
                     android:textSize="11sp" />
             </LinearLayout>
         </LinearLayout>
@@ -168,6 +171,8 @@
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
+            android:clipChildren="false"
+            android:clipToPadding="false"
             android:orientation="vertical">
 
             <LinearLayout
@@ -237,6 +242,8 @@
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
+            android:clipChildren="false"
+            android:clipToPadding="false"
             android:orientation="vertical"
             android:visibility="gone">
 
