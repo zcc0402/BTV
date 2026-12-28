@@ -221,14 +221,18 @@
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1">
+            android:layout_weight="1"
+            android:clipChildren="true"
+            android:clipToPadding="true">
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/rvPlayerComments"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:clipChildren="false"
-                android:clipToPadding="false" />
+                android:clipChildren="true"
+                android:clipToPadding="false"
+                android:paddingTop="4dp"
+                android:paddingBottom="12dp" />
 
             <TextView
                 android:id="@+id/tvPlayerCommentsStatus"
@@ -631,7 +635,7 @@
     <!-- Clean Single-Column Right-Side Playback Settings Drawer -->
     <LinearLayout
         android:id="@+id/layoutQuickMenu"
-        android:layout_width="348dp"
+        android:layout_width="276dp"
         android:layout_height="match_parent"
         android:layout_gravity="end"
         android:layout_marginTop="14dp"
@@ -639,10 +643,10 @@
         android:layout_marginBottom="14dp"
         android:background="@drawable/player_drawer_bg"
         android:orientation="vertical"
-        android:paddingStart="18dp"
-        android:paddingTop="18dp"
-        android:paddingEnd="18dp"
-        android:paddingBottom="16dp"
+        android:paddingStart="14dp"
+        android:paddingTop="12dp"
+        android:paddingEnd="14dp"
+        android:paddingBottom="10dp"
         android:visibility="gone">
 
         <LinearLayout
@@ -650,7 +654,7 @@
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingBottom="12dp">
+            android:paddingBottom="8dp">
 
             <View
                 android:layout_width="3.5dp"
@@ -664,13 +668,13 @@
                 android:layout_weight="1"
                 android:text="播放设置"
                 android:textColor="@color/tv_text_primary"
-                android:textSize="17sp"
+                android:textSize="15sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="← / → 调节 · 返回关闭"
+                android:text="←/→调节"
                 android:textColor="@color/tv_text_secondary"
                 android:textSize="10.5sp" />
         </LinearLayout>
@@ -678,7 +682,7 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:layout_marginBottom="12dp"
+            android:layout_marginBottom="8dp"
             android:background="#1AFFFFFF" />
 
         <ScrollView
@@ -703,7 +707,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="7dp"
+                    android:layout_marginBottom="4dp"
                     android:text="播放与画面"
                     android:textColor="@color/tv_accent"
                     android:textSize="11.5sp"
@@ -712,15 +716,15 @@
                 <LinearLayout
                     android:id="@+id/btnQuickQuality"
                     android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:layout_marginBottom="6dp"
+                    android:layout_height="34dp"
+                    android:layout_marginBottom="4dp"
                     android:background="@drawable/setting_row_bg"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp">
+                    android:paddingStart="11dp"
+                    android:paddingEnd="11dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -731,7 +735,7 @@
                         android:maxLines="1"
                         android:text="画质"
                         android:textColor="@color/setting_row_text_color"
-                        android:textSize="13sp"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -743,22 +747,22 @@
                         android:maxLines="1"
                         android:text="自动 ›"
                         android:textColor="@color/setting_row_value_color"
-                        android:textSize="12.5sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:id="@+id/btnQuickSpeed"
                     android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:layout_marginBottom="6dp"
+                    android:layout_height="34dp"
+                    android:layout_marginBottom="4dp"
                     android:background="@drawable/setting_row_bg"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp">
+                    android:paddingStart="11dp"
+                    android:paddingEnd="11dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -769,7 +773,7 @@
                         android:maxLines="1"
                         android:text="倍速"
                         android:textColor="@color/setting_row_text_color"
-                        android:textSize="13sp"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -781,22 +785,22 @@
                         android:maxLines="1"
                         android:text="‹ 1.0× ›"
                         android:textColor="@color/setting_row_value_color"
-                        android:textSize="12.5sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:id="@+id/btnQuickSubtitle"
                     android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:layout_marginBottom="6dp"
+                    android:layout_height="34dp"
+                    android:layout_marginBottom="4dp"
                     android:background="@drawable/setting_row_bg"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp">
+                    android:paddingStart="11dp"
+                    android:paddingEnd="11dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -807,7 +811,7 @@
                         android:maxLines="1"
                         android:text="字幕"
                         android:textColor="@color/setting_row_text_color"
-                        android:textSize="13sp"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -819,22 +823,22 @@
                         android:maxLines="1"
                         android:text="关 ›"
                         android:textColor="@color/setting_row_value_color"
-                        android:textSize="12.5sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:id="@+id/btnPlayerAudioTrack"
                     android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:layout_marginBottom="6dp"
+                    android:layout_height="34dp"
+                    android:layout_marginBottom="4dp"
                     android:background="@drawable/setting_row_bg"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp">
+                    android:paddingStart="11dp"
+                    android:paddingEnd="11dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -845,7 +849,7 @@
                         android:maxLines="1"
                         android:text="音轨"
                         android:textColor="@color/setting_row_text_color"
-                        android:textSize="13sp"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -857,22 +861,22 @@
                         android:maxLines="1"
                         android:text="默认 ›"
                         android:textColor="@color/setting_row_value_color"
-                        android:textSize="12.5sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:id="@+id/btnQuickResize"
                     android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:layout_marginBottom="6dp"
+                    android:layout_height="34dp"
+                    android:layout_marginBottom="4dp"
                     android:background="@drawable/setting_row_bg"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp">
+                    android:paddingStart="11dp"
+                    android:paddingEnd="11dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -883,7 +887,7 @@
                         android:maxLines="1"
                         android:text="画面比例"
                         android:textColor="@color/setting_row_text_color"
-                        android:textSize="13sp"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -895,22 +899,22 @@
                         android:maxLines="1"
                         android:text="‹ 原始 ›"
                         android:textColor="@color/setting_row_value_color"
-                        android:textSize="12.5sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:id="@+id/btnQuickPlayEnd"
                     android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:layout_marginBottom="6dp"
+                    android:layout_height="34dp"
+                    android:layout_marginBottom="4dp"
                     android:background="@drawable/setting_row_bg"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp">
+                    android:paddingStart="11dp"
+                    android:paddingEnd="11dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -921,7 +925,7 @@
                         android:maxLines="1"
                         android:text="播完动作"
                         android:textColor="@color/setting_row_text_color"
-                        android:textSize="13sp"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -933,22 +937,22 @@
                         android:maxLines="1"
                         android:text="‹ 连播 ›"
                         android:textColor="@color/setting_row_value_color"
-                        android:textSize="12.5sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:id="@+id/btnQuickBoost"
                     android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:layout_marginBottom="6dp"
+                    android:layout_height="34dp"
+                    android:layout_marginBottom="4dp"
                     android:background="@drawable/setting_row_bg"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp">
+                    android:paddingStart="11dp"
+                    android:paddingEnd="11dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -959,7 +963,7 @@
                         android:maxLines="1"
                         android:text="音量增强"
                         android:textColor="@color/setting_row_text_color"
-                        android:textSize="13sp"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -971,22 +975,22 @@
                         android:maxLines="1"
                         android:text="‹ 关 ›"
                         android:textColor="@color/setting_row_value_color"
-                        android:textSize="12.5sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:id="@+id/btnQuickSleep"
                     android:layout_width="match_parent"
-                    android:layout_height="42dp"
+                    android:layout_height="34dp"
                     android:layout_marginBottom="14dp"
                     android:background="@drawable/setting_row_bg"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp">
+                    android:paddingStart="11dp"
+                    android:paddingEnd="11dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -997,7 +1001,7 @@
                         android:maxLines="1"
                         android:text="定时关闭"
                         android:textColor="@color/setting_row_text_color"
-                        android:textSize="13sp"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -1009,14 +1013,14 @@
                         android:maxLines="1"
                         android:text="‹ 关 ›"
                         android:textColor="@color/setting_row_value_color"
-                        android:textSize="12.5sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="7dp"
+                    android:layout_marginBottom="4dp"
                     android:text="弹幕"
                     android:textColor="@color/tv_accent"
                     android:textSize="11.5sp"
@@ -1025,15 +1029,15 @@
                 <LinearLayout
                     android:id="@+id/btnQuickDanmaku"
                     android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:layout_marginBottom="6dp"
+                    android:layout_height="34dp"
+                    android:layout_marginBottom="4dp"
                     android:background="@drawable/setting_row_bg"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp">
+                    android:paddingStart="11dp"
+                    android:paddingEnd="11dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -1044,7 +1048,7 @@
                         android:maxLines="1"
                         android:text="弹幕开关"
                         android:textColor="@color/setting_row_text_color"
-                        android:textSize="13sp"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -1056,22 +1060,22 @@
                         android:maxLines="1"
                         android:text="‹ 开 ›"
                         android:textColor="@color/setting_row_value_color"
-                        android:textSize="12.5sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:id="@+id/btnQuickDmSize"
                     android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:layout_marginBottom="6dp"
+                    android:layout_height="34dp"
+                    android:layout_marginBottom="4dp"
                     android:background="@drawable/setting_row_bg"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp">
+                    android:paddingStart="11dp"
+                    android:paddingEnd="11dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -1082,7 +1086,7 @@
                         android:maxLines="1"
                         android:text="弹幕字号"
                         android:textColor="@color/setting_row_text_color"
-                        android:textSize="13sp"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -1094,22 +1098,22 @@
                         android:maxLines="1"
                         android:text="‹ 20sp ›"
                         android:textColor="@color/setting_row_value_color"
-                        android:textSize="12.5sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:id="@+id/btnQuickDmAlpha"
                     android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:layout_marginBottom="6dp"
+                    android:layout_height="34dp"
+                    android:layout_marginBottom="4dp"
                     android:background="@drawable/setting_row_bg"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp">
+                    android:paddingStart="11dp"
+                    android:paddingEnd="11dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -1120,7 +1124,7 @@
                         android:maxLines="1"
                         android:text="透明度"
                         android:textColor="@color/setting_row_text_color"
-                        android:textSize="13sp"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -1132,22 +1136,22 @@
                         android:maxLines="1"
                         android:text="‹ 85% ›"
                         android:textColor="@color/setting_row_value_color"
-                        android:textSize="12.5sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:id="@+id/btnQuickDmArea"
                     android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:layout_marginBottom="6dp"
+                    android:layout_height="34dp"
+                    android:layout_marginBottom="4dp"
                     android:background="@drawable/setting_row_bg"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp">
+                    android:paddingStart="11dp"
+                    android:paddingEnd="11dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -1158,7 +1162,7 @@
                         android:maxLines="1"
                         android:text="显示区域"
                         android:textColor="@color/setting_row_text_color"
-                        android:textSize="13sp"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -1170,22 +1174,22 @@
                         android:maxLines="1"
                         android:text="‹ 50% ›"
                         android:textColor="@color/setting_row_value_color"
-                        android:textSize="12.5sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:id="@+id/btnPlayerSendDanmaku"
                     android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:layout_marginBottom="6dp"
+                    android:layout_height="34dp"
+                    android:layout_marginBottom="4dp"
                     android:background="@drawable/setting_row_bg"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp">
+                    android:paddingStart="11dp"
+                    android:paddingEnd="11dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -1196,7 +1200,7 @@
                         android:maxLines="1"
                         android:text="发弹幕"
                         android:textColor="@color/setting_row_text_color"
-                        android:textSize="13sp"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -1208,22 +1212,22 @@
                         android:maxLines="1"
                         android:text="›"
                         android:textColor="@color/setting_row_value_color"
-                        android:textSize="12.5sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:id="@+id/btnPlayerDanmakuSettings"
                     android:layout_width="match_parent"
-                    android:layout_height="42dp"
+                    android:layout_height="34dp"
                     android:layout_marginBottom="14dp"
                     android:background="@drawable/setting_row_bg"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp">
+                    android:paddingStart="11dp"
+                    android:paddingEnd="11dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -1234,7 +1238,7 @@
                         android:maxLines="1"
                         android:text="弹幕屏蔽与进阶"
                         android:textColor="@color/setting_row_text_color"
-                        android:textSize="13sp"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -1246,14 +1250,14 @@
                         android:maxLines="1"
                         android:text="›"
                         android:textColor="@color/setting_row_value_color"
-                        android:textSize="12.5sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="7dp"
+                    android:layout_marginBottom="4dp"
                     android:text="更多工具"
                     android:textColor="@color/tv_text_secondary"
                     android:textSize="11.5sp"
@@ -1262,15 +1266,15 @@
                 <LinearLayout
                     android:id="@+id/btnPlayerChapter"
                     android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:layout_marginBottom="6dp"
+                    android:layout_height="34dp"
+                    android:layout_marginBottom="4dp"
                     android:background="@drawable/setting_row_bg"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp"
+                    android:paddingStart="11dp"
+                    android:paddingEnd="11dp"
                     android:visibility="gone">
 
                     <TextView
@@ -1282,7 +1286,7 @@
                         android:maxLines="1"
                         android:text="视频章节"
                         android:textColor="@color/setting_row_text_color"
-                        android:textSize="13sp"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -1294,22 +1298,22 @@
                         android:maxLines="1"
                         android:text="›"
                         android:textColor="@color/setting_row_value_color"
-                        android:textSize="12.5sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:id="@+id/btnPlayerAudioOnly"
                     android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:layout_marginBottom="6dp"
+                    android:layout_height="34dp"
+                    android:layout_marginBottom="4dp"
                     android:background="@drawable/setting_row_bg"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp">
+                    android:paddingStart="11dp"
+                    android:paddingEnd="11dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -1320,7 +1324,7 @@
                         android:maxLines="1"
                         android:text="息屏听音"
                         android:textColor="@color/setting_row_text_color"
-                        android:textSize="13sp"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -1332,22 +1336,22 @@
                         android:maxLines="1"
                         android:text="›"
                         android:textColor="@color/setting_row_value_color"
-                        android:textSize="12.5sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:id="@+id/btnPlayerDetail"
                     android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:layout_marginBottom="6dp"
+                    android:layout_height="34dp"
+                    android:layout_marginBottom="4dp"
                     android:background="@drawable/setting_row_bg"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp">
+                    android:paddingStart="11dp"
+                    android:paddingEnd="11dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -1358,7 +1362,7 @@
                         android:maxLines="1"
                         android:text="视频详情页"
                         android:textColor="@color/setting_row_text_color"
-                        android:textSize="13sp"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -1370,22 +1374,22 @@
                         android:maxLines="1"
                         android:text="›"
                         android:textColor="@color/setting_row_value_color"
-                        android:textSize="12.5sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:id="@+id/btnPlayerMore"
                     android:layout_width="match_parent"
-                    android:layout_height="42dp"
+                    android:layout_height="34dp"
                     android:layout_marginBottom="0dp"
                     android:background="@drawable/setting_row_bg"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp">
+                    android:paddingStart="11dp"
+                    android:paddingEnd="11dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -1396,7 +1400,7 @@
                         android:maxLines="1"
                         android:text="线路与进阶参数"
                         android:textColor="@color/setting_row_text_color"
-                        android:textSize="13sp"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -1408,7 +1412,7 @@
                         android:maxLines="1"
                         android:text="›"
                         android:textColor="@color/setting_row_value_color"
-                        android:textSize="12.5sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
             </LinearLayout>
@@ -1465,14 +1469,14 @@
         <ProgressBar
             android:id="@+id/pbPlayerLoading"
             android:layout_width="42dp"
-            android:layout_height="42dp"
+            android:layout_height="34dp"
             android:indeterminateDrawable="@drawable/tv_spinner_ring" />
 
         <TextView
             android:id="@+id/tvPlayerStatus"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android.layout_marginTop="6dp"
             android:shadowColor="#CC000000"
             android:shadowDx="0"
             android:shadowDy="1"
@@ -1515,7 +1519,7 @@
                 android:text="相关推荐"
                 android:textAllCaps="false"
                 android:textColor="@color/pill_text_color"
-                android:textSize="13sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
             <Button
@@ -1530,7 +1534,7 @@
                 android:text="分P / 合集选集"
                 android:textAllCaps="false"
                 android:textColor="@color/pill_text_color"
-                android:textSize="13sp"
+                android:textSize="12sp"
                 android:visibility="gone" />
 
             <Button
@@ -1545,7 +1549,7 @@
                 android:text="UP 主更多视频"
                 android:textAllCaps="false"
                 android:textColor="@color/pill_text_color"
-                android:textSize="13sp"
+                android:textSize="12sp"
                 android:visibility="gone" />
 
             <TextView

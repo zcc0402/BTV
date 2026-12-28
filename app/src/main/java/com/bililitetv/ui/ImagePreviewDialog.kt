@@ -216,9 +216,13 @@ object ImagePreviewDialog {
 
         dialog.setContentView(root)
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        dialog.setOnDismissListener {
+            TvToast.clearOverlayWindow(dialog.window)
+        }
         val act = context as? android.app.Activity
         if (act != null && (act.isFinishing || act.isDestroyed)) return
         runCatching { dialog.show() }
+        TvToast.setOverlayWindow(dialog.window)
         loadCurrent()
     }
 }

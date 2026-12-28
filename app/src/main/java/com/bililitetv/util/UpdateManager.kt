@@ -61,11 +61,10 @@ object UpdateManager {
 
     private const val MIN_VALID_APK_BYTES = 100_000L
     private const val MAX_VALID_APK_BYTES = 150L * 1024L * 1024L
-    private const val MIN_MULTITHREAD_BYTES = 4L * 1024L * 1024L
-    private const val PROBE_SAMPLE_BYTES = 16 * 1024 // 16 KB fast throughput probe
-    private const val CHUNK_WORKER_COUNT = 3
-    private const val TARGET_CHUNK_COUNT = 4
-    private const val FAST_START_MAX_BYTES = 4L * 1024L * 1024L
+    private const val MIN_MULTITHREAD_BYTES = 512L * 1024L
+    private const val PROBE_SAMPLE_BYTES = 64 * 1024 // 64 KB real throughput probe
+    private const val CHUNK_WORKER_COUNT = 4
+    private const val TARGET_CHUNK_COUNT = 6
     private const val GITHUB_PREFIX = "https://github.com/"
 
     private data class RouteProbeResult(
@@ -184,18 +183,21 @@ object UpdateManager {
     }
 
     /**
-     * Ordered HTTPS download candidates: direct GitHub Release + 4 HTTPS acceleration mirrors.
+     * Ordered HTTPS download candidates: verified fast CDN/proxy mirrors + direct GitHub Release.
      */
     fun buildDownloadCandidates(directUrl: String): List<Pair<String, String>> {
         val clean = directUrl.trim()
         if (!clean.startsWith("https://", ignoreCase = true)) return emptyList()
-        val list = mutableListOf("直连 GitHub" to clean)
+        val list = mutableListOf<Pair<String, String>>()
         if (clean.startsWith(GITHUB_PREFIX, ignoreCase = true)) {
+            list.add("EdgeOne 加速" to "https://edgeone.gh-proxy.com/$clean")
             list.add("加速镜像 1" to "https://gh-proxy.com/$clean")
-            list.add("加速镜像 2" to "https://ghfast.top/$clean")
-            list.add("加速镜像 3" to "https://ghproxy.net/$clean")
+            list.add("加速镜像 2" to "https://gh.nxnow.top/$clean")
+            list.add("加速镜像 3" to "https://wget.la/$clean")
             list.add("加速镜像 4" to "https://gh-proxy.org/$clean")
+            list.add("加速镜像 5" to "https://ghproxy.net/$clean")
         }
+        list.add("直连 GitHub" to clean)
         return list
     }
 
@@ -212,28 +214,9 @@ object UpdateManager {
      */
     suspend fun probeBestDownloadRoute(release: ReleaseInfo): Pair<String, String>? = withContext(Dispatchers.IO) {
         val candidates = buildDownloadCandidates(release.apkUrl)
-        if (candidates.isEmpty()) return@withContext null
-        coroutineScope {
-            val channel = Channel<RouteProbeResult?>(candidates.size)
-            val jobs = candidates.map { (label, url) ->
-                launch {
-                    val res = probeSingleRoute(label, url, sampleBytes = 16 * 1024)
-                    channel.trySend(res)
-                }
-            }
-            var winner: Pair<String, String>? = null
-            repeat(candidates.size) {
-                val res = channel.receive()
-                if (res != null && winner == null) {
-                    winner = res.label to res.url
-                    jobs.forEach { it.cancel() }
-                    channel.close()
-                    return@coroutineScope winner
-                }
-            }
-            channel.close()
-            winner
-        }
+        val ranked = probeAndRankRoutes(candidates)
+        val best = ranked.firstOrNull() ?: return@withContext null
+        best.label to best.url
     }
 
     /**
@@ -254,8 +237,8 @@ object UpdateManager {
                 }
                 val valid = mutableListOf<RouteProbeResult>()
                 var received = 0
-                // Wait up to 5.5s for the first valid route
-                val deadlineAll = SystemClock.elapsedRealtime() + 2500L
+                // Wait up to 3.5s for the first valid route, then 600ms for faster peers to join
+                val deadlineAll = SystemClock.elapsedRealtime() + 3500L
                 var extraWindowDeadline = Long.MAX_VALUE
                 while (received < candidates.size) {
                     val now = SystemClock.elapsedRealtime()
@@ -266,8 +249,7 @@ object UpdateManager {
                     if (next != null) {
                         valid.add(next)
                         if (valid.size == 1) {
-                            // Got our first fast route; give other mirrors 250ms to join
-                            extraWindowDeadline = SystemClock.elapsedRealtime() + 250L
+                            extraWindowDeadline = SystemClock.elapsedRealtime() + 600L
                         }
                     }
                 }
@@ -450,44 +432,21 @@ object UpdateManager {
                 return@withContext Result.failure(IllegalStateException("更新包地址无效（仅允许 HTTPS）"))
             }
 
-            val hasWarmVerified = release.verifiedDownloadUrl.isNotBlank() &&
-                (release.assetSizeBytes <= 0L || release.assetSizeBytes <= FAST_START_MAX_BYTES)
-
-            val rankedRoutes: List<RouteProbeResult>
-            val resolvedTotalBytes: Long
-            if (hasWarmVerified) {
-                val warmLabel = release.verifiedRouteLabel.ifBlank { "已探活线路" }
-                withContext(Dispatchers.Main) {
-                    onProgress(
-                        DownloadProgress(
-                            percent = 0,
-                            downloadedBytes = 0L,
-                            totalBytes = release.assetSizeBytes,
-                            speedBytesPerSec = 0L,
-                            routeLabel = warmLabel,
-                            statusMessage = "已复用最优线路 $warmLabel，正在极速下载…"
-                        )
+            withContext(Dispatchers.Main) {
+                onProgress(
+                    DownloadProgress(
+                        percent = 0,
+                        downloadedBytes = 0L,
+                        totalBytes = release.assetSizeBytes,
+                        speedBytesPerSec = 0L,
+                        routeLabel = "智能测速中",
+                        statusMessage = "正在并发测速 ${baseCandidates.size} 条加速线路…"
                     )
-                }
-                rankedRoutes = emptyList()
-                resolvedTotalBytes = release.assetSizeBytes
-            } else {
-                withContext(Dispatchers.Main) {
-                    onProgress(
-                        DownloadProgress(
-                            percent = 0,
-                            downloadedBytes = 0L,
-                            totalBytes = release.assetSizeBytes,
-                            speedBytesPerSec = 0L,
-                            routeLabel = "智能测速中",
-                            statusMessage = "正在并发测速 ${baseCandidates.size} 条下载线路…"
-                        )
-                    )
-                }
-                rankedRoutes = probeAndRankRoutes(baseCandidates)
-                resolvedTotalBytes = rankedRoutes.firstOrNull { it.totalBytes > 0L }?.totalBytes
-                    ?: release.assetSizeBytes
+                )
             }
+            val rankedRoutes = probeAndRankRoutes(baseCandidates)
+            val resolvedTotalBytes = rankedRoutes.firstOrNull { it.totalBytes > 0L }?.totalBytes
+                ?: release.assetSizeBytes
             val rangeRoutes = rankedRoutes.filter { it.supportsRange }
 
             var lastError: Throwable? = null
@@ -549,6 +508,7 @@ object UpdateManager {
                             routeLabel = routeLabel,
                             expectedSize = resolvedTotalBytes,
                             tmpFile = tmpFile,
+                            allowSlowFailover = idx < orderedFallback.lastIndex,
                             onProgress = onProgress
                         )
                         downloadedOk = true
@@ -736,11 +696,11 @@ object UpdateManager {
                                                 totalDownloaded.addAndGet(n.toLong())
                                                 emitProgress(force = false)
 
-                                                // Stall detection: if this chunk stalls below 25 KB/s after 4.5s, failover to another mirror
+                                                // Stall detection: if this chunk stalls below 100 KB/s after 2.5s, failover to another mirror
                                                 val elapsedMs = SystemClock.elapsedRealtime() - chunkStartMs
-                                                if (swarmRoutes.size > 1 && elapsedMs > 4500L) {
+                                                if (swarmRoutes.size > 1 && elapsedMs > 2500L) {
                                                     val chunkSpeed = (chunkSessionRead * 1000L) / elapsedMs
-                                                    if (chunkSpeed < 25 * 1024L) {
+                                                    if (chunkSpeed < 100 * 1024L) {
                                                         throw IOException("分片限速 (${chunkSpeed / 1024}KB/s)，切换镜像接力")
                                                     }
                                                 }
@@ -806,6 +766,7 @@ object UpdateManager {
         routeLabel: String,
         expectedSize: Long,
         tmpFile: File,
+        allowSlowFailover: Boolean = true,
         onProgress: (DownloadProgress) -> Unit
     ) {
         val req = Request.Builder()
@@ -846,10 +807,10 @@ object UpdateManager {
 
                         val nowMs = SystemClock.elapsedRealtime()
                         val elapsedMs = nowMs - startMs
-                        // Fast stall guard: switch route if single stream crawls under 40 KB/s after 2.5s
-                        if (elapsedMs > 2500L) {
+                        // Fast stall guard: switch route if single stream crawls under 150 KB/s after 2.0s
+                        if (allowSlowFailover && elapsedMs > 2000L) {
                             val avgSpeed = (readTotal * 1000L) / elapsedMs
-                            if (avgSpeed < 40 * 1024L && (total <= 0L || readTotal < total * 85 / 100)) {
+                            if (avgSpeed < 150 * 1024L && (total <= 0L || readTotal < total * 85 / 100)) {
                                 throw IOException("当前线路速率过低 (${avgSpeed / 1024}KB/s)，秒切备用线路")
                             }
                         }

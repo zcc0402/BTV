@@ -41,6 +41,8 @@ class CommentAdapter(
     override fun getItemId(position: Int): Long =
         items.getOrNull(position)?.rpid?.takeIf { it != 0L } ?: position.toLong()
 
+    fun currentItems(): List<CommentItem> = items.toList()
+
     fun submit(list: List<CommentItem>) {
         val oldList = items.toList()
         val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {

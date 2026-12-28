@@ -29,16 +29,21 @@ object TvToast {
     )
 
     private val holders = WeakHashMap<android.view.Window, ToastHolder>()
-    private var activeOverlayWindow: java.lang.ref.WeakReference<android.view.Window>? = null
+    private val overlayWindowStack = ArrayDeque<java.lang.ref.WeakReference<android.view.Window>>()
     private val genSeq = AtomicLong(0L)
 
     fun setOverlayWindow(window: android.view.Window?) {
-        activeOverlayWindow = window?.let { java.lang.ref.WeakReference(it) }
+        synchronized(overlayWindowStack) {
+            overlayWindowStack.removeAll { it.get() == null || it.get() === window }
+            if (window != null) {
+                overlayWindowStack.addLast(java.lang.ref.WeakReference(window))
+            }
+        }
     }
 
     fun clearOverlayWindow(window: android.view.Window?) {
-        if (window != null && activeOverlayWindow?.get() === window) {
-            activeOverlayWindow = null
+        synchronized(overlayWindowStack) {
+            overlayWindowStack.removeAll { it.get() == null || (window != null && it.get() === window) }
         }
     }
 
@@ -61,10 +66,12 @@ object TvToast {
         if (activity.isFinishing || activity.isDestroyed) return
         activity.runOnUiThread {
             if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
-            val targetWindow = activeOverlayWindow?.get()
-                ?.takeIf { (it.decorView as? FrameLayout)?.isAttachedToWindow == true }
-                ?: activity.window
-                ?: return@runOnUiThread
+            val targetWindow = synchronized(overlayWindowStack) {
+                overlayWindowStack.removeAll { it.get() == null }
+                overlayWindowStack.asReversed().firstNotNullOfOrNull { ref ->
+                    ref.get()?.takeIf { (it.decorView as? FrameLayout)?.isAttachedToWindow == true }
+                }
+            } ?: activity.window ?: return@runOnUiThread
             val decor = targetWindow.decorView as? FrameLayout ?: return@runOnUiThread
             val density = activity.resources.displayMetrics.density
             fun dp(v: Int): Int = (v * density).toInt()

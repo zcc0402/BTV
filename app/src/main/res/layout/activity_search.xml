@@ -293,8 +293,10 @@
                 android:layout_height="0dp"
                 android:layout_marginTop="8dp"
                 android:layout_weight="1"
-                android:clipChildren="false"
-                android:clipToPadding="false" />
+                android:clipChildren="true"
+                android:clipToPadding="false"
+                android:paddingTop="8dp"
+                android:paddingBottom="16dp" />
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>

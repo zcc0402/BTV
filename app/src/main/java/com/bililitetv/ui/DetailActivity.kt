@@ -299,8 +299,7 @@ class DetailActivity : AppCompatActivity() {
             finish()
         }
         binding.btnOpenComments.setOnClickListener {
-            bottomTabFocusJob?.cancel()
-            selectBottomTab(1, focusContent = true)
+            showCommentsPopupModal()
         }
         binding.btnTabRelated.setOnClickListener {
             bottomTabFocusJob?.cancel()
@@ -553,6 +552,196 @@ class DetailActivity : AppCompatActivity() {
             return
         }
         CommentThreadDialog.show(this, biliApi, aid, comment)
+    }
+
+    private fun showCommentsPopupModal() {
+        val aid = detail?.aid ?: return
+        val density = resources.displayMetrics.density
+        fun dp(v: Int) = (v * density).toInt()
+
+        val dialog = android.app.Dialog(this).apply {
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+        }
+
+        val root = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.player_drawer_bg)
+            setPadding(dp(18), dp(14), dp(18), dp(12))
+        }
+
+        val header = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(10))
+        }
+        val titleTv = android.widget.TextView(this).apply {
+            text = if (commentAdapter.itemCount > 0) "热门评论 (${commentAdapter.itemCount}${if (!commentsEnd) "+" else ""})" else "热门评论"
+            textSize = 15f
+            setTextColor(0xFF22D3EE.toInt())
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        }
+        val sortBtn = android.widget.Button(this).apply {
+            text = if (commentSortMode == 3) "排序 · 按热度" else "排序 · 按时间"
+            isAllCaps = false
+            textSize = 12f
+            setTextColor(androidx.core.content.ContextCompat.getColorStateList(this@DetailActivity, R.color.pill_text_color))
+            setBackgroundResource(R.drawable.btn_focus_bg)
+            setPadding(dp(12), 0, dp(12), 0)
+            isFocusable = true
+        }
+        val closeBtn = android.widget.Button(this).apply {
+            text = "关闭"
+            isAllCaps = false
+            textSize = 12f
+            setTextColor(androidx.core.content.ContextCompat.getColorStateList(this@DetailActivity, R.color.pill_text_color))
+            setBackgroundResource(R.drawable.btn_focus_bg)
+            setPadding(dp(12), 0, dp(12), 0)
+            isFocusable = true
+        }
+        header.addView(titleTv, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(sortBtn, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, dp(30)).apply { marginEnd = dp(8) })
+        header.addView(closeBtn, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, dp(30)))
+        root.addView(header)
+
+        val rv = androidx.recyclerview.widget.RecyclerView(this).apply {
+            layoutManager = LinearLayoutManager(this@DetailActivity)
+            clipChildren = true
+            clipToPadding = false
+            setPadding(0, dp(2), 0, dp(12))
+            (itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
+        }
+        val emptyTv = android.widget.TextView(this).apply {
+            text = "正在加载评论…"
+            textSize = 13.5f
+            gravity = android.view.Gravity.CENTER
+            setTextColor(0xFFA0AEC0.toInt())
+        }
+        val bodyFrame = android.widget.FrameLayout(this).apply {
+            clipChildren = true
+            clipToPadding = true
+            addView(rv, android.widget.FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(emptyTv, android.widget.FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        root.addView(bodyFrame, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        var modalCursor = 0
+        var modalEnd = false
+        var modalLoading = false
+        var modalJob: kotlinx.coroutines.Job? = null
+        lateinit var modalAdapter: CommentAdapter
+
+        fun updateModalEmpty() {
+            val cnt = modalAdapter.itemCount
+            titleTv.text = when {
+                cnt > 0 -> "热门评论 ($cnt${if (!modalEnd) "+" else ""})"
+                modalLoading -> "热门评论…"
+                else -> "热门评论"
+            }
+            if (cnt > 0) {
+                rv.visibility = View.VISIBLE
+                emptyTv.visibility = View.GONE
+            } else {
+                rv.visibility = View.GONE
+                emptyTv.text = if (modalLoading) "正在加载评论…" else "暂无评论或评论区已关闭"
+                emptyTv.visibility = View.VISIBLE
+            }
+        }
+
+        fun loadModalPage(reset: Boolean) {
+            if (reset) {
+                modalJob?.cancel()
+                modalLoading = false
+                modalCursor = 0
+                modalEnd = false
+            } else if (modalEnd || modalLoading) {
+                return
+            }
+            modalLoading = true
+            updateModalEmpty()
+            modalJob = lifecycleScope.launch {
+                runCatching { biliApi.fetchCommentsPage(aid, modalCursor, sortMode = commentSortMode) }
+                    .onSuccess { res ->
+                        modalCursor = res.nextCursor
+                        modalEnd = res.isEnd
+                        if (reset) modalAdapter.submit(res.items) else modalAdapter.append(res.items)
+                        if (reset) {
+                            commentCursor = res.nextCursor
+                            commentsEnd = res.isEnd
+                            commentAdapter.submit(res.items)
+                            updateCommentsPaneVisibility()
+                        }
+                    }
+                modalLoading = false
+                updateModalEmpty()
+                if (reset && modalAdapter.itemCount > 0) {
+                    rv.post {
+                        rv.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                    }
+                }
+            }
+        }
+
+        modalAdapter = CommentAdapter(
+            onCommentClick = { comment -> showCommentModal(comment) },
+            onAvatarClick = { comment ->
+                CommentThreadDialog.showCommenterActionDock(
+                    activity = this,
+                    biliApi = biliApi,
+                    aid = aid,
+                    comment = comment,
+                    onOpenReplies = { showCommentModal(comment) }
+                )
+            },
+            onImageClick = { comment ->
+                if (comment.images.isNotEmpty()) ImagePreviewDialog.show(this, comment.images)
+            },
+            onNearEnd = { loadModalPage(reset = false) }
+        )
+        rv.adapter = modalAdapter
+
+        sortBtn.setOnClickListener {
+            commentSortMode = if (commentSortMode == 3) 2 else 3
+            val label = if (commentSortMode == 3) "排序 · 按热度" else "排序 · 按时间"
+            sortBtn.text = label
+            binding.btnDetailCommentSort.text = label
+            loadModalPage(reset = true)
+        }
+        closeBtn.setOnClickListener { dialog.dismiss() }
+
+        dialog.setOnDismissListener {
+            modalJob?.cancel()
+            TvToast.clearOverlayWindow(dialog.window)
+            binding.btnOpenComments.post {
+                if (!isFinishing && !isDestroyed) binding.btnOpenComments.requestFocus()
+            }
+        }
+
+        dialog.setContentView(root)
+        dialog.window?.let { win ->
+            val dm = resources.displayMetrics
+            val params = win.attributes
+            params.width = (dm.widthPixels * 0.54f).toInt().coerceAtMost(dp(560))
+            params.height = (dm.heightPixels * 0.88f).toInt()
+            params.gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
+            params.x = dp(18)
+            win.attributes = params
+        }
+        runCatching { dialog.show() }
+        TvToast.setOverlayWindow(dialog.window)
+
+        val cached = commentAdapter.currentItems()
+        if (cached.isNotEmpty()) {
+            modalCursor = commentCursor
+            modalEnd = commentsEnd
+            modalAdapter.submit(cached)
+            updateModalEmpty()
+            rv.post {
+                rv.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+            }
+        } else {
+            loadModalPage(reset = true)
+        }
     }
 
     private fun showFavFolderPicker() {
