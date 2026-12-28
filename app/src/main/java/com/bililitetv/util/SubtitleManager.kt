@@ -27,7 +27,7 @@ class SubtitleManager(private val httpClient: BiliHttpClient) {
 
     fun reset(newTracks: List<SubtitleTrack>) {
         selectionSeq.incrementAndGet()
-        tracks = newTracks
+        tracks = newTracks.filter { it.url.isNotBlank() }
         activeTrack = null
         cues = emptyList()
     }
@@ -40,8 +40,14 @@ class SubtitleManager(private val httpClient: BiliHttpClient) {
 
     suspend fun selectTrack(track: SubtitleTrack): Boolean = withContext(Dispatchers.IO) {
         val reqSeq = selectionSeq.incrementAndGet()
-        val url = if (track.url.startsWith("//")) "https:${track.url}" else track.url
-        val loaded = runCatching {
+        val raw = track.url.trim()
+        val url = when {
+            raw.startsWith("//") -> "https:$raw"
+            raw.startsWith("http://") -> "https://${raw.removePrefix("http://")}"
+            else -> raw
+        }
+        if (!url.startsWith("https://", ignoreCase = true)) return@withContext false
+        val loaded = try {
             httpClient.get(url).use { resp ->
                 if (!resp.isSuccessful) return@use emptyList<SubtitleCue>()
                 val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("body")
@@ -50,14 +56,20 @@ class SubtitleManager(private val httpClient: BiliHttpClient) {
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
                     val text = o.optString("content").trim()
-                    if (text.isNotEmpty()) {
-                        list.add(SubtitleCue(o.optDouble("from", 0.0), o.optDouble("to", 0.0), text))
+                    val fromSec = o.optDouble("from", 0.0)
+                    val toSec = o.optDouble("to", 0.0)
+                    if (text.isNotEmpty() && toSec >= fromSec) {
+                        list.add(SubtitleCue(fromSec, toSec, text))
                     }
                 }
                 list.sortBy { it.fromSec }
                 list
             }
-        }.getOrDefault(emptyList())
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            emptyList()
+        }
 
         // Ignore stale responses if user switched tracks or reset while fetching.
         if (reqSeq != selectionSeq.get()) return@withContext false

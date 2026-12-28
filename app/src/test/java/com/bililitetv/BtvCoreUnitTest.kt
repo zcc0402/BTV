@@ -391,4 +391,22 @@ class BtvCoreUnitTest {
         assertEquals("5.50.0", com.bililitetv.util.UpdateManager.parseVersionNameFromGradle(sample))
         assertEquals("", com.bililitetv.util.UpdateManager.parseVersionNameFromGradle("no version here"))
     }
+
+    @Test
+    fun watchProgressStore_evictsOldestAndRespectsAccessOrder() {
+        val store = com.bililitetv.util.WatchProgressStore
+        store.clear()
+        for (i in 1..600) {
+            store.record("BV$i", positionMs = 30_000L, durationMs = 120_000L)
+        }
+        assertEquals(600, store.size())
+        // Access BV1 so it becomes most-recently-used; BV2 should be evicted next instead of BV1
+        assertEquals(30, store.get("BV1")?.progressSec)
+        store.record("BV601", positionMs = 30_000L, durationMs = 120_000L)
+        assertEquals(600, store.size())
+        assertTrue(store.get("BV1") != null)
+        assertTrue(store.get("BV2") == null)
+        assertTrue(store.get("BV601") != null)
+        store.clear()
+    }
 }
