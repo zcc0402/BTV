@@ -28,13 +28,13 @@ class DanmakuOverlayView @JvmOverloads constructor(
     private data class ActiveDanmaku(
         val item: DanmakuItem,
         val row: Int,
-        val textWidth: Float,
+        var textWidth: Float,
         var x: Float,
         val speedPxPerSec: Float,
         var remainingSec: Float,
         var bitmap: Bitmap?,
-        val padPx: Float,
-        val baselineOffsetY: Float
+        var padPx: Float,
+        var baselineOffsetY: Float
     )
 
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -274,7 +274,10 @@ class DanmakuOverlayView @JvmOverloads constructor(
             } else {
                 recycleDanmakuBitmap(d)
                 val tw = textPaint.measureText(d.item.text)
-                val (bmp, _, _) = renderDanmakuBitmap(d.item.text, d.item.color, tw)
+                val (bmp, pad, baseline) = renderDanmakuBitmap(d.item.text, d.item.color, tw)
+                d.textWidth = tw
+                d.padPx = pad
+                d.baselineOffsetY = baseline
                 d.bitmap = bmp
             }
         }

@@ -383,8 +383,8 @@ class BiliLiveApi(private val core: BiliApiCore) {
                         }
                     }
                 }
-                if (resolvedUrl.isBlank()) {
-                    val fallback = fetchLiveHlsUrl(roomId)
+                if (resolvedUrl.isBlank() && (liveStatus == 1 || liveStatus < 0)) {
+                    val fallback = runCatching { fetchLiveHlsUrl(roomId) }.getOrNull().orEmpty()
                     if (fallback.isNotBlank()) {
                         resolvedUrl = fallback
                         allUrls.add(fallback)

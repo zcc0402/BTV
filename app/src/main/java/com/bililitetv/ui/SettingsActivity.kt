@@ -232,12 +232,10 @@ class SettingsActivity : AppCompatActivity() {
             onToggle: () -> Unit
         ) {
             addDivider()
-            var isChecked = checked
-            val switchView = buildIosSwitch(isChecked)
+            val switchView = buildIosSwitch(checked)
             val row = buildBaseRow(tagKey, title, subtitle) {
                 onToggle()
-                isChecked = !isChecked
-                applyIosSwitchState(switchView, isChecked)
+                applyIosSwitchState(switchView, !switchView.isActivated)
             }
             row.addView(switchView)
             addView(row)
@@ -796,6 +794,7 @@ class SettingsActivity : AppCompatActivity() {
                 cornerRadius = dp(13).toFloat()
             }
             setPadding(dp(3), dp(3), dp(3), dp(3))
+            isActivated = checked
             tag = "ios_switch"
         }
         val thumb = View(this).apply {
@@ -812,6 +811,7 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun applyIosSwitchState(track: FrameLayout, checked: Boolean) {
+        track.isActivated = checked
         (track.background as? GradientDrawable)?.setColor(
             if (checked) Color.parseColor("#FF22D3EE") else Color.parseColor("#FF3A3A3C")
         )
@@ -832,16 +832,19 @@ class SettingsActivity : AppCompatActivity() {
         if (activeCategory == 3) updateValuePillInPlace("cookie", cookieHealthText)
         lifecycleScope.launch {
             val st = BiliApp.biliApi.checkCookieStatus()
+            if (isFinishing || isDestroyed) return@launch
             cookieHealthText = when {
                 !st.loggedIn -> "已失效"
-                st.needsRefresh -> "需续期"
+                st.needsRefresh -> "有效（建议刷新）"
                 else -> "正常"
             }
             if (activeCategory == 3) updateValuePillInPlace("cookie", cookieHealthText)
             if (interactive) {
-                if (!st.loggedIn || st.needsRefresh) {
-                    TvToast.show(this@SettingsActivity, st.message)
+                if (!st.loggedIn) {
+                    TvToast.show(this@SettingsActivity, st.message, 3600L)
                     startActivity(Intent(this@SettingsActivity, LoginActivity::class.java))
+                } else if (st.needsRefresh) {
+                    TvToast.show(this@SettingsActivity, st.message, 3600L)
                 } else {
                     TvToast.show(this@SettingsActivity, "Cookie 登录态健康，无需续期")
                 }
@@ -910,40 +913,56 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    private var diagOpenJob: Job? = null
+
     private fun openDiagnosticLogs() {
-        val logText = CrashLogger.buildDigest(8_000)
-        activeLogServer?.stop()
-        val server = LanLogServer()
-        val url = server.start()
-        activeLogServer = server
-        val qrBitmap = if (url != null) generateQrBitmap(url, 260) else null
-        val sub = if (url != null) "同一 Wi-Fi 下手机扫码一键复制摘要 / 下载日志：$url" else "局域网服务未启动，以下为精简诊断摘要"
-        TvDarkModal.showQrDiagnostic(
-            context = this,
-            title = "诊断日志（手机扫码查看）",
-            subtitle = sub,
-            qrBitmap = qrBitmap,
-            logText = logText,
-            onClear = {
-                CrashLogger.clear()
-                TvToast.show(this, "已清空诊断日志")
-            },
-            onDismiss = {
+        diagOpenJob?.cancel()
+        diagOpenJob = lifecycleScope.launch {
+            val (logText, url, qrBitmap) = withContext(Dispatchers.IO) {
+                val digest = CrashLogger.buildDigest(8_000)
+                activeLogServer?.stop()
+                val server = LanLogServer()
+                val startedUrl = server.start()
+                activeLogServer = server
+                val bmp = if (startedUrl != null) generateQrBitmap(startedUrl, 260) else null
+                Triple(digest, startedUrl, bmp)
+            }
+            if (isFinishing || isDestroyed) {
                 activeLogServer?.stop()
                 activeLogServer = null
+                return@launch
             }
-        )
+            val sub = if (url != null) "同一 Wi-Fi 下手机扫码一键复制摘要 / 下载日志：$url" else "局域网服务未启动，以下为精简诊断摘要"
+            TvDarkModal.showQrDiagnostic(
+                context = this@SettingsActivity,
+                title = "诊断日志（手机扫码查看）",
+                subtitle = sub,
+                qrBitmap = qrBitmap,
+                logText = logText,
+                onClear = {
+                    CrashLogger.clear()
+                    TvToast.show(this@SettingsActivity, "已清空诊断日志")
+                },
+                onDismiss = {
+                    activeLogServer?.stop()
+                    activeLogServer = null
+                }
+            )
+        }
     }
 
     private fun generateQrBitmap(content: String, sizePx: Int): Bitmap? = runCatching {
         val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx)
-        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.RGB_565)
-        for (x in 0 until sizePx) {
-            for (y in 0 until sizePx) {
-                bmp.setPixel(x, y, if (matrix.get(x, y)) Color.BLACK else Color.WHITE)
+        val pixels = IntArray(sizePx * sizePx)
+        for (y in 0 until sizePx) {
+            val rowOffset = y * sizePx
+            for (x in 0 until sizePx) {
+                pixels[rowOffset + x] = if (matrix.get(x, y)) Color.BLACK else Color.WHITE
             }
         }
-        bmp
+        Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.RGB_565).apply {
+            setPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
+        }
     }.getOrNull()
 
     private fun showDiscoverPartitionsManager() {
@@ -1014,6 +1033,8 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         categoryFocusJob?.cancel()
+        manualUpdateJob?.cancel()
+        diagOpenJob?.cancel()
         activeLogServer?.stop()
         activeLogServer = null
         super.onDestroy()

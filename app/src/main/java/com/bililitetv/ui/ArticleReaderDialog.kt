@@ -172,11 +172,13 @@ object ArticleReaderDialog {
             marginEnd = dp(activity, 8)
         })
 
+        var qrJob: kotlinx.coroutines.Job? = null
         val btnQr = makePill(activity, "扫码") {
             val qrUrl = loadedDetail?.sourceUrl?.ifBlank { link.url } ?: link.url.ifBlank { link.target }
-            activity.lifecycleScope.launch {
+            qrJob?.cancel()
+            qrJob = activity.lifecycleScope.launch {
                 val qrBmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { renderQr(qrUrl, 300) }
-                if (!activity.isFinishing && !activity.isDestroyed) {
+                if (!activity.isFinishing && !activity.isDestroyed && dialog.isShowing) {
                     TvDarkModal.showQrPrompt(
                         context = activity,
                         title = loadedDetail?.title ?: link.label,
@@ -206,6 +208,7 @@ object ArticleReaderDialog {
         var loadJob: kotlinx.coroutines.Job? = null
         dialog.setOnDismissListener {
             loadJob?.cancel()
+            qrJob?.cancel()
             TvToast.clearOverlayWindow(dialog.window)
             if (scroll.viewTreeObserver.isAlive) {
                 scroll.viewTreeObserver.removeOnScrollChangedListener(scrollListener)
@@ -222,13 +225,21 @@ object ArticleReaderDialog {
                     true
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    if (inTopBar) return@setOnKeyListener false
+                    if (inTopBar) {
+                        val visibleBtns = topButtons.filter { it.visibility == View.VISIBLE }
+                        val idx = visibleBtns.indexOf(focused)
+                        return@setOnKeyListener idx <= 0
+                    }
                     // Jump straight to top bar from anywhere in the article
                     btnFont.requestFocus()
                     true
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (inTopBar) return@setOnKeyListener false
+                    if (inTopBar) {
+                        val visibleBtns = topButtons.filter { it.visibility == View.VISIBLE }
+                        val idx = visibleBtns.indexOf(focused)
+                        return@setOnKeyListener idx < 0 || idx >= visibleBtns.lastIndex
+                    }
                     if (inlineImageViews.isNotEmpty()) {
                         val curIdx = inlineImageViews.indexOf(focused)
                         val target = if (curIdx >= 0) {
@@ -282,12 +293,18 @@ object ArticleReaderDialog {
         scroll.requestFocus()
 
         loadJob = activity.lifecycleScope.launch {
-            val detail = when (link.type) {
-                CommentLinkType.DYNAMIC -> biliApi.fetchDynamicDetail(link.target)
-                CommentLinkType.ARTICLE -> biliApi.fetchArticleDetail(link.target)
-                else -> null
+            val detail = try {
+                when (link.type) {
+                    CommentLinkType.DYNAMIC -> biliApi.fetchDynamicDetail(link.target)
+                    CommentLinkType.ARTICLE -> biliApi.fetchArticleDetail(link.target)
+                    else -> null
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
             }
-            if (!dialog.isShowing) return@launch
+            if (!dialog.isShowing || activity.isFinishing || activity.isDestroyed) return@launch
             paper.removeAllViews()
             bodyTextViews.clear()
             headingTextViews.clear()

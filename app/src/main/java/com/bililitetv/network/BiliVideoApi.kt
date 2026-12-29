@@ -308,7 +308,17 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                                 bestVideo = v
                             }
                         }
-                        if (bestVideo == null) bestVideo = videos.optJSONObject(0)
+                        if (bestVideo == null) {
+                            for (i in 0 until videos.length()) {
+                                val cand = videos.optJSONObject(i) ?: continue
+                                val cId = cand.optInt("codecid", 7)
+                                if (cId !in excludeCodecIds && (cId == 7 || (cId == 12 && canHevc) || (cId == 13 && canAv1))) {
+                                    bestVideo = cand
+                                    if (cId == 7) break
+                                }
+                            }
+                            if (bestVideo == null) bestVideo = videos.optJSONObject(0)
+                        }
 
                         val videoUrls = collectStreamUrls(bestVideo)
                         val actualQn = bestVideo?.optInt("id", targetQn) ?: targetQn
@@ -393,11 +403,21 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                 }
 
                 val durl = data.optJSONArray("durl")?.optJSONObject(0)
-                val fallbackUrl = durl?.optString("url").orEmpty()
-                if (fallbackUrl.isNotBlank()) {
+                val durlList = mutableListOf<String>()
+                val primaryDurl = durl?.optString("url").orEmpty()
+                if (primaryDurl.isNotBlank()) durlList.add(primaryDurl)
+                val durlBackups = durl?.optJSONArray("backup_url")
+                if (durlBackups != null) {
+                    for (i in 0 until durlBackups.length()) {
+                        val u = durlBackups.optString(i)
+                        if (u.isNotBlank() && !durlList.contains(u)) durlList.add(u)
+                    }
+                }
+                if (durlList.isNotEmpty()) {
+                    val orderedDurl = durlList.filterNot { isPcdnUrl(it) } + durlList.filter { isPcdnUrl(it) }
                     val q = data.optInt("quality", targetQn)
                     return@withContext PlayStreamInfo(
-                        videoUrls = listOf(fallbackUrl),
+                        videoUrls = orderedDurl,
                         audioUrls = emptyList(),
                         qualityLabel = AuthStorage.qnToLabel(q),
                         actualQn = q,

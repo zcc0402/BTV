@@ -522,6 +522,8 @@ class AuthStorage(context: Context) {
             .remove("bili_jct")
             .remove("dede_user_id")
             .remove("user_name")
+            .remove("user_face")
+            .remove("user_is_vip")
             .apply()
     }
 
@@ -637,9 +639,9 @@ class AuthStorage(context: Context) {
 
     fun updateRecommendFreshCounters(idx: Int, idx1h: Int, windowStartMs: Long) {
         prefs.edit()
-            .putInt("recommend_fresh_idx", idx)
-            .putInt("recommend_fresh_idx_1h", idx1h)
-            .putLong("recommend_hour_window_ms", windowStartMs)
+            .putInt("rcmd_fresh_idx", idx)
+            .putInt("rcmd_fresh_idx_1h", idx1h)
+            .putLong("rcmd_hour_window_ms", windowStartMs)
             .apply()
     }
 }

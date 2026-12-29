@@ -326,7 +326,14 @@ internal fun PlayerActivity.showSeekPreview(targetMs: Long, deltaLabel: String) 
     seekPreviewJob?.cancel()
     seekPreviewJob = lifecycleScope.launch {
         delay(60L)
-        val bmp = videoshotPreviewer.getFrameAt(targetSec)
+        val bmp = try {
+            videoshotPreviewer.getFrameAt(targetSec)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        }
+        if (isFinishing || isDestroyed) return@launch
         if (bmp != null) {
             binding.ivSeekThumb.visibility = View.VISIBLE
             binding.ivSeekThumb.setImageBitmap(bmp)
@@ -337,7 +344,8 @@ internal fun PlayerActivity.showSeekPreview(targetMs: Long, deltaLabel: String) 
 }
 
 internal fun PlayerActivity.loadPlayerSidebarComments(reset: Boolean = true, closeIfEmpty: Boolean = false) {
-    if (sidebarCommentsLoading || (!reset && sidebarCommentsEnd)) return
+    if (!reset && (sidebarCommentsLoading || sidebarCommentsEnd)) return
+    commentsLoadJob?.cancel()
     sidebarCommentsLoading = true
     if (reset) {
         sidebarCommentCursor = 0
@@ -347,49 +355,56 @@ internal fun PlayerActivity.loadPlayerSidebarComments(reset: Boolean = true, clo
             binding.tvPlayerCommentsStatus.visibility = View.VISIBLE
         }
     }
-    commentsLoadJob?.cancel()
     val reqCursor = sidebarCommentCursor
     val reqSort = commentSortMode
-    commentsLoadJob = lifecycleScope.launch {
-        val targetAid = ensureAid()
-        val res = if (targetAid > 0L) {
-            try {
-                biliApi.fetchCommentsPage(targetAid, reqCursor, sortMode = reqSort)
-            } catch (ce: kotlinx.coroutines.CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                null
-            }
-        } else null
-        if ((aid != targetAid && targetAid > 0L) || reqSort != commentSortMode) {
-            return@launch
-        }
-        sidebarCommentsLoading = false
-        val items = res?.items.orEmpty()
-        if (res != null) {
-            sidebarCommentCursor = res.nextCursor
-            sidebarCommentsEnd = res.isEnd || items.isEmpty()
-        } else {
-            sidebarCommentsEnd = true
-        }
-        if (reset) {
-            sidebarCommentAdapter.submit(items)
-            if (items.isNotEmpty()) {
-                binding.tvPlayerCommentsStatus.visibility = View.GONE
-                binding.rvPlayerComments.post {
-                    binding.rvPlayerComments.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
-                        ?: binding.rvPlayerComments.requestFocus()
+    var myJob: kotlinx.coroutines.Job? = null
+    myJob = lifecycleScope.launch {
+        try {
+            val targetAid = ensureAid()
+            val res = if (targetAid > 0L) {
+                try {
+                    biliApi.fetchCommentsPage(targetAid, reqCursor, sortMode = reqSort)
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
                 }
-            } else {
-                binding.tvPlayerCommentsStatus.text = "暂无评论"
-                binding.tvPlayerCommentsStatus.visibility = View.VISIBLE
-                if (closeIfEmpty) setCommentSidebarVisible(false)
-                showNotice("暂无评论或评论区已关闭")
+            } else null
+            if (isFinishing || isDestroyed) return@launch
+            if ((aid != targetAid && targetAid > 0L) || reqSort != commentSortMode) {
+                return@launch
             }
-        } else if (items.isNotEmpty()) {
-            sidebarCommentAdapter.append(items)
+            val items = res?.items.orEmpty()
+            if (res != null) {
+                sidebarCommentCursor = res.nextCursor
+                sidebarCommentsEnd = res.isEnd || items.isEmpty()
+            } else {
+                sidebarCommentsEnd = true
+            }
+            if (reset) {
+                sidebarCommentAdapter.submit(items)
+                if (items.isNotEmpty()) {
+                    binding.tvPlayerCommentsStatus.visibility = View.GONE
+                    binding.rvPlayerComments.post {
+                        binding.rvPlayerComments.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                            ?: binding.rvPlayerComments.requestFocus()
+                    }
+                } else {
+                    binding.tvPlayerCommentsStatus.text = "暂无评论"
+                    binding.tvPlayerCommentsStatus.visibility = View.VISIBLE
+                    if (closeIfEmpty) setCommentSidebarVisible(false)
+                    showNotice("暂无评论或评论区已关闭")
+                }
+            } else if (items.isNotEmpty()) {
+                sidebarCommentAdapter.append(items)
+            }
+        } finally {
+            if (commentsLoadJob === myJob) {
+                sidebarCommentsLoading = false
+            }
         }
     }
+    commentsLoadJob = myJob
 }
 
 internal fun PlayerActivity.showChannelBackdrop(coverUrl: String) {
@@ -522,9 +537,14 @@ internal fun PlayerActivity.updateUpNextCountdown(exo: ExoPlayer) {
             nextTitle = partTitles.getOrNull(currentPartIndex + 1).orEmpty().ifBlank { "下一 P (P${currentPartIndex + 2})" }
             nextCover = currentCoverUrl
         } else {
-            val rel = relatedVideos.firstOrNull() ?: return
-            nextTitle = rel.title
-            nextCover = rel.coverUrl
+            val nextItem = if (isTvChannelMode) {
+                val (win, curIdx) = BiliApp.tvChannelFeed.snapshotWindow()
+                win.getOrNull(curIdx + 1) ?: relatedVideos.firstOrNull()
+            } else {
+                relatedVideos.firstOrNull()
+            } ?: return
+            nextTitle = nextItem.title
+            nextCover = nextItem.coverUrl
         }
         binding.tvUpNextCountdown.text = "${remSec}s 后连播 · 返回取消"
         binding.pbUpNextCountdown.max = 8

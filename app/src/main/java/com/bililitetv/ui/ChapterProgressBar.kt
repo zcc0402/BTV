@@ -112,7 +112,9 @@ class ChapterProgressBar @JvmOverloads constructor(
     }
 
     fun setChapterFractions(fractions: List<Float>) {
-        chapterFractions = fractions.filter { it > 0.01f && it < 0.99f }
+        val filtered = fractions.filter { it > 0.01f && it < 0.99f }
+        if (filtered == chapterFractions) return
+        chapterFractions = filtered
         invalidate()
     }
 
@@ -124,7 +126,7 @@ class ChapterProgressBar @JvmOverloads constructor(
             }
             return
         }
-        skipSpans = segments.mapNotNull { seg ->
+        val nextSpans = segments.mapNotNull { seg ->
             val s = (seg.startSec / durationSec).toFloat().coerceIn(0f, 1f)
             val e = (seg.endSec / durationSec).toFloat().coerceIn(0f, 1f)
             if (e <= s) null else {
@@ -136,6 +138,8 @@ class ChapterProgressBar @JvmOverloads constructor(
                 SegmentSpan(s, e, c)
             }
         }
+        if (nextSpans == skipSpans) return
+        skipSpans = nextSpans
         invalidate()
     }
 

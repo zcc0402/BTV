@@ -115,7 +115,9 @@ class LiveDanmakuClient(
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                if (!closed) parseFrame(bytes.toByteArray())
+                if (!closed && this@LiveDanmakuClient.webSocket === webSocket) {
+                    parseFrame(bytes.toByteArray())
+                }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -170,7 +172,8 @@ class LiveDanmakuClient(
         return buf.array()
     }
 
-    private fun parseFrame(data: ByteArray) {
+    private fun parseFrame(data: ByteArray, depth: Int = 0) {
+        if (depth > 4) return
         var offset = 0
         while (offset + 16 <= data.size) {
             val buf = ByteBuffer.wrap(data, offset, 16)
@@ -184,7 +187,7 @@ class LiveDanmakuClient(
             val bodyLen = packetLen - headerLen
             if (op == 5) {
                 when (protoVer) {
-                    2 -> inflateZlib(data, bodyStart, bodyLen)?.let { parseFrame(it) }
+                    2 -> inflateZlib(data, bodyStart, bodyLen)?.let { parseFrame(it, depth + 1) }
                     0, 1 -> handleCommandJson(String(data, bodyStart, bodyLen, Charsets.UTF_8))
                 }
             }

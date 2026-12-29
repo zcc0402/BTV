@@ -61,8 +61,7 @@ object UpdateProgressDialog {
             requestWindowFeature(Window.FEATURE_NO_TITLE)
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         }
-        activeDialog = dialog
-        activeActivityRef = java.lang.ref.WeakReference(activity)
+        // Assigned after dialog.show() succeeds below to avoid stale references if show() fails
 
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -293,7 +292,7 @@ object UpdateProgressDialog {
         }
 
         fun applyProgress(p: DownloadProgress) {
-            if (!dialog.isShowing) return
+            if (!dialog.isShowing || activity.isFinishing || activity.isDestroyed) return
             renderBarWidth(p.percent)
             percentTv.text = "${p.percent}%"
             statusTv.text = p.statusMessage
@@ -367,8 +366,26 @@ object UpdateProgressDialog {
             dialog.dismiss()
         }
 
+        dialog.setOnKeyListener { _, keyCode, event ->
+            if (event.action != android.view.KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+            when (keyCode) {
+                android.view.KeyEvent.KEYCODE_DPAD_UP -> {
+                    notesScroll.smoothScrollBy(0, -dp(activity, 72))
+                    true
+                }
+                android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    notesScroll.smoothScrollBy(0, dp(activity, 72))
+                    true
+                }
+                else -> false
+            }
+        }
+
         dialog.setContentView(root)
-        runCatching { dialog.show() }
+        val shown = runCatching { dialog.show(); true }.getOrDefault(false)
+        if (!shown || !dialog.isShowing) return
+        activeDialog = dialog
+        activeActivityRef = java.lang.ref.WeakReference(activity)
         TvToast.setOverlayWindow(dialog.window)
         btnPrimary.requestFocus()
     }
