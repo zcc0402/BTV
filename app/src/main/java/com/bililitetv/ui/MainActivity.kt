@@ -32,8 +32,10 @@ import com.bililitetv.util.FeedSnapshotStack
 import com.bililitetv.util.ImageUrlOptimizer
 import com.bililitetv.util.TabBoundaryHelper
 import com.bililitetv.util.UpdateManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -291,6 +293,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             for ((sec, subIdx) in targets.distinct().take(3)) {
+                ensureActive()
                 val key = tabCacheKeyFor(sec, subIdx)
                 val existing = tabCache[key]
                 val now = SystemClock.elapsedRealtime()
@@ -298,7 +301,9 @@ class MainActivity : AppCompatActivity() {
                     prefetchCovers(existing.items, limit = 8)
                     continue
                 }
-                val fetched = runCatching { fetchFirstPageForPrefetch(sec, subIdx) }.getOrNull().orEmpty()
+                val fetched = runCatching { fetchFirstPageForPrefetch(sec, subIdx) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrNull().orEmpty()
                 if (fetched.isNotEmpty()) {
                     withContext(Dispatchers.Main) {
                         if (!isFinishing && !isDestroyed && !tabCache.containsKey(key)) {
@@ -700,8 +705,10 @@ class MainActivity : AppCompatActivity() {
                 submitSubTabsPreservingFocus(DYNAMIC_FILTER_CHIPS + dynamicUps.map { it.second }, initIdx)
                 binding.tvSectionHint.text = "关注动态 · 左侧独立切换 全部 / 视频 / 图文，右侧直选 UP 主"
                 lifecycleScope.launch {
-                    val ups = biliApi.fetchDynamicPortalUps()
-                    if (ups.isNotEmpty() && currentSection == Section.DYNAMIC) {
+                    val ups = runCatching { biliApi.fetchDynamicPortalUps() }
+                        .onFailure { if (it is CancellationException) throw it }
+                        .getOrDefault(emptyList())
+                    if (!isFinishing && !isDestroyed && ups.isNotEmpty() && currentSection == Section.DYNAMIC) {
                         val changed = ups != dynamicUps
                         dynamicUps = ups
                         if (changed) {
@@ -724,8 +731,9 @@ class MainActivity : AppCompatActivity() {
                     liveAreasSynced = true
                     lifecycleScope.launch {
                         val fetched = runCatching { biliApi.fetchLiveAreaTabs() }
+                            .onFailure { if (it is CancellationException) throw it }
                             .getOrDefault(com.bililitetv.network.BiliLiveApi.DEFAULT_AREA_TABS)
-                        if (fetched.isNotEmpty() && currentSection == Section.LIVE) {
+                        if (!isFinishing && !isDestroyed && fetched.isNotEmpty() && currentSection == Section.LIVE) {
                             liveAreaTabs = fetched
                             liveSubIndex = liveSubIndex.coerceIn(0, liveAreaTabs.lastIndex)
                             submitSubTabsPreservingFocus(liveAreaTabs.map { it.name }, liveSubIndex)
@@ -738,9 +746,13 @@ class MainActivity : AppCompatActivity() {
                 refreshLibraryChips()
                 binding.tvSectionHint.text = "历史记录 · 稍后再看（点击队列连播） · 我的关注（点进空间） · 我的收藏夹"
                 lifecycleScope.launch {
-                    val created = runCatching { biliApi.fetchFavFolders() }.getOrDefault(emptyList())
-                    val collected = runCatching { biliApi.fetchCollectedFavFolders() }.getOrDefault(emptyList())
-                    if (currentSection == Section.LIBRARY) {
+                    val created = runCatching { biliApi.fetchFavFolders() }
+                        .onFailure { if (it is CancellationException) throw it }
+                        .getOrDefault(emptyList())
+                    val collected = runCatching { biliApi.fetchCollectedFavFolders() }
+                        .onFailure { if (it is CancellationException) throw it }
+                        .getOrDefault(emptyList())
+                    if (!isFinishing && !isDestroyed && currentSection == Section.LIBRARY) {
                         favFolders = created + collected
                         refreshLibraryChips()
                     }
@@ -753,6 +765,7 @@ class MainActivity : AppCompatActivity() {
             cachedRecommendItems.isNotEmpty()
         ) {
             loadJob?.cancel()
+            loadSeq++
             isLoading = false
             binding.layoutSkeleton.visibility = View.GONE
             binding.layoutLoading.visibility = View.GONE
@@ -798,6 +811,7 @@ class MainActivity : AppCompatActivity() {
         suppressCacheOnNextReload = false
         if (cached != null && cached.items.isNotEmpty()) {
             loadJob?.cancel()
+            loadSeq++
             isLoading = false
             pageIndex = cached.pageIndex
             dynamicOffset = cached.dynamicOffset
@@ -833,6 +847,7 @@ class MainActivity : AppCompatActivity() {
         historyMax = 0L
         historyViewAt = 0L
         loadJob?.cancel()
+        loadSeq++
         isLoading = false
         hasMore = true
         fetchPage(reset = true)
@@ -895,6 +910,7 @@ class MainActivity : AppCompatActivity() {
     private fun fetchPage(reset: Boolean) {
         if (reset && requiresLoginForCurrentView() && !authStorage.isLoggedIn()) {
             loadJob?.cancel()
+            loadSeq++
             isLoading = false
             hasMore = false
             binding.layoutSkeleton.visibility = View.GONE
@@ -1156,12 +1172,18 @@ class MainActivity : AppCompatActivity() {
             when (which) {
                 0 -> handleCardClick(item, forceDetail = true)
                 1 -> lifecycleScope.launch {
-                    val ok = when {
-                        isHistory -> biliApi.deleteHistoryItem(item.aid)
-                        isToView -> biliApi.removeFromToView(item.aid)
-                        activeFavFolder != null -> biliApi.removeVideoFromFavFolder(item.aid, activeFavFolder.id)
-                        else -> biliApi.addToView(item.aid)
+                    val ok = runCatching {
+                        when {
+                            isHistory -> biliApi.deleteHistoryItem(item.aid)
+                            isToView -> biliApi.removeFromToView(item.aid)
+                            activeFavFolder != null -> biliApi.removeVideoFromFavFolder(item.aid, activeFavFolder.id)
+                            else -> biliApi.addToView(item.aid)
+                        }
+                    }.getOrElse { err ->
+                        if (err is CancellationException) throw err
+                        false
                     }
+                    if (isFinishing || isDestroyed) return@launch
                     val msg = when {
                         canDelete && ok -> "已删除该条记录"
                         !canDelete && ok -> "已加入稍后再看"
@@ -1263,32 +1285,38 @@ class MainActivity : AppCompatActivity() {
             isOpeningBangumi = true
             TvToast.show(this, "正在加载剧集…")
             lifecycleScope.launch {
-                runCatching { biliApi.fetchBangumiEpisodes(item.seasonId) }
-                    .onSuccess { eps ->
-                        if (eps.isEmpty()) {
-                            TvToast.show(this@MainActivity, "未找到可播放剧集")
-                        } else {
-                            val first = eps.first()
-                            startActivity(
-                                Intent(this@MainActivity, PlayerActivity::class.java).apply {
-                                    putExtra(PlayerActivity.EXTRA_BVID, first.bvid)
-                                    putExtra(PlayerActivity.EXTRA_AID, first.aid)
-                                    putExtra(PlayerActivity.EXTRA_TITLE, item.title)
-                                    putExtra(PlayerActivity.EXTRA_AUTHOR, "番剧")
-                                    putExtra(PlayerActivity.EXTRA_BVIDS, eps.map { it.bvid }.toTypedArray())
-                                    putExtra(PlayerActivity.EXTRA_AIDS, eps.map { it.aid }.toLongArray())
-                                    putExtra(PlayerActivity.EXTRA_EP_IDS, eps.map { it.epId }.toLongArray())
-                                    putExtra(PlayerActivity.EXTRA_CIDS, eps.map { it.cid }.toLongArray())
-                                    putExtra(PlayerActivity.EXTRA_PART_TITLES, eps.map { it.title }.toTypedArray())
-                                    putExtra(PlayerActivity.EXTRA_PART_INDEX, 0)
-                                }
-                            )
+                try {
+                    runCatching { biliApi.fetchBangumiEpisodes(item.seasonId) }
+                        .onSuccess { eps ->
+                            if (isFinishing || isDestroyed) return@onSuccess
+                            if (eps.isEmpty()) {
+                                TvToast.show(this@MainActivity, "未找到可播放剧集")
+                            } else {
+                                val first = eps.first()
+                                startActivity(
+                                    Intent(this@MainActivity, PlayerActivity::class.java).apply {
+                                        putExtra(PlayerActivity.EXTRA_BVID, first.bvid)
+                                        putExtra(PlayerActivity.EXTRA_AID, first.aid)
+                                        putExtra(PlayerActivity.EXTRA_TITLE, item.title)
+                                        putExtra(PlayerActivity.EXTRA_AUTHOR, "番剧")
+                                        putExtra(PlayerActivity.EXTRA_BVIDS, eps.map { it.bvid }.toTypedArray())
+                                        putExtra(PlayerActivity.EXTRA_AIDS, eps.map { it.aid }.toLongArray())
+                                        putExtra(PlayerActivity.EXTRA_EP_IDS, eps.map { it.epId }.toLongArray())
+                                        putExtra(PlayerActivity.EXTRA_CIDS, eps.map { it.cid }.toLongArray())
+                                        putExtra(PlayerActivity.EXTRA_PART_TITLES, eps.map { it.title }.toTypedArray())
+                                        putExtra(PlayerActivity.EXTRA_PART_INDEX, 0)
+                                    }
+                                )
+                            }
                         }
-                    }
-                    .onFailure { err ->
-                        TvToast.show(this@MainActivity, "加载剧集失败: ${err.message}", 3200L)
-                    }
-                isOpeningBangumi = false
+                        .onFailure { err ->
+                            if (err is CancellationException) throw err
+                            if (isFinishing || isDestroyed) return@onFailure
+                            TvToast.show(this@MainActivity, "加载剧集失败: ${err.message}", 3200L)
+                        }
+                } finally {
+                    isOpeningBangumi = false
+                }
             }
             return
         }
@@ -1398,7 +1426,12 @@ class MainActivity : AppCompatActivity() {
         BiliApp.tvChannelFeed.seed(seedList, 0, shuffleAll = true)
         TvToast.show(this, "正在进入「随心看」无缝换台模式…")
         lifecycleScope.launch {
-            val ready = BiliApp.tvChannelFeed.ensureSeeded(biliApi)
+            val ready = runCatching { BiliApp.tvChannelFeed.ensureSeeded(biliApi) }
+                .getOrElse { err ->
+                    if (err is CancellationException) throw err
+                    false
+                }
+            if (isFinishing || isDestroyed) return@launch
             val first = BiliApp.tvChannelFeed.current()
             if (!ready || first == null) {
                 TvToast.show(this@MainActivity, "获取推荐频道失败，请稍后重试")

@@ -10,6 +10,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -96,11 +98,15 @@ class BiliLiveApi(private val core: BiliApiCore) {
                 }
             }
             for (u in v3Candidates) {
-                val list = runCatching { parseLiveListUrl(u, followedOnly = false) }.getOrDefault(emptyList())
+                ensureActive()
+                val list = runCatching { parseLiveListUrl(u, followedOnly = false) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrDefault(emptyList())
                 if (list.isNotEmpty()) return@withContext list
             }
 
             // Tier 2: WBI-signed second/getList with web_location=444.43
+            ensureActive()
             val signedSecondQuery = runCatching {
                 core.wbiSigner.signParams(
                     mapOf(
@@ -112,20 +118,22 @@ class BiliLiveApi(private val core: BiliApiCore) {
                         "web_location" to "444.43"
                     )
                 )
-            }.getOrNull()
+            }.onFailure { if (it is CancellationException) throw it }.getOrNull()
             if (!signedSecondQuery.isNullOrBlank()) {
+                ensureActive()
                 val list = runCatching {
                     parseLiveListUrl(
                         "https://api.live.bilibili.com/xlive/web-interface/v1/second/getList?$signedSecondQuery",
                         followedOnly = false
                     )
-                }.getOrDefault(emptyList())
+                }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
                 if (list.isNotEmpty()) return@withContext list
             }
 
             // Tier 3 (for 热门直播 / 全部直播 parent_area_id == 0):
             // Try WBI-signed getUserRecommend + Live homepage index/getList + multi-area aggregation
             if (safeAreaId == 0) {
+                ensureActive()
                 val signedRecQuery = runCatching {
                     core.wbiSigner.signParams(
                         mapOf(
@@ -135,19 +143,23 @@ class BiliLiveApi(private val core: BiliApiCore) {
                             "web_location" to "444.43"
                         )
                     )
-                }.getOrNull()
+                }.onFailure { if (it is CancellationException) throw it }.getOrNull()
                 if (!signedRecQuery.isNullOrBlank()) {
+                    ensureActive()
                     val recList = runCatching {
                         parseLiveListUrl(
                             "https://api.live.bilibili.com/xlive/web-interface/v1/second/getUserRecommend?$signedRecQuery",
                             followedOnly = false
                         )
-                    }.getOrDefault(emptyList())
+                    }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
                     if (recList.isNotEmpty()) return@withContext recList
                 }
 
                 if (page == 1) {
-                    val indexList = runCatching { fetchLiveIndexHotRooms() }.getOrDefault(emptyList())
+                    ensureActive()
+                    val indexList = runCatching { fetchLiveIndexHotRooms() }
+                        .onFailure { if (it is CancellationException) throw it }
+                        .getOrDefault(emptyList())
                     if (indexList.isNotEmpty()) {
                         return@withContext if (normalizedSort == "online") {
                             indexList.sortedByDescending { it.viewCount }
@@ -158,17 +170,19 @@ class BiliLiveApi(private val core: BiliApiCore) {
                 }
 
                 // Final guaranteed fallback: concurrently aggregate top live partitions
+                ensureActive()
                 val aggregated = aggregatePopularAreas(page = page, sortByOnline = normalizedSort == "online")
                 if (aggregated.isNotEmpty()) return@withContext aggregated
             } else {
                 // Unsigned fallback for specific area
+                ensureActive()
                 val fallback = runCatching {
                     parseLiveListUrl(
                         "https://api.live.bilibili.com/xlive/web-interface/v1/second/getList" +
                             "?platform=web&parent_area_id=$safeAreaId&area_id=0&page=$page",
                         followedOnly = false
                     )
-                }.getOrDefault(emptyList())
+                }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
                 if (fallback.isNotEmpty()) return@withContext fallback
             }
 
@@ -384,7 +398,10 @@ class BiliLiveApi(private val core: BiliApiCore) {
                     }
                 }
                 if (resolvedUrl.isBlank() && (liveStatus == 1 || liveStatus < 0)) {
-                    val fallback = runCatching { fetchLiveHlsUrl(roomId) }.getOrNull().orEmpty()
+                    ensureActive()
+                    val fallback = runCatching { fetchLiveHlsUrl(roomId) }
+                        .onFailure { if (it is CancellationException) throw it }
+                        .getOrNull().orEmpty()
                     if (fallback.isNotBlank()) {
                         resolvedUrl = fallback
                         allUrls.add(fallback)
@@ -393,6 +410,7 @@ class BiliLiveApi(private val core: BiliApiCore) {
                 collectedLines.addAll(allUrls)
             }
 
+            ensureActive()
             var title = ""
             var uname = ""
             runCatching {

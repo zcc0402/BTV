@@ -50,7 +50,11 @@ class LanLogServer {
             thread(isDaemon = true, name = "LanLogServer") {
                 while (running) {
                     val client = runCatching { ss.accept() }.getOrNull() ?: break
-                    pool.execute { handleClient(client) }
+                    runCatching {
+                        pool.execute { handleClient(client) }
+                    }.onFailure {
+                        runCatching { client.close() }
+                    }
                 }
             }
             "http://$ip:$port/$sessionToken/log"

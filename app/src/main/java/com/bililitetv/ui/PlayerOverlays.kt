@@ -323,6 +323,7 @@ internal fun PlayerActivity.showSeekPreview(targetMs: Long, deltaLabel: String) 
         binding.layoutSeekPreview.translationX = desiredX.coerceIn(marginPx, (rootW - previewW - marginPx).coerceAtLeast(marginPx))
     }
 
+    val reqGen = partSessionGen
     seekPreviewJob?.cancel()
     seekPreviewJob = lifecycleScope.launch {
         delay(60L)
@@ -333,7 +334,7 @@ internal fun PlayerActivity.showSeekPreview(targetMs: Long, deltaLabel: String) 
         } catch (_: Throwable) {
             null
         }
-        if (isFinishing || isDestroyed) return@launch
+        if (reqGen != partSessionGen || isFinishing || isDestroyed) return@launch
         if (bmp != null) {
             binding.ivSeekThumb.visibility = View.VISIBLE
             binding.ivSeekThumb.setImageBitmap(bmp)
@@ -535,7 +536,7 @@ internal fun PlayerActivity.updateUpNextCountdown(exo: ExoPlayer) {
         val nextCover: String
         if (currentPartIndex + 1 < cids.size) {
             nextTitle = partTitles.getOrNull(currentPartIndex + 1).orEmpty().ifBlank { "下一 P (P${currentPartIndex + 2})" }
-            nextCover = currentCoverUrl
+            nextCover = partCovers.getOrNull(currentPartIndex + 1)?.takeIf { it.isNotBlank() } ?: currentCoverUrl
         } else {
             val nextItem = if (isTvChannelMode) {
                 val (win, curIdx) = BiliApp.tvChannelFeed.snapshotWindow()

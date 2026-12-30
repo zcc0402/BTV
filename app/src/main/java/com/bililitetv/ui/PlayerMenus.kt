@@ -246,6 +246,7 @@ internal fun PlayerActivity.showSleepTimerPicker() {
                 sleepEndRealtimeMs = android.os.SystemClock.elapsedRealtime() + mins * 60_000L
                 sleepTimerJob = lifecycleScope.launch {
                     delay(mins * 60_000L)
+                    if (isFinishing || isDestroyed) return@launch
                     sleepMode = 0
                     reportFinalProgress()
                     player?.pause()
@@ -331,7 +332,10 @@ internal fun PlayerActivity.sendDanmakuNow(cid: Long, text: String) {
     if (text.isBlank()) return
     val posMs = player?.currentPosition ?: 0L
     lifecycleScope.launch {
-        val ok = biliApi.sendDanmaku(aid, cid, text, posMs)
+        val ok = runCatching { biliApi.sendDanmaku(aid, cid, text, posMs) }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+            .getOrDefault(false)
+        if (isFinishing || isDestroyed) return@launch
         if (ok) {
             binding.danmakuView.pushLiveDanmaku(
                 DanmakuItem(
@@ -378,8 +382,12 @@ internal fun PlayerActivity.showSubtitlePicker() {
             }
             else -> {
                 val track = tracks[which - 1]
+                val reqSessionGen = partSessionGen
                 lifecycleScope.launch {
-                    val ok = subtitleManager.selectTrack(track)
+                    val ok = runCatching { subtitleManager.selectTrack(track) }
+                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                        .getOrDefault(false)
+                    if (reqSessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
                     updateMenuLabels()
                     showNotice(if (ok) "已切换字幕: ${track.langDoc}" else "字幕加载失败")
                 }

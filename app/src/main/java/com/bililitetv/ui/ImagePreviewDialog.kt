@@ -147,7 +147,8 @@ object ImagePreviewDialog {
         }
 
         fun loadCurrent() {
-            val img = images[currentIndex]
+            val reqIdx = currentIndex
+            val img = images[reqIdx]
             isLongOrZoomed = img.width > 0 && img.height > (img.width * 3.5)
             applyDisplayMode()
             progressBar.visibility = View.VISIBLE
@@ -157,6 +158,7 @@ object ImagePreviewDialog {
                 precision(Precision.INEXACT)
                 listener(
                     onSuccess = { _, result ->
+                        if (!dialog.isShowing || reqIdx != currentIndex) return@listener
                         progressBar.visibility = View.GONE
                         val d = result.drawable
                         if (img.width <= 0 && d.intrinsicWidth > 0 && d.intrinsicHeight > d.intrinsicWidth * 3.5) {
@@ -166,6 +168,7 @@ object ImagePreviewDialog {
                         prefetchNext(currentIndex)
                     },
                     onError = { _, _ ->
+                        if (!dialog.isShowing || reqIdx != currentIndex) return@listener
                         progressBar.visibility = View.GONE
                         showHudBriefly("图片加载失败 (${currentIndex + 1}/${images.size})", autoHide = false)
                     }
@@ -220,7 +223,8 @@ object ImagePreviewDialog {
         }
         val act = context as? android.app.Activity
         if (act != null && (act.isFinishing || act.isDestroyed)) return
-        runCatching { dialog.show() }
+        val shown = runCatching { dialog.show(); true }.getOrDefault(false)
+        if (!shown) return
         TvToast.setOverlayWindow(dialog.window)
         loadCurrent()
     }

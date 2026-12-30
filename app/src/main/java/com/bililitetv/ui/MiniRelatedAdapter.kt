@@ -5,6 +5,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
+import coil.dispose
 import coil.load
 import com.bililitetv.databinding.ItemPlayerRelatedBinding
 import com.bililitetv.model.VideoItem
@@ -84,8 +85,13 @@ class MiniRelatedAdapter(
                     allowRgb565(true)
                 }
             } else {
+                binding.ivMiniCover.dispose()
                 binding.ivMiniCover.setImageDrawable(null)
             }
+            binding.root.animate().cancel()
+            val initScale = if (binding.root.hasFocus()) 1.04f else 1.0f
+            binding.root.scaleX = initScale
+            binding.root.scaleY = initScale
             binding.root.setOnClickListener { onClick(item) }
             binding.root.setOnFocusChangeListener { v, hasFocus ->
                 v.animate().cancel()

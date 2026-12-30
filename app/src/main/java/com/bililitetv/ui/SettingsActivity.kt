@@ -131,6 +131,10 @@ class SettingsActivity : AppCompatActivity() {
             val railIdx = cats.indexOfFirst { it === focused }
             val inLeftRail = railIdx >= 0
             if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && !inLeftRail) {
+                val parentRv = focused?.parent as? RecyclerView
+                if (parentRv != null && parentRv.getChildAdapterPosition(focused) > 0) {
+                    return super.dispatchKeyEvent(event)
+                }
                 cats.getOrElse(activeCategory) { binding.catPlayback }.requestFocus()
                 return true
             }
@@ -664,8 +668,11 @@ class SettingsActivity : AppCompatActivity() {
                             TvToast.show(this@SettingsActivity, "已切换账号: ${acc.uname}")
                             setResult(RESULT_OK)
                             lifecycleScope.launch {
-                                BiliApp.biliApi.refreshUserProfile()
-                                renderCategory(focusFirstRow = true)
+                                runCatching { BiliApp.biliApi.refreshUserProfile() }
+                                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                                if (!isFinishing && !isDestroyed && activeCategory == 3) {
+                                    renderCategory(focusFirstRow = true)
+                                }
                             }
                         }
                         adapter = accAdapter
@@ -908,6 +915,7 @@ class SettingsActivity : AppCompatActivity() {
                     if (f.name != "updates") runCatching { f.deleteRecursively() }
                 }
             }
+            if (isFinishing || isDestroyed) return@launch
             TvToast.show(this@SettingsActivity, "已清理图片与播放缓存")
             refreshCacheLabelAsync()
         }

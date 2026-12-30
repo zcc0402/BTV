@@ -516,7 +516,6 @@ class AuthStorage(context: Context) {
     fun isLoggedIn(): Boolean = sessdata.isNotBlank() && dedeUserId.isNotBlank()
 
     fun clearLogin() {
-        cachedCookieHeader = null
         prefs.edit()
             .remove("sessdata")
             .remove("bili_jct")
@@ -525,6 +524,7 @@ class AuthStorage(context: Context) {
             .remove("user_face")
             .remove("user_is_vip")
             .apply()
+        cachedCookieHeader = null
     }
 
     fun saveAccountToList(account: SavedAccount) {
@@ -564,22 +564,30 @@ class AuthStorage(context: Context) {
     }
 
     fun switchAccount(account: SavedAccount) {
-        sessdata = account.sessdata
-        biliJct = account.biliJct
-        dedeUserId = account.uid
-        userName = account.uname
-        userFace = ""
-        userIsVip = false
+        prefs.edit()
+            .putString("sessdata", account.sessdata)
+            .putString("bili_jct", account.biliJct)
+            .putString("dede_user_id", account.uid)
+            .putString("user_name", account.uname)
+            .putString("user_face", "")
+            .putBoolean("user_is_vip", false)
+            .apply()
+        cachedCookieHeader = null
     }
 
     fun buildCookieHeader(): String {
         cachedCookieHeader?.let { return it }
+        val b3 = buvid3
+        val b4 = buvid4
+        val s = sessdata
+        val jct = biliJct
+        val uid = dedeUserId
         val parts = mutableListOf<String>()
-        if (buvid3.isNotBlank()) parts.add("buvid3=$buvid3")
-        if (buvid4.isNotBlank()) parts.add("buvid4=$buvid4")
-        if (sessdata.isNotBlank()) parts.add("SESSDATA=$sessdata")
-        if (biliJct.isNotBlank()) parts.add("bili_jct=$biliJct")
-        if (dedeUserId.isNotBlank()) parts.add("DedeUserID=$dedeUserId")
+        if (b3.isNotBlank()) parts.add("buvid3=$b3")
+        if (b4.isNotBlank()) parts.add("buvid4=$b4")
+        if (s.isNotBlank()) parts.add("SESSDATA=$s")
+        if (jct.isNotBlank()) parts.add("bili_jct=$jct")
+        if (uid.isNotBlank()) parts.add("DedeUserID=$uid")
         return parts.joinToString("; ").also { cachedCookieHeader = it }
     }
 

@@ -60,6 +60,8 @@ class BiliAuthApi(private val core: BiliApiCore) {
                 if (b3.isNotBlank()) core.authStorage.buvid3 = b3
                 if (b4.isNotBlank()) core.authStorage.buvid4 = b4
             }
+        }.onFailure { err ->
+            if (err is kotlinx.coroutines.CancellationException) throw err
         }
     }
 
@@ -182,7 +184,8 @@ class BiliAuthApi(private val core: BiliApiCore) {
                 else -> "Cookie 状态正常"
             }
             CookieHealthStatus(loggedIn = loggedIn, needsRefresh = needsRefresh, uname = uname, message = msg)
-        }.getOrElse {
+        }.getOrElse { err ->
+            if (err is kotlinx.coroutines.CancellationException) throw err
             CookieHealthStatus(loggedIn = true, needsRefresh = false, uname = core.authStorage.userName, message = "状态检测暂不可用")
         }
     }

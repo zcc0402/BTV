@@ -446,6 +446,12 @@ object UpdateManager {
                 runCatching { it.delete() }
             }
 
+            val cachedApkValid = release.assetSizeBytes > 0L &&
+                apkFile.exists() &&
+                apkFile.length() == release.assetSizeBytes &&
+                runCatching { verifyApkMagicHeader(apkFile) }.isSuccess
+
+            if (!cachedApkValid) {
             val candidates = orderCandidatesWithVerified(release)
             if (candidates.isEmpty()) {
                 return@withContext Result.failure(IllegalStateException("更新包地址无效（仅允许 HTTPS）"))
@@ -531,6 +537,7 @@ object UpdateManager {
                 tmpFile.copyTo(apkFile, overwrite = true)
                 tmpFile.delete()
             }
+            }
 
             withContext(Dispatchers.Main) {
                 onProgress(
@@ -574,7 +581,15 @@ object UpdateManager {
     ): RaceWinner = coroutineScope {
         val winnerClaimed = AtomicBoolean(false)
         val activeCalls = CopyOnWriteArrayList<Call>()
-        val resultChannel = Channel<RaceWinner?>(candidates.size)
+        val resultChannel = Channel<RaceWinner?>(
+            capacity = candidates.size,
+            onUndeliveredElement = { undelivered ->
+                undelivered?.let {
+                    runCatching { it.response.close() }
+                    runCatching { it.call.cancel() }
+                }
+            }
+        )
         val raceStartMs = SystemClock.elapsedRealtime()
 
         val jobs = candidates.map { (label, url) ->
@@ -676,6 +691,13 @@ object UpdateManager {
             }
             jobs.forEach { it.cancel() }
             resultChannel.close()
+            while (true) {
+                val leftover = resultChannel.tryReceive().getOrNull() ?: break
+                if (leftover !== winner) {
+                    runCatching { leftover.response.close() }
+                    runCatching { leftover.call.cancel() }
+                }
+            }
         }
 
         winner ?: throw SocketTimeoutException("所有加速线路均未在规定时间内响应")

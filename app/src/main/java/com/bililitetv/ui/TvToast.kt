@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -31,6 +33,7 @@ object TvToast {
     private val holders = WeakHashMap<android.view.Window, ToastHolder>()
     private val overlayWindowStack = ArrayDeque<java.lang.ref.WeakReference<android.view.Window>>()
     private val genSeq = AtomicLong(0L)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     fun setOverlayWindow(window: android.view.Window?) {
         synchronized(overlayWindowStack) {
@@ -46,11 +49,18 @@ object TvToast {
             overlayWindowStack.removeAll { it.get() == null || (window != null && it.get() === window) }
         }
         if (window != null) {
-            holders.remove(window)?.let { holder ->
-                holder.hideRunnable?.let { holder.pill.removeCallbacks(it) }
-                holder.hideRunnable = null
-                holder.pill.animate().cancel()
-                (holder.pill.parent as? ViewGroup)?.removeView(holder.pill)
+            val cleanup = {
+                holders.remove(window)?.let { holder ->
+                    holder.hideRunnable?.let { holder.pill.removeCallbacks(it) }
+                    holder.hideRunnable = null
+                    holder.pill.animate().cancel()
+                    (holder.pill.parent as? ViewGroup)?.removeView(holder.pill)
+                }
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                cleanup()
+            } else {
+                mainHandler.post { cleanup() }
             }
         }
     }
@@ -74,15 +84,22 @@ object TvToast {
         if (activity.isFinishing || activity.isDestroyed) return
         activity.runOnUiThread {
             if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+            val density = activity.resources.displayMetrics.density
+            fun dp(v: Int): Int = (v * density).toInt()
+            val minOverlayW = dp(420)
+            val minOverlayH = dp(260)
             val targetWindow = synchronized(overlayWindowStack) {
                 overlayWindowStack.removeAll { it.get() == null }
                 overlayWindowStack.asReversed().firstNotNullOfOrNull { ref ->
-                    ref.get()?.takeIf { (it.decorView as? FrameLayout)?.isAttachedToWindow == true }
+                    ref.get()?.takeIf { win ->
+                        val dv = win.decorView as? FrameLayout ?: return@takeIf false
+                        if (!dv.isAttachedToWindow) return@takeIf false
+                        val laidOut = dv.width > 0 && dv.height > 0
+                        !laidOut || (dv.width >= minOverlayW && dv.height >= minOverlayH)
+                    }
                 }
             } ?: activity.window ?: return@runOnUiThread
             val decor = targetWindow.decorView as? FrameLayout ?: return@runOnUiThread
-            val density = activity.resources.displayMetrics.density
-            fun dp(v: Int): Int = (v * density).toInt()
 
             val holder = holders.getOrPut(targetWindow) {
                 val tv = TextView(activity).apply {

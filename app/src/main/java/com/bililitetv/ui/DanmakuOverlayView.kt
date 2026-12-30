@@ -276,6 +276,9 @@ class DanmakuOverlayView @JvmOverloads constructor(
                 val tw = textPaint.measureText(d.item.text)
                 val (bmp, pad, baseline) = renderDanmakuBitmap(d.item.text, d.item.color, tw)
                 d.textWidth = tw
+                if ((d.item.mode == 4 || d.item.mode == 5) && width > 0) {
+                    d.x = (width - tw) / 2f
+                }
                 d.padPx = pad
                 d.baselineOffsetY = baseline
                 d.bitmap = bmp
@@ -321,8 +324,9 @@ class DanmakuOverlayView @JvmOverloads constructor(
         val maxRows = ((height * areaRatio) / lineHeight).toInt().coerceAtLeast(3)
         rebuildRowBusyMaps(maxRows)
         val tw = textPaint.measureText(item.text)
-        val durationSec = 7.5f / speedFactor
-        val candSpeed = (width + tw) / durationSec
+        val isFixed = item.mode == 4 || item.mode == 5
+        val durationSec = if (isFixed) 3.6f / speedFactor.coerceAtMost(1.3f) else 7.5f / speedFactor
+        val candSpeed = if (isFixed) 0f else (width + tw) / durationSec
         val row = pickAvailableRowFast(item.mode, maxRows, candSpeed)
         if (row >= 0) {
             val (bmp, pad, baseline) = renderDanmakuBitmap(item.text, item.color, tw)
@@ -331,7 +335,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
                     item = item,
                     row = row,
                     textWidth = tw,
-                    x = width.toFloat(),
+                    x = if (isFixed) (width - tw) / 2f else width.toFloat(),
                     speedPxPerSec = candSpeed,
                     remainingSec = durationSec,
                     bitmap = bmp,

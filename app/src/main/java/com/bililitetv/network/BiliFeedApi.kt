@@ -192,6 +192,7 @@ class BiliFeedApi(private val core: BiliApiCore) {
                 }
                 if (items.isNotEmpty()) return@withContext items
             } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
                 lastErr = t
             }
         }
@@ -354,6 +355,8 @@ class BiliFeedApi(private val core: BiliApiCore) {
                         if (acc.size >= 16 || curOff.isBlank()) return@repeat
                         val more = runCatching {
                             fetchDynamicVideos(offset = curOff, hostMid = hostMid, filterType = filterType)
+                        }.onFailure { err ->
+                            if (err is kotlinx.coroutines.CancellationException) throw err
                         }.getOrNull() ?: return@repeat
                         acc.addAll(more.items)
                         curOff = more.nextOffset

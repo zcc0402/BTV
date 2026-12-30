@@ -180,11 +180,18 @@ class SpaceActivity : AppCompatActivity() {
         }
 
         lifecycleScope.launch {
-            isFollowing = biliApi.checkFollowing(mid)
+            val following = runCatching { biliApi.checkFollowing(mid) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .getOrDefault(false)
+            if (isFinishing || isDestroyed) return@launch
+            isFollowing = following
             updateFollowButton()
         }
         lifecycleScope.launch {
-            val st = biliApi.fetchUpLiveStatus(mid)
+            val st = runCatching { biliApi.fetchUpLiveStatus(mid) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .getOrDefault(UpLiveStatus(false))
+            if (isFinishing || isDestroyed) return@launch
             liveStatus = st
             if (st.isLive && st.roomId > 0L) {
                 binding.btnUpLive.text = if (st.title.isNotBlank()) "直播中 · ${st.title.take(14)}" else "直播中 · 进入直播间"
@@ -226,6 +233,7 @@ class SpaceActivity : AppCompatActivity() {
         val cached = tabCache[currentCacheKey()]
         if (cached != null && cached.items.isNotEmpty()) {
             spaceLoadJob?.cancel()
+            spaceLoadSeq++
             isLoading = false
             page = cached.page
             dynamicOffset = cached.dynamicOffset

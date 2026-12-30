@@ -38,14 +38,19 @@ object TvDarkModal {
         initialSelectedIndex: Int = 0,
         onSelect: (Int) -> Unit
     ) {
+        if (items.isEmpty()) return
         val dialog = createBaseDialog(context)
-        val root = createContainer(context, title)
+        val root = createContainer(context, title).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
 
-        val targetIdx = initialSelectedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+        val targetIdx = initialSelectedIndex.coerceIn(0, items.lastIndex)
         var targetBtn: Button? = null
         val scroll = ScrollView(context).apply {
+            clipChildren = false
             clipToPadding = false
-            setPadding(dp(context, 4), dp(context, 4), dp(context, 4), dp(context, 4))
+            setPadding(dp(context, 6), dp(context, 4), dp(context, 6), dp(context, 4))
         }
         val listBox = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -84,7 +89,7 @@ object TvDarkModal {
         root.scaleX = 0.96f
         root.scaleY = 0.96f
         dialog.setContentView(root)
-        safeShow(context, dialog)
+        if (!safeShow(context, dialog)) return
         root.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160L).start()
         targetBtn?.let { btn ->
             scroll.post {
@@ -184,15 +189,29 @@ object TvDarkModal {
         edit.requestFocus()
     }
 
-    private fun safeShow(context: Context, dialog: Dialog, onDismiss: (() -> Unit)? = null): Boolean {
-        val act = context as? android.app.Activity
+    private fun resolveActivity(context: Context): android.app.Activity? {
+        var ctx: Context? = context
+        while (ctx is android.content.ContextWrapper) {
+            if (ctx is android.app.Activity) return ctx
+            ctx = ctx.baseContext
+        }
+        return null
+    }
+
+    private fun safeShow(
+        context: Context,
+        dialog: Dialog,
+        onDismiss: (() -> Unit)? = null,
+        registerToastOverlay: Boolean = true
+    ): Boolean {
+        val act = resolveActivity(context)
         if (act != null && (act.isFinishing || act.isDestroyed)) return false
         dialog.setOnDismissListener {
-            TvToast.clearOverlayWindow(dialog.window)
+            if (registerToastOverlay) TvToast.clearOverlayWindow(dialog.window)
             onDismiss?.invoke()
         }
         val shown = runCatching { dialog.show(); true }.getOrDefault(false)
-        if (shown) TvToast.setOverlayWindow(dialog.window)
+        if (shown && registerToastOverlay) TvToast.setOverlayWindow(dialog.window)
         return shown
     }
 
@@ -366,6 +385,7 @@ object TvDarkModal {
         initialSelectedIndex: Int = 0,
         onSelect: (Int) -> Unit
     ) {
+        if (items.isEmpty()) return
         val dialog = createBaseDialog(context)
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -408,7 +428,14 @@ object TvDarkModal {
             clipChildren = false
             clipToPadding = false
         }
-        val targetIdx = initialSelectedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+        val hsv = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            clipChildren = false
+            clipToPadding = false
+            setPadding(dp(context, 4), dp(context, 4), dp(context, 4), dp(context, 4))
+            addView(pillRow)
+        }
+        val targetIdx = initialSelectedIndex.coerceIn(0, items.lastIndex)
         val pillButtons = mutableListOf<Button>()
 
         items.forEachIndexed { idx, label ->
@@ -432,6 +459,10 @@ object TvDarkModal {
                             else android.view.animation.DecelerateInterpolator()
                         )
                         .start()
+                    if (hasFocus && hsv.width > 0) {
+                        val targetScroll = (v.left - hsv.width / 2 + v.width / 2).coerceAtLeast(0)
+                        hsv.smoothScrollTo(targetScroll, 0)
+                    }
                 }
                 setOnClickListener {
                     dialog.dismiss()
@@ -454,13 +485,6 @@ object TvDarkModal {
             btn.nextFocusDownId = btn.id
         }
         val targetBtn = pillButtons.getOrNull(targetIdx)
-        val hsv = HorizontalScrollView(context).apply {
-            isHorizontalScrollBarEnabled = false
-            clipChildren = false
-            clipToPadding = false
-            setPadding(dp(context, 4), dp(context, 4), dp(context, 4), dp(context, 4))
-            addView(pillRow)
-        }
         val maxDockW = (context.resources.displayMetrics.widthPixels - dp(context, 48)).coerceAtLeast(dp(context, 320))
         root.addView(hsv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
@@ -477,8 +501,8 @@ object TvDarkModal {
             params.width = root.measuredWidth.coerceAtMost(maxDockW)
             win.attributes = params
         }
-        safeShow(context, dialog)
-        targetBtn?.requestFocus()
+        if (!safeShow(context, dialog, registerToastOverlay = false)) return
+        targetBtn?.post { targetBtn.requestFocus() }
     }
 
     /**
@@ -595,7 +619,7 @@ object TvDarkModal {
             }
             false
         }
-        safeShow(context, dialog)
+        if (!safeShow(context, dialog, registerToastOverlay = false)) return
         targetBtn?.let { btn ->
             btn.post {
                 btn.requestFocus()
@@ -725,7 +749,7 @@ object TvDarkModal {
             }
             win.attributes = params
         }
-        safeShow(context, dialog, onDismiss)
+        if (!safeShow(context, dialog, onDismiss, registerToastOverlay = false)) return
         buttons.getOrNull(targetIdx)?.post {
             buttons.getOrNull(targetIdx)?.requestFocus()
         }

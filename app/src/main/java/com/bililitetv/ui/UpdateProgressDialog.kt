@@ -324,6 +324,7 @@ object UpdateProgressDialog {
             if (downloadJob?.isActive == true) return@setOnClickListener
             dialog.setCancelable(false)
             btnPrimary.isEnabled = false
+            btnPrimary.isFocusable = false
             btnPrimary.text = "下载中…"
             btnSkip?.visibility = View.GONE
             btnCancel.text = "取消下载"
@@ -340,6 +341,7 @@ object UpdateProgressDialog {
                     }.onFailure { err ->
                         dialog.setCancelable(true)
                         btnPrimary.isEnabled = true
+                        btnPrimary.isFocusable = true
                         btnPrimary.text = "重试下载"
                         btnCancel.text = "关闭"
                         statusTv.text = err.message ?: "下载失败"
@@ -356,8 +358,8 @@ object UpdateProgressDialog {
 
         btnSkip?.setOnClickListener {
             onSkipVersion?.invoke(release.versionName)
-            TvToast.show(activity, "已跳过 v${release.versionName}，后续仍可在设置中手动更新")
             dialog.dismiss()
+            TvToast.show(activity, "已跳过 v${release.versionName}，后续仍可在设置中手动更新")
         }
 
         btnCancel.setOnClickListener {

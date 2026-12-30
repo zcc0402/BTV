@@ -43,6 +43,17 @@ class TvGridLayoutManager(
             View.FOCUS_RIGHT -> {
                 if (trapHorizontalEdges && (col == span - 1 || pos == count - 1)) return focused
             }
+            View.FOCUS_UP -> {
+                if (pos >= span) {
+                    val targetPos = pos - span
+                    val targetView = findViewByPosition(targetPos)
+                    if (targetView != null) {
+                        return targetView
+                    }
+                    scrollToPosition(targetPos)
+                    return focused
+                }
+            }
             View.FOCUS_DOWN -> {
                 val lastRowStart = ((count - 1) / span) * span
                 if (pos >= lastRowStart) {

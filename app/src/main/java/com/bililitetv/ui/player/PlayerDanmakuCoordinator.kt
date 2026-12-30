@@ -7,7 +7,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.CopyOnWriteArraySet
 
 /**
  * Owns segmented danmaku loading, generation-guarded cancellation, background filtering/sorting,
@@ -23,7 +26,8 @@ class PlayerDanmakuCoordinator(
 
     private val loadedSegs = HashSet<Int>()
     private val allLoaded = mutableListOf<DanmakuItem>()
-    private val activeJobs = mutableListOf<Job>()
+    private val activeJobs = CopyOnWriteArraySet<Job>()
+    private val mergeMutex = Mutex()
     private var currentGen: Long = 0L
 
     fun reset(newGen: Long) {
@@ -68,22 +72,25 @@ class PlayerDanmakuCoordinator(
                 )
             }
             if (sessionGen != currentGen || segItems.isEmpty()) return@launch
-            val baseSnapshot = allLoaded.toList()
-            val mergedSorted = withContext(Dispatchers.Default) {
-                val combined = ArrayList<DanmakuItem>(baseSnapshot.size + segItems.size)
-                combined.addAll(baseSnapshot)
-                combined.addAll(segItems)
-                combined.sortBy { it.timeSec }
-                if (combined.size > MAX_LOADED_DANMAKU) {
-                    combined.subList(combined.size - MAX_LOADED_DANMAKU, combined.size).toList()
-                } else {
-                    combined
+            mergeMutex.withLock {
+                if (sessionGen != currentGen) return@withLock
+                val baseSnapshot = allLoaded.toList()
+                val mergedSorted = withContext(Dispatchers.Default) {
+                    val combined = ArrayList<DanmakuItem>(baseSnapshot.size + segItems.size)
+                    combined.addAll(baseSnapshot)
+                    combined.addAll(segItems)
+                    combined.sortBy { it.timeSec }
+                    if (combined.size > MAX_LOADED_DANMAKU) {
+                        combined.subList(combined.size - MAX_LOADED_DANMAKU, combined.size).toList()
+                    } else {
+                        combined
+                    }
                 }
+                if (sessionGen != currentGen) return@withLock
+                allLoaded.clear()
+                allLoaded.addAll(mergedSorted)
+                onApplied(mergedSorted, loadedSegs.size <= 1, currentPosSecProvider())
             }
-            if (sessionGen != currentGen) return@launch
-            allLoaded.clear()
-            allLoaded.addAll(mergedSorted)
-            onApplied(mergedSorted, loadedSegs.size <= 1, currentPosSecProvider())
         }
         activeJobs.add(job)
         job.invokeOnCompletion { activeJobs.remove(job) }

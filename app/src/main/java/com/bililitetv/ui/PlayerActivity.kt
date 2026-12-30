@@ -217,7 +217,11 @@ class PlayerActivity : AppCompatActivity() {
         subtitleManager = SubtitleManager(BiliApp.httpClient)
         danmakuCoordinator = com.bililitetv.ui.player.PlayerDanmakuCoordinator(lifecycleScope, biliApi)
         if (authStorage.danmakuCloudBlockEnabled) {
-            lifecycleScope.launch { cloudDanmakuFilters = biliApi.fetchCloudDanmakuFilters() }
+            lifecycleScope.launch {
+                cloudDanmakuFilters = runCatching { biliApi.fetchCloudDanmakuFilters() }
+                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                    .getOrDefault(emptyList())
+            }
         }
 
         bvid = intent.getStringExtra(EXTRA_BVID).orEmpty()
@@ -664,6 +668,7 @@ class PlayerActivity : AppCompatActivity() {
                 sleepEndRealtimeMs = android.os.SystemClock.elapsedRealtime() + nextMode * 60_000L
                 sleepTimerJob = lifecycleScope.launch {
                     delay(nextMode * 60_000L)
+                    if (isFinishing || isDestroyed) return@launch
                     sleepMode = 0
                     reportFinalProgress()
                     player?.pause()
@@ -846,8 +851,13 @@ class PlayerActivity : AppCompatActivity() {
             }
             com.bililitetv.ui.player.PlayerEndAction.ZAP_CHANNEL -> zapChannel(+1)
             com.bililitetv.ui.player.PlayerEndAction.AUTO_RELATED -> {
+                val endGen = partSessionGen
+                val curBvid = bvid
                 lifecycleScope.launch {
-                    val related = biliApi.fetchRelatedVideos(bvid)
+                    val related = runCatching { biliApi.fetchRelatedVideos(curBvid) }
+                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                        .getOrDefault(emptyList())
+                    if (endGen != partSessionGen || isFinishing || isDestroyed) return@launch
                     val next = related.firstOrNull() ?: return@launch
                     showNotice("自动连播相关推荐：${next.title}")
                     switchToVideoInPlace(next)
@@ -927,7 +937,11 @@ class PlayerActivity : AppCompatActivity() {
         sponsorSegments = emptyList()
         if (authStorage.sponsorBlockEnabled) {
             sponsorLoadJob = lifecycleScope.launch {
-                sponsorSegments = sponsorBlockApi.fetchSkipSegments(bvid)
+                val segs = runCatching { sponsorBlockApi.fetchSkipSegments(resolvedPartBvid) }
+                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                    .getOrDefault(emptyList())
+                if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
+                sponsorSegments = segs
                 val durSec = ((player?.duration ?: 0L) / 1000.0)
                 if (durSec > 1.0) binding.pbCtrlProgress.setSkipSegments(sponsorSegments, durSec)
             }
@@ -968,13 +982,26 @@ class PlayerActivity : AppCompatActivity() {
                         cid = cids.getOrNull(partIdx) ?: d.cid
                     }
                 }
-                videoshotLoadJob = lifecycleScope.launch { videoshotPreviewer.reset(biliApi.fetchVideoshot(bvid)) }
+                videoshotLoadJob = lifecycleScope.launch {
+                    val shot = runCatching { biliApi.fetchVideoshot(partBvid) }
+                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                        .getOrNull()
+                    if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
+                    videoshotPreviewer.reset(shot)
+                }
                 onlineLoadJob = lifecycleScope.launch {
-                    onlineWatchingText = biliApi.fetchOnlineTotal(bvid, cid)
+                    val text = runCatching { biliApi.fetchOnlineTotal(partBvid, cid) }
+                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                        .getOrDefault("")
+                    if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
+                    onlineWatchingText = text
                     updateMenuLabels()
                 }
                 metaLoadJob = lifecycleScope.launch {
-                    val meta = biliApi.fetchPlayerMeta(bvid, cid)
+                    val meta = runCatching { biliApi.fetchPlayerMeta(partBvid, cid) }
+                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                        .getOrNull() ?: return@launch
+                    if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
                     chapters = meta.chapters
                     subtitleManager.reset(meta.subtitles)
                     val preferredSub = subtitleManager.pickPreferredTrack(
@@ -982,8 +1009,10 @@ class PlayerActivity : AppCompatActivity() {
                         videoTitle = binding.tvPlayerTitle.text?.toString().orEmpty()
                     )
                     if (preferredSub != null) {
-                        subtitleManager.selectTrack(preferredSub)
+                        runCatching { subtitleManager.selectTrack(preferredSub) }
+                            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                     }
+                    if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
                     if (resumeSec <= 3 && !isTvChannelMode && meta.lastPlayTimeMs > 5000L &&
                         (meta.lastPlayCid == 0L || meta.lastPlayCid == cid)
                     ) {
@@ -998,7 +1027,10 @@ class PlayerActivity : AppCompatActivity() {
                 }
                 if (upMid <= 0L || (cids.size <= 1 && !isTvChannelMode)) {
                     lifecycleScope.launch {
-                        runCatching { biliApi.fetchVideoDetail(bvid) }.onSuccess { d ->
+                        runCatching { biliApi.fetchVideoDetail(partBvid) }.onFailure {
+                            if (it is kotlinx.coroutines.CancellationException) throw it
+                        }.onSuccess { d ->
+                            if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@onSuccess
                             if (upMid <= 0L) upMid = d.upMid
                             if (aid <= 0L) aid = d.aid
                             if (currentCoverUrl.isBlank() && d.coverUrl.isNotBlank()) currentCoverUrl = d.coverUrl
@@ -1930,22 +1962,6 @@ class PlayerActivity : AppCompatActivity() {
                     focusCtrlQuickBar()
                 }
                 true
-            }
-            KeyEvent.KEYCODE_CHANNEL_UP -> {
-                if (isTvChannelMode) {
-                    zapChannel(+1)
-                    true
-                } else {
-                    super.onKeyDown(keyCode, event)
-                }
-            }
-            KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                if (isTvChannelMode) {
-                    zapChannel(-1)
-                    true
-                } else {
-                    super.onKeyDown(keyCode, event)
-                }
             }
             KeyEvent.KEYCODE_MEDIA_PLAY -> {
                 if (!exo.isPlaying) {

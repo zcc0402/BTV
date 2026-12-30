@@ -31,7 +31,9 @@ import com.bililitetv.model.LiveStreamInfo
 import com.bililitetv.model.PlayerMeta
 import com.bililitetv.model.VideoChapter
 import com.bililitetv.model.SubtitleTrack
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
@@ -161,21 +163,25 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
 
     suspend fun fetchVideoInteractState(aid: Long, upMid: Long): VideoInteractState = withContext(Dispatchers.IO) {
         if (!core.authStorage.isLoggedIn() || aid <= 0L) return@withContext VideoInteractState()
+        ensureActive()
         val liked = runCatching {
             core.httpClient.get("https://api.bilibili.com/x/web-interface/archive/has/like?aid=$aid").use { r ->
                 JSONObject(r.body?.string().orEmpty()).optInt("data", 0) == 1
             }
-        }.getOrDefault(false)
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
+        ensureActive()
         val coins = runCatching {
             core.httpClient.get("https://api.bilibili.com/x/web-interface/archive/coins?aid=$aid").use { r ->
                 JSONObject(r.body?.string().orEmpty()).optJSONObject("data")?.optInt("multiply", 0) ?: 0
             }
-        }.getOrDefault(0)
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(0)
+        ensureActive()
         val favoured = runCatching {
             core.httpClient.get("https://api.bilibili.com/x/v2/fav/video/favoured?aid=$aid").use { r ->
                 JSONObject(r.body?.string().orEmpty()).optJSONObject("data")?.optBoolean("favoured", false) == true
             }
-        }.getOrDefault(false)
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
+        ensureActive()
         val following = if (upMid > 0L) social.checkFollowing(upMid) else false
         VideoInteractState(liked = liked, coins = coins, favoured = favoured, followingUp = following)
     }
@@ -246,6 +252,8 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
             } else {
                 try {
                     "https://api.bilibili.com/x/player/wbi/playurl?${core.wbiSigner.signParams(params)}"
+                } catch (ce: CancellationException) {
+                    throw ce
                 } catch (_: Exception) {
                     "https://api.bilibili.com/x/player/playurl?bvid=$bvid&cid=$cid&qn=$targetQn&fnval=4048&fnver=0&fourk=1"
                 }
@@ -473,9 +481,10 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                     if (!resp.isSuccessful) emptyList()
                     else ProtobufDanmakuParser.parseSegment(resp.body?.bytes() ?: ByteArray(0))
                 }
-            }.getOrDefault(emptyList())
+            }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
 
             if (protoResult.isNotEmpty() || segmentIndex > 1) return@withContext protoResult
+            ensureActive()
             fetchDanmakuXml(cid)
         }
 

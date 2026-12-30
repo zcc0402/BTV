@@ -288,7 +288,8 @@ object ArticleReaderDialog {
         paper.addView(loadingTv)
 
         dialog.setContentView(root)
-        runCatching { dialog.show() }
+        val shown = runCatching { dialog.show(); true }.getOrDefault(false)
+        if (!shown) return
         TvToast.setOverlayWindow(dialog.window)
         scroll.requestFocus()
 

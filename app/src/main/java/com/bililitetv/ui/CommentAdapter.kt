@@ -10,6 +10,7 @@ import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
+import coil.dispose
 import coil.load
 import com.bililitetv.databinding.ItemCommentBinding
 import com.bililitetv.model.CommentItem
@@ -91,6 +92,7 @@ class CommentAdapter(
                 allowRgb565(true)
             }
         } else {
+            holder.binding.ivCommentAvatar.dispose()
             holder.binding.ivCommentAvatar.setImageDrawable(null)
             holder.binding.ivCommentAvatar.visibility = View.GONE
         }
@@ -170,6 +172,8 @@ class CommentAdapter(
             }
             holder.binding.layoutCommentImages.setOnClickListener { onImageClick(item) }
         } else {
+            holder.binding.ivCommentThumb.dispose()
+            holder.binding.ivCommentThumb.setImageDrawable(null)
             holder.binding.layoutCommentImages.visibility = View.GONE
             holder.binding.layoutCommentImages.setOnClickListener(null)
         }

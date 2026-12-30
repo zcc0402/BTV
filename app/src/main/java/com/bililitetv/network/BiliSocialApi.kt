@@ -31,7 +31,9 @@ import com.bililitetv.model.LiveStreamInfo
 import com.bililitetv.model.PlayerMeta
 import com.bililitetv.model.VideoChapter
 import com.bililitetv.model.SubtitleTrack
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
@@ -108,6 +110,8 @@ class BiliSocialApi(private val core: BiliApiCore) {
                 }
                 val url = try {
                     "https://api.bilibili.com/x/v2/reply/wbi/main?${core.wbiSigner.signParams(params)}"
+                } catch (ce: CancellationException) {
+                    throw ce
                 } catch (_: Exception) {
                     "https://api.bilibili.com/x/v2/reply/main?oid=$aid&type=1&mode=$sortMode&next=$nextCursor"
                 }
@@ -148,12 +152,13 @@ class BiliSocialApi(private val core: BiliApiCore) {
                         isEnd = cursor?.optBoolean("is_end", out.isEmpty()) ?: out.isEmpty()
                     )
                 }
-            }.getOrNull()
+            }.onFailure { if (it is CancellationException) throw it }.getOrNull()
 
             if (wbiResult != null && (wbiResult.items.isNotEmpty() || nextCursor > 0)) {
                 return@withContext wbiResult
             }
 
+            ensureActive()
             // Fallback to classic /x/v2/reply endpoint when WBI reply API returns code!=0 or empty page 0
             runCatching {
                 val pn = nextCursor + 1
@@ -196,6 +201,7 @@ class BiliSocialApi(private val core: BiliApiCore) {
                     CommentPageResult(items = out, nextCursor = pn, isEnd = isEnd)
                 }
             }.getOrElse { err ->
+                if (err is CancellationException) throw err
                 com.bililitetv.util.CrashLogger.logError("COMMENT", "fetchCommentsPage failed aid=$aid", err)
                 wbiResult ?: CommentPageResult(emptyList(), nextCursor, true)
             }
@@ -520,6 +526,7 @@ class BiliSocialApi(private val core: BiliApiCore) {
                 }
             }
 
+            ensureActive()
             val blocks = mutableListOf<ArticleBlock>()
             // 0) Try official Web Opus JSON API first (resilient to HTML layout changes)
             runCatching {
@@ -570,6 +577,7 @@ class BiliSocialApi(private val core: BiliApiCore) {
                 }
             }
 
+            ensureActive()
             if (blocks.isEmpty()) core.httpClient.get("https://www.bilibili.com/read/cv$cleanId").use { htmlResp ->
                 val html = htmlResp.body?.string().orEmpty()
                 // 1) Try modern Opus __INITIAL_STATE__ JSON using string-aware balanced brace scanner

@@ -368,7 +368,12 @@ class DetailActivity : AppCompatActivity() {
                         relatedSeenBvids.clear()
                         relatedSeenBvids.add(d.bvid)
                         relatedHasMore = true
-                        val firstBatch = biliApi.fetchRelatedVideos(d.bvid).filter { relatedSeenBvids.add(it.bvid) }
+                        val firstBatch = runCatching {
+                            biliApi.fetchRelatedVideos(d.bvid)
+                        }.onFailure { err ->
+                            if (err is kotlinx.coroutines.CancellationException) throw err
+                        }.getOrDefault(emptyList()).filter { relatedSeenBvids.add(it.bvid) }
+                        if (isFinishing || isDestroyed) return@launch
                         lastRelatedSeedBvid = firstBatch.lastOrNull()?.bvid.orEmpty()
                         relatedAdapter.submitNewList(firstBatch)
                         prefetchRelatedCovers(firstBatch)
@@ -391,6 +396,7 @@ class DetailActivity : AppCompatActivity() {
                     loadCommentsPage(d.aid, reset = true)
                 }
                 .onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
                     binding.tvDetailDesc.text = "详情加载失败：${err.message ?: "网络波动"}"
                     if (!isFinishing && !isDestroyed) {
                         TvDarkModal.showMessage(
@@ -546,18 +552,25 @@ class DetailActivity : AppCompatActivity() {
         isLoadingRelated = true
         val seed = lastRelatedSeedBvid
         lifecycleScope.launch {
-            runCatching { biliApi.fetchRelatedVideos(seed) }
-                .onSuccess { fetched ->
-                    val more = fetched.filter { relatedSeenBvids.add(it.bvid) }
-                    if (more.isEmpty()) {
-                        relatedHasMore = false
-                    } else {
-                        lastRelatedSeedBvid = more.last().bvid
-                        relatedAdapter.appendItems(more)
-                        prefetchRelatedCovers(more)
+            try {
+                runCatching { biliApi.fetchRelatedVideos(seed) }
+                    .onSuccess { fetched ->
+                        if (isFinishing || isDestroyed) return@onSuccess
+                        val more = fetched.filter { relatedSeenBvids.add(it.bvid) }
+                        if (more.isEmpty()) {
+                            relatedHasMore = false
+                        } else {
+                            lastRelatedSeedBvid = more.last().bvid
+                            relatedAdapter.appendItems(more)
+                            prefetchRelatedCovers(more)
+                        }
                     }
-                }
-            isLoadingRelated = false
+                    .onFailure { err ->
+                        if (err is kotlinx.coroutines.CancellationException) throw err
+                    }
+            } finally {
+                isLoadingRelated = false
+            }
         }
     }
 
@@ -644,6 +657,7 @@ class DetailActivity : AppCompatActivity() {
         var modalCursor = 0
         var modalEnd = false
         var modalLoading = false
+        var modalSeq = 0L
         var modalJob: kotlinx.coroutines.Job? = null
         lateinit var modalAdapter: CommentAdapter
 
@@ -677,25 +691,31 @@ class DetailActivity : AppCompatActivity() {
             updateModalEmpty()
             val reqCursor = modalCursor
             val reqSort = commentSortMode
+            val mySeq = ++modalSeq
             modalJob = lifecycleScope.launch {
-                runCatching { biliApi.fetchCommentsPage(aid, reqCursor, sortMode = reqSort) }
-                    .onSuccess { res ->
-                        if (isFinishing || isDestroyed || !dialog.isShowing) return@onSuccess
-                        modalCursor = res.nextCursor
-                        modalEnd = res.isEnd
-                        if (reset) modalAdapter.submit(res.items) else modalAdapter.append(res.items)
-                        if (reset) {
-                            commentCursor = res.nextCursor
-                            commentsEnd = res.isEnd
-                            commentAdapter.submit(res.items)
-                            updateCommentsPaneVisibility()
+                try {
+                    runCatching { biliApi.fetchCommentsPage(aid, reqCursor, sortMode = reqSort) }
+                        .onSuccess { res ->
+                            if (mySeq != modalSeq || isFinishing || isDestroyed || !dialog.isShowing) return@onSuccess
+                            modalCursor = res.nextCursor
+                            modalEnd = res.isEnd
+                            if (reset) modalAdapter.submit(res.items) else modalAdapter.append(res.items)
+                            if (reset) {
+                                commentCursor = res.nextCursor
+                                commentsEnd = res.isEnd
+                                commentAdapter.submit(res.items)
+                                updateCommentsPaneVisibility()
+                            }
                         }
+                        .onFailure { err ->
+                            if (err is kotlinx.coroutines.CancellationException) throw err
+                        }
+                } finally {
+                    if (mySeq == modalSeq) {
+                        modalLoading = false
                     }
-                    .onFailure { err ->
-                        if (err is kotlinx.coroutines.CancellationException) throw err
-                    }
-                if (isFinishing || isDestroyed || !dialog.isShowing) return@launch
-                modalLoading = false
+                }
+                if (mySeq != modalSeq || isFinishing || isDestroyed || !dialog.isShowing) return@launch
                 updateModalEmpty()
                 if (reset && modalAdapter.itemCount > 0) {
                     rv.post {
@@ -750,7 +770,8 @@ class DetailActivity : AppCompatActivity() {
             params.x = dp(18)
             win.attributes = params
         }
-        runCatching { dialog.show() }
+        val shown = runCatching { dialog.show(); true }.getOrDefault(false)
+        if (!shown) return
         TvToast.setOverlayWindow(dialog.window)
 
         val cached = commentAdapter.currentItems()
@@ -772,6 +793,7 @@ class DetailActivity : AppCompatActivity() {
         lifecycleScope.launch {
             runCatching { biliApi.fetchFavFolders(rid = aid) }
                 .onSuccess { folders ->
+                    if (isFinishing || isDestroyed) return@onSuccess
                     if (folders.isEmpty()) {
                         TvToast.show(this@DetailActivity, "未找到收藏夹")
                         return@onSuccess
@@ -813,8 +835,11 @@ class DetailActivity : AppCompatActivity() {
                         }
                     }
                 }
-                .onFailure {
-                    TvToast.show(this@DetailActivity, it.message ?: "请先登录")
+                .onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
+                    if (!isFinishing && !isDestroyed) {
+                        TvToast.show(this@DetailActivity, err.message ?: "请先登录")
+                    }
                 }
         }
     }

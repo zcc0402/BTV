@@ -168,7 +168,7 @@ class LivePlayerActivity : AppCompatActivity() {
                     liveRetryJob?.cancel()
                     liveRetryJob = lifecycleScope.launch {
                         delay(delayMs)
-                        if (roomId == errorRoomId) {
+                        if (!isFinishing && !isDestroyed && roomId == errorRoomId) {
                             loadLiveStream(currentLiveQn)
                         }
                     }
@@ -197,7 +197,11 @@ class LivePlayerActivity : AppCompatActivity() {
         binding.liveDanmakuView.isDanmakuVisible = authStorage.danmakuEnabled
 
         if (authStorage.danmakuCloudBlockEnabled) {
-            lifecycleScope.launch { cloudFilters = biliApi.fetchCloudDanmakuFilters() }
+            lifecycleScope.launch {
+                cloudFilters = runCatching { biliApi.fetchCloudDanmakuFilters() }
+                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                    .getOrDefault(emptyList())
+            }
         }
         startLiveDanmaku(authStorage.dedeUserId.toLongOrNull() ?: 0L)
         loadLiveStream(currentLiveQn)
@@ -253,7 +257,9 @@ class LivePlayerActivity : AppCompatActivity() {
             }
         }
         liveDanmuConnectJob = lifecycleScope.launch {
-            val info = biliApi.fetchLiveDanmuInfo(targetRoomId) ?: return@launch
+            val info = runCatching { biliApi.fetchLiveDanmuInfo(targetRoomId) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .getOrNull() ?: return@launch
             if (!isActive || isFinishing || isDestroyed || targetRoomId != roomId) return@launch
             liveDanmakuClient = LiveDanmakuClient(BiliApp.httpClient.okHttpClient) { dm ->
                 if (targetRoomId != roomId) return@LiveDanmakuClient
@@ -289,8 +295,10 @@ class LivePlayerActivity : AppCompatActivity() {
                         anchorUid = info.uid
                         val checkUid = info.uid
                         lifecycleScope.launch {
-                            val following = biliApi.checkFollowing(checkUid)
-                            if (targetRoomId == roomId) isFollowingAnchor = following
+                            val following = runCatching { biliApi.checkFollowing(checkUid) }
+                                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                                .getOrDefault(false)
+                            if (!isFinishing && !isDestroyed && targetRoomId == roomId) isFollowingAnchor = following
                         }
                     }
                     if (info.uname.isNotBlank()) anchorName = info.uname
@@ -361,7 +369,9 @@ class LivePlayerActivity : AppCompatActivity() {
         }
         player?.setMediaSource(source)
         player?.prepare()
-        player?.playWhenReady = true
+        val canPlayNow = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+        if (!canPlayNow) wasLivePlayingBeforeStop = true
+        player?.playWhenReady = canPlayNow
     }
 
     private fun showLiveLinePicker() {
@@ -414,9 +424,9 @@ class LivePlayerActivity : AppCompatActivity() {
     private fun dpLive(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun liveResizeLabel(): String = when (liveResizeMode) {
-        1 -> "铺满全屏"
-        2 -> "原始比例"
-        else -> "自适应"
+        1 -> "铺满裁切"
+        2 -> "拉伸填充"
+        else -> "原始比例"
     }
 
     private fun applyLiveResizeDelta(delta: Int) {
@@ -811,9 +821,11 @@ class LivePlayerActivity : AppCompatActivity() {
         }
         if (!isFinishing && !isDestroyed) {
             dialog.setOnDismissListener { TvToast.clearOverlayWindow(dialog.window) }
-            runCatching { dialog.show() }
-            TvToast.setOverlayWindow(dialog.window)
-            firstFocusRow?.post { firstFocusRow?.requestFocus() }
+            val shown = runCatching { dialog.show(); true }.getOrDefault(false)
+            if (shown) {
+                TvToast.setOverlayWindow(dialog.window)
+                firstFocusRow?.post { firstFocusRow?.requestFocus() }
+            }
         }
     }
 

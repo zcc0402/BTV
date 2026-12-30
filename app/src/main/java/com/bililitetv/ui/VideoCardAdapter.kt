@@ -10,6 +10,7 @@ import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
+import coil.dispose
 import coil.load
 import coil.request.CachePolicy
 import com.bililitetv.databinding.ItemVideoCardBinding
@@ -291,6 +292,7 @@ class VideoCardAdapter(
             binding.tvAvatarLetter.background = fallbackCircleDrawable
             binding.tvAvatarLetter.visibility = View.VISIBLE
 
+            binding.ivAvatar.dispose()
             binding.ivAvatar.setImageDrawable(null)
             if (item.avatarUrl.isNotBlank()) {
                 binding.ivAvatar.visibility = View.VISIBLE

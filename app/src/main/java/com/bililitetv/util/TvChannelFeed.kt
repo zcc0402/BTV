@@ -119,23 +119,26 @@ class TvChannelFeed {
 
     suspend fun ensureSeeded(biliApi: BiliApi): Boolean = withContext(Dispatchers.IO) {
         if (current() != null) return@withContext true
-        val (idx, idx1h) = BiliApp.recommendEngine.nextFreshPair()
-        val fresh = try {
-            BiliApp.recommendEngine.filterFresh(
-                biliApi.fetchWebRecommendations(
-                    freshIdx = idx,
-                    freshIdx1h = idx1h,
-                    fetchRow = BiliApp.recommendEngine.nextFetchRow(reset = true),
-                    lastShowlist = BiliApp.recommendEngine.buildLastShowlistParam()
+        fetchMutex.withLock {
+            if (current() != null) return@withLock true
+            val (idx, idx1h) = BiliApp.recommendEngine.nextFreshPair()
+            val fresh = try {
+                BiliApp.recommendEngine.filterFresh(
+                    biliApi.fetchWebRecommendations(
+                        freshIdx = idx,
+                        freshIdx1h = idx1h,
+                        fetchRow = BiliApp.recommendEngine.nextFetchRow(reset = true),
+                        lastShowlist = BiliApp.recommendEngine.buildLastShowlistParam()
+                    )
                 )
-            )
-        } catch (ce: kotlinx.coroutines.CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            emptyList()
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            seed(fresh, 0)
+            current() != null
         }
-        seed(fresh, 0)
-        current() != null
     }
 
     suspend fun ensureBufferAndPrefetch(biliApi: BiliApi, preferredQn: Int) = withContext(Dispatchers.IO) {
