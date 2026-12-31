@@ -416,7 +416,9 @@ internal fun PlayerActivity.showChapterPicker() {
 internal suspend fun PlayerActivity.ensureAid(): Long {
     if (aid > 0L) return aid
     if (bvid.isBlank()) return 0L
-    val detail = runCatching { biliApi.fetchVideoDetail(bvid) }.getOrNull() ?: return 0L
+    val detail = runCatching { biliApi.fetchVideoDetail(bvid) }
+        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+        .getOrNull() ?: return 0L
     if (detail.aid > 0L) aid = detail.aid
     if (upMid <= 0L && detail.upMid > 0L) upMid = detail.upMid
     return aid
@@ -426,10 +428,13 @@ internal fun PlayerActivity.showInteractModal() {
     setQuickMenuVisible(false)
     showNotice("正在读取互动状态…")
     val reqSessionGen = partSessionGen
-    lifecycleScope.launch {
+    interactModalJob?.cancel()
+    interactModalJob = lifecycleScope.launch {
         val targetAid = ensureAid()
         val st = if (targetAid > 0L) {
-            runCatching { biliApi.fetchVideoInteractState(targetAid, upMid) }.getOrDefault(com.bililitetv.model.VideoInteractState())
+            runCatching { biliApi.fetchVideoInteractState(targetAid, upMid) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .getOrDefault(com.bililitetv.model.VideoInteractState())
         } else {
             com.bililitetv.model.VideoInteractState()
         }
@@ -453,24 +458,40 @@ internal fun PlayerActivity.showInteractModal() {
             when (which) {
                 0 -> lifecycleScope.launch {
                     val nextLike = !st.liked
-                    val ok = targetAid > 0L && biliApi.likeVideo(targetAid, like = nextLike)
-                    showNotice(
-                        when {
-                            !ok -> "操作失败或未登录"
-                            nextLike -> "点赞成功"
-                            else -> "已取消点赞"
-                        }
-                    )
+                    val ok = targetAid > 0L && runCatching { biliApi.likeVideo(targetAid, like = nextLike) }
+                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                        .getOrDefault(false)
+                    if (!isFinishing && !isDestroyed) {
+                        showNotice(
+                            when {
+                                !ok -> "操作失败或未登录"
+                                nextLike -> "点赞成功"
+                                else -> "已取消点赞"
+                            }
+                        )
+                    }
                 }
                 1 -> lifecycleScope.launch {
-                    showNotice(if (targetAid > 0L && biliApi.coinVideo(targetAid, 1)) "投币成功" else "投币失败或已投满")
+                    val ok = targetAid > 0L && runCatching { biliApi.coinVideo(targetAid, 1) }
+                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                        .getOrDefault(false)
+                    if (!isFinishing && !isDestroyed) {
+                        showNotice(if (ok) "投币成功" else "投币失败或已投满")
+                    }
                 }
                 2 -> lifecycleScope.launch {
-                    showNotice(if (targetAid > 0L && biliApi.tripleVideo(targetAid)) "一键三连成功！" else "三连失败或未登录")
+                    val ok = targetAid > 0L && runCatching { biliApi.tripleVideo(targetAid) }
+                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                        .getOrDefault(false)
+                    if (!isFinishing && !isDestroyed) {
+                        showNotice(if (ok) "一键三连成功！" else "三连失败或未登录")
+                    }
                 }
                 3 -> lifecycleScope.launch {
-                    val folders = runCatching { biliApi.fetchFavFolders(rid = targetAid) }.getOrDefault(emptyList())
-                    if (isFinishing || isDestroyed) return@launch
+                    val folders = runCatching { biliApi.fetchFavFolders(rid = targetAid) }
+                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                        .getOrDefault(emptyList())
+                    if (reqSessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
                     if (targetAid <= 0L || folders.isEmpty()) {
                         showNotice("请先登录或创建收藏夹")
                     } else {
@@ -486,50 +507,64 @@ internal fun PlayerActivity.showInteractModal() {
                             val folder = folders[idx]
                             val removing = folder.containsVideo
                             lifecycleScope.launch {
-                                val ok = if (removing) {
-                                    biliApi.removeVideoFromFavFolder(targetAid, folder.id)
-                                } else {
-                                    biliApi.addVideoToFavFolder(targetAid, folder.id)
-                                }
-                                showNotice(
-                                    when {
-                                        !ok -> "操作失败，请稍后重试"
-                                        removing -> "已从「${folder.title}」取消收藏"
-                                        else -> "已收藏到「${folder.title}」"
+                                val ok = runCatching {
+                                    if (removing) {
+                                        biliApi.removeVideoFromFavFolder(targetAid, folder.id)
+                                    } else {
+                                        biliApi.addVideoToFavFolder(targetAid, folder.id)
                                     }
-                                )
+                                }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                                    .getOrDefault(false)
+                                if (!isFinishing && !isDestroyed) {
+                                    showNotice(
+                                        when {
+                                            !ok -> "操作失败，请稍后重试"
+                                            removing -> "已从「${folder.title}」取消收藏"
+                                            else -> "已收藏到「${folder.title}」"
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
                 }
                 4 -> lifecycleScope.launch {
                     val nextInToView = !st.inToView
-                    val ok = targetAid > 0L && if (nextInToView) {
-                        biliApi.addToView(targetAid)
-                    } else {
-                        biliApi.removeFromToView(targetAid)
-                    }
-                    showNotice(
-                        when {
-                            !ok -> "操作失败或未登录"
-                            nextInToView -> "已加入稍后再看"
-                            else -> "已移出稍后再看"
+                    val ok = targetAid > 0L && runCatching {
+                        if (nextInToView) {
+                            biliApi.addToView(targetAid)
+                        } else {
+                            biliApi.removeFromToView(targetAid)
                         }
-                    )
+                    }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                        .getOrDefault(false)
+                    if (!isFinishing && !isDestroyed) {
+                        showNotice(
+                            when {
+                                !ok -> "操作失败或未登录"
+                                nextInToView -> "已加入稍后再看"
+                                else -> "已移出稍后再看"
+                            }
+                        )
+                    }
                 }
                 5 -> lifecycleScope.launch {
                     if (upMid <= 0L) {
                         showNotice("未获取到 UP 主信息")
                     } else {
                         val nextFollow = !st.followingUp
-                        val ok = biliApi.modifyFollow(upMid, nextFollow)
-                        showNotice(
-                            when {
-                                !ok -> "操作失败或未登录"
-                                nextFollow -> "已关注 $authorName"
-                                else -> "已取消关注 $authorName"
-                            }
-                        )
+                        val ok = runCatching { biliApi.modifyFollow(upMid, nextFollow) }
+                            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                            .getOrDefault(false)
+                        if (!isFinishing && !isDestroyed) {
+                            showNotice(
+                                when {
+                                    !ok -> "操作失败或未登录"
+                                    nextFollow -> "已关注 $authorName"
+                                    else -> "已取消关注 $authorName"
+                                }
+                            )
+                        }
                     }
                 }
                 6 -> {

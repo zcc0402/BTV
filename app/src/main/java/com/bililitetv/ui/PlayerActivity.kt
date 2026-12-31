@@ -145,6 +145,8 @@ class PlayerActivity : AppCompatActivity() {
     internal var videoshotLoadJob: Job? = null
     internal var sponsorLoadJob: Job? = null
     internal var relatedLoadJob: Job? = null
+    internal var upVideosLoadJob: Job? = null
+    internal var interactModalJob: Job? = null
     internal lateinit var danmakuCoordinator: com.bililitetv.ui.player.PlayerDanmakuCoordinator
     internal var commentsLoadJob: Job? = null
     internal var hasRefreshedExpiredStream = false
@@ -331,8 +333,12 @@ class PlayerActivity : AppCompatActivity() {
             }
             if (mode == 2 && upMid > 0L && (upMoreVideosMid != upMid || upMoreVideos.isEmpty())) {
                 val targetMid = upMid
-                lifecycleScope.launch {
-                    val list = runCatching { biliApi.fetchUpSpaceVideos(targetMid, page = 1) }.getOrDefault(emptyList())
+                upVideosLoadJob?.cancel()
+                upVideosLoadJob = lifecycleScope.launch {
+                    val list = runCatching { biliApi.fetchUpSpaceVideos(targetMid, page = 1) }
+                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                        .getOrDefault(emptyList())
+                    if (isFinishing || isDestroyed) return@launch
                     if (upMid == targetMid) {
                         upMoreVideosMid = targetMid
                         upMoreVideos = list.filter { it.bvid != bvid }
@@ -888,6 +894,8 @@ class PlayerActivity : AppCompatActivity() {
         videoshotLoadJob?.cancel()
         sponsorLoadJob?.cancel()
         relatedLoadJob?.cancel()
+        upVideosLoadJob?.cancel()
+        interactModalJob?.cancel()
         danmakuCoordinator.reset(sessionGen)
         latestDanmakuItems = emptyList()
         binding.danmakuView.setDanmakuList(emptyList())
@@ -918,8 +926,10 @@ class PlayerActivity : AppCompatActivity() {
         bvid = resolvedPartBvid
         aids.getOrNull(partIdx)?.takeIf { it > 0L }?.let { aid = it }
         relatedLoadJob = lifecycleScope.launch {
-            val rel = runCatching { biliApi.fetchRelatedVideos(resolvedPartBvid) }.getOrDefault(emptyList())
-            if (sessionGen != partSessionGen) return@launch
+            val rel = runCatching { biliApi.fetchRelatedVideos(resolvedPartBvid) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .getOrDefault(emptyList())
+            if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
             playerRelatedSeenBvids.clear()
             playerRelatedSeenBvids.add(resolvedPartBvid)
             playerRelatedHasMore = true
@@ -2492,8 +2502,9 @@ class PlayerActivity : AppCompatActivity() {
         lifecycleScope.launch {
             try {
                 runCatching { biliApi.fetchRelatedVideos(seed) }
+                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                     .onSuccess { fetched ->
-                        if (reqGen != partSessionGen) return@onSuccess
+                        if (reqGen != partSessionGen || isFinishing || isDestroyed) return@onSuccess
                         val more = fetched.filter { playerRelatedSeenBvids.add(it.bvid) }
                         if (more.isEmpty()) {
                             playerRelatedHasMore = false
