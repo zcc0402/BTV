@@ -600,4 +600,11 @@ class BtvCoreUnitTest {
         val notBvid = com.bililitetv.util.BiliPushLinkParser.parse("prefixBV1xx411c7mDsuffix")
         assertEquals(com.bililitetv.util.BiliPushLinkParser.PushTarget.SearchQuery("prefixBV1xx411c7mDsuffix"), notBvid)
     }
+
+    @Test
+    fun unescapeHtml_preservesDoubleEscapedEntitiesAndDecodesEmoji() {
+        assertEquals("&lt;tag&gt; &amp; &#39;", BiliHtmlParser.unescapeHtml("&amp;lt;tag&amp;gt; &amp;amp; &amp;#39;"))
+        assertEquals("\uD83D\uDE02 \uD83D\uDE02", BiliHtmlParser.unescapeHtml("&#128514; &#x1F602;"))
+        assertEquals("&#99999999;", BiliHtmlParser.unescapeHtml("&#99999999;"))
+    }
 }

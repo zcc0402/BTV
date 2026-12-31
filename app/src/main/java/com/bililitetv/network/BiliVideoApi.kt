@@ -613,9 +613,9 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
 
     suspend fun fetchPlayerMeta(bvid: String, cid: Long): PlayerMeta = withContext(Dispatchers.IO) {
         if (bvid.isBlank() || cid <= 0L) return@withContext PlayerMeta(emptyList(), emptyList())
-        val query = core.wbiSigner.signParams(mapOf("bvid" to bvid, "cid" to cid.toString()))
-        val url = "https://api.bilibili.com/x/player/wbi/v2?$query"
         runCatching {
+            val query = core.wbiSigner.signParams(mapOf("bvid" to bvid, "cid" to cid.toString()))
+            val url = "https://api.bilibili.com/x/player/wbi/v2?$query"
             core.httpClient.get(url).use { resp ->
                 if (!resp.isSuccessful) return@use PlayerMeta(emptyList(), emptyList())
                 val data = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")

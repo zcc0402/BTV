@@ -97,7 +97,9 @@ class BiliApi(
     suspend fun likeVideo(aid: Long, like: Boolean = true): Boolean = video.likeVideo(aid, like)
     suspend fun fetchVideoInteractState(aid: Long, upMid: Long): VideoInteractState {
         val base = video.fetchVideoInteractState(aid, upMid)
-        val inToView = runCatching { feed.isInToView(aid) }.getOrDefault(false)
+        val inToView = runCatching { feed.isInToView(aid) }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+            .getOrDefault(false)
         return base.copy(inToView = inToView)
     }
     suspend fun coinVideo(aid: Long, multiply: Int = 1): Boolean = video.coinVideo(aid, multiply)

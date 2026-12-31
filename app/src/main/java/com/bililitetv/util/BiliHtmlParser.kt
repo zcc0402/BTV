@@ -38,21 +38,25 @@ object BiliHtmlParser {
         return null
     }
 
+    private val DEC_ENTITY_REGEX = Regex("&#(\\d+);")
+    private val HEX_ENTITY_REGEX = Regex("&#x([0-9a-fA-F]+);")
+
     fun unescapeHtml(raw: String): String {
         var s = raw
             .replace("&nbsp;", " ")
-            .replace("&amp;", "&")
             .replace("&lt;", "<")
             .replace("&gt;", ">")
             .replace("&quot;", "\"")
             .replace("&#39;", "'")
             .replace("&apos;", "'")
-        s = Regex("&#(\\d+);").replace(s) { m ->
-            m.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: m.value
+        s = DEC_ENTITY_REGEX.replace(s) { m ->
+            val cp = m.groupValues[1].toIntOrNull()
+            if (cp != null && cp > 0 && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else m.value
         }
-        s = Regex("&#x([0-9a-fA-F]+);").replace(s) { m ->
-            m.groupValues[1].toIntOrNull(16)?.toChar()?.toString() ?: m.value
+        s = HEX_ENTITY_REGEX.replace(s) { m ->
+            val cp = m.groupValues[1].toIntOrNull(16)
+            if (cp != null && cp > 0 && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else m.value
         }
-        return s
+        return s.replace("&amp;", "&")
     }
 }

@@ -1,3 +1,8 @@
+## v5.96.0 (versionCode 145)
+- **专栏/动态 HTML 实体双重反转义与 Emoji 增补字符解码修复**（`BiliHtmlParser`）：调整 `&amp;` 至命名及数字实体解码之后替换，避免 `&amp;lt;` / `&amp;#39;` 被二次反转义；数字与十六进制实体改用 `Character.isValidCodePoint` + `Character.toChars` 解码，修复 Emoji 等 `> 0xFFFF` 增补字符被截断为乱码的问题。
+- **播放器字幕与章节元数据 WBI 签名异常兜底**（`BiliVideoApi`）：将 `fetchPlayerMeta` 中的 `wbiSigner.signParams` 纳入 `runCatching` 保护，避免弱网或冷启动 `/nav` 抖动时抛出未捕获异常。
+- **详情页互动状态查询协程取消传播修复**（`BiliApi`）：为 `fetchVideoInteractState` 内挂起调用 `feed.isInToView(aid)` 补齐 `CancellationException` 透传，避免快速切页时吞掉协程取消信号。
+
 ## v5.95.0 (versionCode 144)
 - **横向分类标签栏滚动误取消防抖切换修复**（`ChipAdapter`）：新增 `pendingFocusPos` 跟踪待切换位置，仅当离屏节点为当前待切换项或持有焦点时才取消 110ms 防抖回调，避免横向滚动触发无关标签离屏时误吞新聚焦标签的自动切换，并补齐回调前 `isAttachedToWindow` 校验。
 - **视频卡片离屏缩放动画清理与悬停预览离屏防护**（`VideoCardAdapter`）：在 `onViewDetachedFromWindow` 与 `onViewRecycled` 中取消在途缩放动画并复位 `scale`/`elevation` 与激活态，同时为悬停预览回调与封面恢复补齐 `isAttachedToWindow` 校验。
