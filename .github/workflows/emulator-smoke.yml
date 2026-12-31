@@ -1,0 +1,141 @@
+name: Android TV Emulator Smoke Test
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tv-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tv-emulator-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle 8.7 (with Build Cache)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+          cache-read-only: false
+          cache-cleanup: on-success
+
+      - name: Build Debug APK for Smoke Test
+        run: gradle assembleDebug --build-cache --parallel --stacktrace
+
+      - name: Enable KVM group permissions
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            ls -la /dev/kvm
+          else
+            echo "::warning::/dev/kvm not available on this runner"
+          fi
+
+      - name: Run Android TV Emulator Smoke Test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: android-tv
+          arch: x86_64
+          profile: tv_1080p
+          ram-size: 2048M
+          disk-size: 4000M
+          avd-name: btv-tv-smoke
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          disable-animations: true
+          script: |
+            set -euo pipefail
+            mkdir -p smoke-artifacts
+
+            echo "=== [1/6] Waiting for device & waking screen ==="
+            adb wait-for-device
+            adb shell input keyevent KEYCODE_WAKEUP || true
+            sleep 2
+
+            echo "=== [2/6] Installing Debug APK ==="
+            adb install -r -t app/build/outputs/apk/debug/app-debug.apk
+
+            echo "=== [3/6] Clearing logcat & launching MainActivity ==="
+            adb logcat -c
+            adb shell am start -W -n com.bililitetv/.ui.MainActivity | tee smoke-artifacts/launch.txt
+            sleep 6
+
+            PID1="$(adb shell pidof com.bililitetv | tr -d '\r\n' || true)"
+            echo "PID after launch: ${PID1}"
+            adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" > smoke-artifacts/focus_01.txt || true
+            adb exec-out screencap -p > smoke-artifacts/01_home_launch.png
+
+            echo "=== [4/6] Simulating TV remote D-pad & OK keys ==="
+            adb shell input keyevent KEYCODE_DPAD_RIGHT
+            sleep 1
+            adb shell input keyevent KEYCODE_DPAD_RIGHT
+            sleep 1
+            adb shell input keyevent KEYCODE_DPAD_DOWN
+            sleep 2
+            adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" > smoke-artifacts/focus_02.txt || true
+            adb exec-out screencap -p > smoke-artifacts/02_dpad_nav.png
+
+            adb shell input keyevent KEYCODE_DPAD_RIGHT
+            sleep 1
+            adb shell input keyevent KEYCODE_DPAD_LEFT
+            sleep 1
+            adb shell input keyevent KEYCODE_DPAD_CENTER
+            sleep 3
+            adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" > smoke-artifacts/focus_03.txt || true
+            adb exec-out screencap -p > smoke-artifacts/03_after_ok.png
+
+            adb shell input keyevent KEYCODE_BACK
+            sleep 2
+            adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" > smoke-artifacts/focus_04.txt || true
+            adb exec-out screencap -p > smoke-artifacts/04_after_back.png
+
+            echo "=== [5/6] Checking process liveness & dumping logcat ==="
+            PID2="$(adb shell pidof com.bililitetv | tr -d '\r\n' || true)"
+            echo "PID after remote nav: ${PID2}"
+            adb logcat -d -v time > smoke-artifacts/logcat.txt
+
+            echo "=== [6/6] Scanning logcat for crashes / ANRs ==="
+            {
+              echo "PID_AFTER_LAUNCH=${PID1}"
+              echo "PID_AFTER_NAV=${PID2}"
+              echo "--- FATAL / CRASH / ANR MATCHES ---"
+              grep -nE "FATAL EXCEPTION|ANR in com\.bililitetv|Process: com\.bililitetv, PID:|JNI DETECTED ERROR|Fatal signal" smoke-artifacts/logcat.txt || true
+            } | tee smoke-artifacts/crash_check.txt
+
+            if [ -z "$PID1" ] || [ -z "$PID2" ]; then
+              echo "::error::BTV process was not running during smoke test (PID1='${PID1}', PID2='${PID2}')"
+              exit 1
+            fi
+
+            if grep -qE "FATAL EXCEPTION|ANR in com\.bililitetv|Process: com\.bililitetv, PID:|Fatal signal" smoke-artifacts/logcat.txt; then
+              echo "::error::Crash or ANR detected in logcat! See smoke-artifacts/logcat.txt"
+              exit 1
+            fi
+
+            echo "=== Smoke test PASSED with zero crashes ==="
+
+      - name: Upload Smoke Screenshots & Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: btv-tv-emulator-smoke
+          path: smoke-artifacts/
+          retention-days: 14
+          if-no-files-found: warn
