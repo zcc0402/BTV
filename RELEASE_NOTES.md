@@ -1,3 +1,8 @@
+## v5.83.0 (versionCode 132)
+- **直播弹幕离屏位图分配防护**：为 `DanmakuOverlayView.pushLiveDanmaku` 补齐 `isAttachedToWindow` 校验，避免视图分离或后台切换期间仍创建 `ARGB_8888` 弹幕位图并滞留 `active` 队列。
+- **动态/历史/收藏接口协程取消传播**：为 `BiliFeedApi` 中关注动态 UP 列表、历史删除、稍后再看增删查、收藏夹列表与收藏增删等 8 处 `runCatching` 补齐 `CancellationException` 透传，避免快速切换频道或退出页面时吞掉协程取消。
+- **评论/关注/动态与专栏详情协程取消修复**：为 `BiliSocialApi` 中子评论、评论点赞、关注状态与操作、动态详情及专栏详情等 8 处 `runCatching` 补齐 `CancellationException` 透传，修复 `fetchArticleDetail` 内 `ensureActive()` 取消信号被外层 `runCatching` 吞掉的问题。
+
 ## v5.82.0 (versionCode 131)
 - **评论头像复用缩放复位与离屏动画清理**：修复 `CommentAdapter` 在局部刷新复用时头像聚焦放大态未复位的问题，并补充 `onViewDetachedFromWindow()` 离屏立即取消缩放动画。
 - **分区/分集 Chip 离屏防抖任务清理**：为 `ChipAdapter` 补充 `onViewDetachedFromWindow()` 自动取消待执行的 110ms 焦点切换任务，避免页面退出瞬间触发过期回调。

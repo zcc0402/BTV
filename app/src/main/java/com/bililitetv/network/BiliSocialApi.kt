@@ -224,7 +224,7 @@ class BiliSocialApi(private val core: BiliApiCore) {
                     }
                     out
                 }
-            }.getOrDefault(emptyList())
+            }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
         }
 
     suspend fun likeComment(aid: Long, rpid: Long): Boolean = withContext(Dispatchers.IO) {
@@ -242,7 +242,7 @@ class BiliSocialApi(private val core: BiliApiCore) {
             ).use { resp ->
                 JSONObject(resp.body?.string().orEmpty()).optInt("code", -1) == 0
             }
-        }.getOrDefault(false)
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
     }
 
     suspend fun checkFollowing(mid: Long): Boolean = withContext(Dispatchers.IO) {
@@ -253,7 +253,7 @@ class BiliSocialApi(private val core: BiliApiCore) {
                     .optJSONObject("data")?.optInt("attribute", 0) ?: 0
                 attr == 2 || attr == 6
             }
-        }.getOrDefault(false)
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
     }
 
     suspend fun modifyFollow(mid: Long, follow: Boolean): Boolean = withContext(Dispatchers.IO) {
@@ -270,7 +270,7 @@ class BiliSocialApi(private val core: BiliApiCore) {
             ).use { resp ->
                 JSONObject(resp.body?.string().orEmpty()).optInt("code", -1) == 0
             }
-        }.getOrDefault(false)
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
     }
 
     suspend fun fetchUpSpaceVideos(mid: Long, page: Int = 1, order: String = "pubdate"): List<VideoItem> =
@@ -471,7 +471,7 @@ class BiliSocialApi(private val core: BiliApiCore) {
                     blocks = blocks
                 )
             }
-        }.getOrNull()
+        }.onFailure { if (it is CancellationException) throw it }.getOrNull()
     }
 
     private fun appendDynamicBodyBlocks(dyn: JSONObject?, blocks: MutableList<ArticleBlock>, isQuote: Boolean) {
@@ -526,7 +526,7 @@ class BiliSocialApi(private val core: BiliApiCore) {
                         authorMid = data.optLong("mid", 0L)
                     }
                 }
-            }
+            }.onFailure { if (it is CancellationException) throw it }
 
             ensureActive()
             val blocks = mutableListOf<ArticleBlock>()
@@ -577,7 +577,7 @@ class BiliSocialApi(private val core: BiliApiCore) {
                         }
                     }
                 }
-            }
+            }.onFailure { if (it is CancellationException) throw it }
 
             ensureActive()
             if (blocks.isEmpty()) core.httpClient.get("https://www.bilibili.com/read/cv$cleanId").use { htmlResp ->
@@ -679,6 +679,6 @@ class BiliSocialApi(private val core: BiliApiCore) {
                 sourceUrl = "https://www.bilibili.com/read/cv$cleanId",
                 blocks = blocks
             )
-        }.getOrNull()
+        }.onFailure { if (it is CancellationException) throw it }.getOrNull()
     }
 }

@@ -221,7 +221,7 @@ class BiliFeedApi(private val core: BiliApiCore) {
                 }
                 out
             }
-        }.getOrDefault(emptyList())
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
     }
 
     suspend fun fetchDynamicVideos(
@@ -418,7 +418,7 @@ class BiliFeedApi(private val core: BiliApiCore) {
                 "https://api.bilibili.com/x/v2/history/delete",
                 mapOf("kid" to "archive_$aid", "csrf" to core.authStorage.biliJct)
             ).use { resp -> JSONObject(resp.body?.string().orEmpty()).optInt("code", -1) == 0 }
-        }.getOrDefault(false)
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
     }
 
     suspend fun fetchToView(): List<VideoItem> = withContext(Dispatchers.IO) {
@@ -465,7 +465,7 @@ class BiliFeedApi(private val core: BiliApiCore) {
                 val items = fetchToView()
                 cachedToViewAids = items.map { it.aid }.toSet()
                 cachedToViewAtMs = System.currentTimeMillis()
-            }
+            }.onFailure { if (it is CancellationException) throw it }
         }
         aid in cachedToViewAids
     }
@@ -477,7 +477,7 @@ class BiliFeedApi(private val core: BiliApiCore) {
                 "https://api.bilibili.com/x/v2/history/toview/add",
                 mapOf("aid" to aid.toString(), "csrf" to core.authStorage.biliJct)
             ).use { resp -> JSONObject(resp.body?.string().orEmpty()).optInt("code", -1) == 0 }
-        }.getOrDefault(false)
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
         if (ok) {
             cachedToViewAids = cachedToViewAids + aid
             cachedToViewAtMs = System.currentTimeMillis()
@@ -492,7 +492,7 @@ class BiliFeedApi(private val core: BiliApiCore) {
                 "https://api.bilibili.com/x/v2/history/toview/del",
                 mapOf("aid" to aid.toString(), "csrf" to core.authStorage.biliJct)
             ).use { resp -> JSONObject(resp.body?.string().orEmpty()).optInt("code", -1) == 0 }
-        }.getOrDefault(false)
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
         if (ok) {
             cachedToViewAids = cachedToViewAids - aid
             cachedToViewAtMs = System.currentTimeMillis()
@@ -549,7 +549,7 @@ class BiliFeedApi(private val core: BiliApiCore) {
                 }
                 out
             }
-        }.getOrDefault(emptyList())
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
     }
 
     suspend fun removeVideoFromFavFolder(aid: Long, folderId: Long): Boolean =
@@ -567,7 +567,7 @@ class BiliFeedApi(private val core: BiliApiCore) {
                 ).use { resp ->
                     JSONObject(resp.body?.string().orEmpty()).optInt("code", -1) == 0
                 }
-            }.getOrDefault(false)
+            }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
         }
 
     suspend fun addVideoToFavFolder(aid: Long, folderId: Long): Boolean =
@@ -585,7 +585,7 @@ class BiliFeedApi(private val core: BiliApiCore) {
                 ).use { resp ->
                     JSONObject(resp.body?.string().orEmpty()).optInt("code", -1) == 0
                 }
-            }.getOrDefault(false)
+            }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
         }
 
     suspend fun fetchFavSeasonVideos(seasonId: Long, page: Int = 1): List<VideoItem> =

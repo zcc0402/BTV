@@ -318,7 +318,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
     }
 
     fun pushLiveDanmaku(item: DanmakuItem) {
-        if (!isDanmakuVisible || width <= 0 || height <= 0 || active.size >= maxOnScreen) return
+        if (!isAttachedToWindow || !isDanmakuVisible || width <= 0 || height <= 0 || active.size >= maxOnScreen) return
         if (isModeBlocked(item.mode)) return
         val lineHeight = textPaint.textSize * lineSpacingFactor
         val maxRows = ((height * areaRatio) / lineHeight).toInt().coerceAtLeast(3)
