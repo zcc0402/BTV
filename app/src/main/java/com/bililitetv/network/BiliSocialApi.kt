@@ -77,6 +77,8 @@ class BiliSocialApi(private val core: BiliApiCore) {
             )
             val url = try {
                 "https://api.bilibili.com/x/v2/reply/wbi/main?${core.wbiSigner.signParams(params)}"
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Exception) {
                 "https://api.bilibili.com/x/v2/reply/main?oid=$aid&type=1&mode=3"
             }
@@ -91,7 +93,7 @@ class BiliSocialApi(private val core: BiliApiCore) {
                 }
                 out
             }
-        }.getOrDefault(emptyList())
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
     }
 
     suspend fun fetchCommentsPage(aid: Long, nextCursor: Int = 0, sortMode: Int = 3): CommentPageResult =

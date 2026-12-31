@@ -31,6 +31,7 @@ import com.bililitetv.model.LiveStreamInfo
 import com.bililitetv.model.PlayerMeta
 import com.bililitetv.model.VideoChapter
 import com.bililitetv.model.SubtitleTrack
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -74,6 +75,8 @@ class BiliFeedApi(private val core: BiliApiCore) {
             }
             val url = try {
                 "https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?${core.wbiSigner.signParams(baseParams)}"
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Exception) {
                 val q = baseParams.entries.joinToString("&") { "${it.key}=${it.value}" }
                 "https://api.bilibili.com/x/web-interface/index/top/feed/rcmd?$q"
@@ -786,6 +789,8 @@ class BiliFeedApi(private val core: BiliApiCore) {
         runCatching {
             val url = try {
                 "https://api.bilibili.com/x/web-interface/wbi/search/square?${core.wbiSigner.signParams(mapOf("limit" to "10"))}"
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Exception) {
                 "https://s.search.bilibili.com/main/hotword"
             }
@@ -801,7 +806,7 @@ class BiliFeedApi(private val core: BiliApiCore) {
                 }
                 words
             }
-        }.getOrDefault(emptyList())
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
     }
 
     suspend fun fetchSearchSuggest(term: String): List<String> = withContext(Dispatchers.IO) {
@@ -817,7 +822,7 @@ class BiliFeedApi(private val core: BiliApiCore) {
                     tagArr.optJSONObject(idx)?.optString("value")?.takeIf(String::isNotBlank)
                 }.take(8)
             }
-        }.getOrDefault(emptyList())
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
     }
 
     suspend fun searchVideos(keyword: String, page: Int = 1, order: String = "totalrank"): List<VideoItem> =
@@ -830,6 +835,8 @@ class BiliFeedApi(private val core: BiliApiCore) {
             )
             val url = try {
                 "https://api.bilibili.com/x/web-interface/wbi/search/type?${core.wbiSigner.signParams(params)}"
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Exception) {
                 val enc = URLEncoder.encode(keyword, "UTF-8")
                 "https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword=$enc&page=$page&order=$order"

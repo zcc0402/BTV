@@ -21,6 +21,8 @@ import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import com.bililitetv.R
 
 /**
@@ -141,7 +143,7 @@ object TvDarkModal {
         root.addView(row)
 
         dialog.setContentView(root)
-        safeShow(context, dialog)
+        if (!safeShow(context, dialog)) return
         closeBtn.requestFocus()
     }
 
@@ -185,7 +187,7 @@ object TvDarkModal {
         root.addView(row)
 
         dialog.setContentView(root)
-        safeShow(context, dialog)
+        if (!safeShow(context, dialog)) return
         edit.requestFocus()
     }
 
@@ -206,13 +208,25 @@ object TvDarkModal {
     ): Boolean {
         val act = resolveActivity(context)
         if (act != null && (act.isFinishing || act.isDestroyed)) return false
+        val owner = (act as? LifecycleOwner) ?: (context as? LifecycleOwner)
+        val lifecycleObserver = object : DefaultLifecycleObserver {
+            override fun onDestroy(owner: LifecycleOwner) {
+                runCatching { if (dialog.isShowing) dialog.dismiss() }
+            }
+        }
+        owner?.lifecycle?.addObserver(lifecycleObserver)
         dialog.setOnDismissListener {
+            owner?.lifecycle?.removeObserver(lifecycleObserver)
             if (registerToastOverlay) TvToast.clearOverlayWindow(dialog.window)
             onDismiss?.invoke()
         }
         val shown = runCatching { dialog.show(); true }.getOrDefault(false)
-        if (shown && registerToastOverlay) TvToast.setOverlayWindow(dialog.window)
-        return shown
+        if (!shown) {
+            owner?.lifecycle?.removeObserver(lifecycleObserver)
+            return false
+        }
+        if (registerToastOverlay) TvToast.setOverlayWindow(dialog.window)
+        return true
     }
 
     private fun createBaseDialog(context: Context): Dialog {
