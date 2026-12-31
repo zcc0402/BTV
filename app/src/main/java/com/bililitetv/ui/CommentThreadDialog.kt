@@ -86,6 +86,7 @@ object CommentThreadDialog {
         var isLoading = false
         var noMore = rootComment.replyCount <= 0
         var loadJob: Job? = null
+        var qrJob: Job? = null
 
         lateinit var threadAdapter: ThreadRecyclerAdapter
         fun loadPage(reset: Boolean) {
@@ -140,9 +141,10 @@ object CommentThreadDialog {
             },
             onQrReplyRoot = {
                 val replyUrl = "https://www.bilibili.com/video/av$aid#reply${rootComment.rpid}"
-                activity.lifecycleScope.launch {
+                qrJob?.cancel()
+                qrJob = activity.lifecycleScope.launch {
                     val bmp = withContext(Dispatchers.Default) { renderLinkQr(replyUrl, 300) }
-                    if (activity.isFinishing || activity.isDestroyed) return@launch
+                    if (activity.isFinishing || activity.isDestroyed || !dialog.isShowing) return@launch
                     TvDarkModal.showQrPrompt(
                         context = activity,
                         title = "手机扫码回复 @${rootComment.author}",
@@ -203,13 +205,16 @@ object CommentThreadDialog {
         activity.lifecycle.addObserver(lifecycleObserver)
         dialog.setOnDismissListener {
             loadJob?.cancel()
+            qrJob?.cancel()
             activity.lifecycle.removeObserver(lifecycleObserver)
             TvToast.clearOverlayWindow(dialog.window)
         }
-        runCatching {
-            dialog.show()
-            TvToast.setOverlayWindow(dialog.window)
+        val shown = runCatching { dialog.show(); true }.getOrDefault(false)
+        if (!shown) {
+            activity.lifecycle.removeObserver(lifecycleObserver)
+            return
         }
+        TvToast.setOverlayWindow(dialog.window)
         if (rootComment.previewReplies.isNotEmpty()) {
             threadAdapter.submitReplies(rootComment.previewReplies)
         }

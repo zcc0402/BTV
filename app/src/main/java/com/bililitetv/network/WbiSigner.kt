@@ -8,6 +8,10 @@ import java.util.concurrent.locks.ReentrantLock
 
 class WbiSigner(private val httpClient: BiliHttpClient) {
 
+    companion object {
+        private val WBI_FILTER_REGEX = Regex("[!'()*]")
+    }
+
     private val mixinKeyEncTab = intArrayOf(
         46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
         27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13,
@@ -38,32 +42,40 @@ class WbiSigner(private val httpClient: BiliHttpClient) {
                 return existing
             }
 
-            httpClient.get("https://api.bilibili.com/x/web-interface/nav").use { resp ->
-                if (!resp.isSuccessful) {
-                    throw IllegalStateException("WBI /nav HTTP ${resp.code}")
-                }
-                val root = JSONObject(resp.body?.string().orEmpty())
-                val wbiImg = root.optJSONObject("data")?.optJSONObject("wbi_img")
-                    ?: throw IllegalStateException("Missing wbi_img in /nav")
-                val imgKey = extractKey(wbiImg.optString("img_url"))
-                val subKey = extractKey(wbiImg.optString("sub_url"))
-                val raw = imgKey + subKey
-                if (raw.length < 64) {
-                    throw IllegalStateException("Incomplete WBI keys (len=${raw.length})")
-                }
+            try {
+                httpClient.get("https://api.bilibili.com/x/web-interface/nav").use { resp ->
+                    if (!resp.isSuccessful) {
+                        throw IllegalStateException("WBI /nav HTTP ${resp.code}")
+                    }
+                    val root = JSONObject(resp.body?.string().orEmpty())
+                    val wbiImg = root.optJSONObject("data")?.optJSONObject("wbi_img")
+                        ?: throw IllegalStateException("Missing wbi_img in /nav")
+                    val imgKey = extractKey(wbiImg.optString("img_url"))
+                    val subKey = extractKey(wbiImg.optString("sub_url"))
+                    val raw = imgKey + subKey
+                    if (raw.length < 64) {
+                        throw IllegalStateException("Incomplete WBI keys (len=${raw.length})")
+                    }
 
-                val sb = StringBuilder(32)
-                for (i in 0 until 32) {
-                    val idx = mixinKeyEncTab[i]
-                    if (idx < raw.length) sb.append(raw[idx])
+                    val sb = StringBuilder(32)
+                    for (i in 0 until 32) {
+                        val idx = mixinKeyEncTab[i]
+                        if (idx < raw.length) sb.append(raw[idx])
+                    }
+                    val mixin = sb.toString()
+                    if (mixin.length != 32) {
+                        throw IllegalStateException("Invalid WBI mixinKey length=${mixin.length}")
+                    }
+                    cachedMixinKey = mixin
+                    cachedAtMs = recheckNow
+                    return mixin
                 }
-                val mixin = sb.toString()
-                if (mixin.length != 32) {
-                    throw IllegalStateException("Invalid WBI mixinKey length=${mixin.length}")
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                if (!existing.isNullOrBlank() && existing.length == 32) {
+                    return existing
                 }
-                cachedMixinKey = mixin
-                cachedAtMs = recheckNow
-                return mixin
+                throw t
             }
         } finally {
             refreshLock.unlock()
@@ -77,7 +89,7 @@ class WbiSigner(private val httpClient: BiliHttpClient) {
         val mixinKey = getMixinKey()
         val sorted = TreeMap<String, String>()
         for ((k, v) in params) {
-            sorted[k] = v.replace(Regex("[!'()*]"), "")
+            sorted[k] = v.replace(WBI_FILTER_REGEX, "")
         }
         sorted["wts"] = (System.currentTimeMillis() / 1000L).toString()
 

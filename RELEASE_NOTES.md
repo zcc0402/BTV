@@ -1,3 +1,8 @@
+## v5.84.0 (versionCode 133)
+- **楼中楼评论弹窗显示异常清理与扫码协程收敛**：为 `CommentThreadDialog` 补齐 `dialog.show()` 失败时的 `lifecycleObserver` 卸载与早退防护，并为「手机扫码回复」补充 `qrJob` 取消去重与 `dialog.isShowing` 校验，避免弹窗已关闭后弹出孤立二维码框。
+- **UP 主空间异步回调退出态护栏**：为 `SpaceActivity.loadPage` 的 `onSuccess`、`onFailure` 及首焦 `post` 回调补齐 `isFinishing || isDestroyed` 校验，防止快速返回退出后迟到响应操作已销毁视图。
+- **WBI 签名正则复用与过期刷新兜底**：在 `WbiSigner` 中预编译过滤正则 `WBI_FILTER_REGEX` 减少每次签名的对象分配；6 小时缓存到期后若 `/nav` 瞬时波动失败，自动回退复用已有的 32 位 `cachedMixinKey`，提升弱网下推荐/搜索/评论签名稳定性。
+
 ## v5.83.0 (versionCode 132)
 - **直播弹幕离屏位图分配防护**：为 `DanmakuOverlayView.pushLiveDanmaku` 补齐 `isAttachedToWindow` 校验，避免视图分离或后台切换期间仍创建 `ARGB_8888` 弹幕位图并滞留 `active` 队列。
 - **动态/历史/收藏接口协程取消传播**：为 `BiliFeedApi` 中关注动态 UP 列表、历史删除、稍后再看增删查、收藏夹列表与收藏增删等 8 处 `runCatching` 补齐 `CancellationException` 透传，避免快速切换频道或退出页面时吞掉协程取消。

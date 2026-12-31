@@ -440,7 +440,7 @@ class SpaceActivity : AppCompatActivity() {
                     }
                 }
             }.onSuccess { list ->
-                if (mySeq != spaceLoadSeq || tabSnapshot != currentTab || cacheKeySnapshot != currentCacheKey()) {
+                if (isFinishing || isDestroyed || mySeq != spaceLoadSeq || tabSnapshot != currentTab || cacheKeySnapshot != currentCacheKey()) {
                     return@onSuccess
                 }
                 if (tabSnapshot == SpaceTab.DYNAMICS) {
@@ -456,6 +456,7 @@ class SpaceActivity : AppCompatActivity() {
                     if (focusGridAfterInitialLoad && !isFocusInTabsOrHeader()) {
                         focusGridAfterInitialLoad = false
                         binding.rvUpVideos.post {
+                            if (isFinishing || isDestroyed) return@post
                             if (!isFocusInTabsOrHeader()) {
                                 binding.rvUpVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
                                     ?: binding.btnFollowUp.requestFocus()
@@ -472,7 +473,7 @@ class SpaceActivity : AppCompatActivity() {
                 saveCurrentCache()
             }.onFailure { err ->
                 if (err is kotlinx.coroutines.CancellationException) throw err
-                if (mySeq != spaceLoadSeq || tabSnapshot != currentTab || cacheKeySnapshot != currentCacheKey()) {
+                if (isFinishing || isDestroyed || mySeq != spaceLoadSeq || tabSnapshot != currentTab || cacheKeySnapshot != currentCacheKey()) {
                     return@onFailure
                 }
                 if (reset) {
