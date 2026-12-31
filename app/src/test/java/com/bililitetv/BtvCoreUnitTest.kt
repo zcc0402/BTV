@@ -525,4 +525,42 @@ class BtvCoreUnitTest {
         assertTrue(com.bililitetv.ui.LivePlayerActivity.shouldReloadOnOkKey(isRoomOffline = false, hasStreamUrls = false))
         assertFalse(com.bililitetv.ui.LivePlayerActivity.shouldReloadOnOkKey(isRoomOffline = false, hasStreamUrls = true))
     }
+
+    @Test
+    fun voiceMicProbeMath_computesLevelsVerdictAndValidWavHeader() {
+        val silent = ShortArray(160) { 0 }
+        val silentLvl = com.bililitetv.util.VoiceMicProbeMath.analyzePcm16(silent)
+        assertEquals(0, silentLvl.peak)
+        assertEquals(0, silentLvl.meterPercent)
+        assertEquals(
+            com.bililitetv.util.VoiceMicProbeMath.AudioVerdict.SILENT,
+            com.bililitetv.util.VoiceMicProbeMath.judgeVoiceActivity(silentLvl.peak, silentLvl.rms)
+        )
+
+        val speech = ShortArray(160) { i -> if (i % 2 == 0) 4000 else -4000 }
+        val speechLvl = com.bililitetv.util.VoiceMicProbeMath.analyzePcm16(speech)
+        assertEquals(4000, speechLvl.peak)
+        assertTrue(speechLvl.rms >= 3999.0)
+        assertEquals(
+            com.bililitetv.util.VoiceMicProbeMath.AudioVerdict.VOICE_DETECTED,
+            com.bililitetv.util.VoiceMicProbeMath.judgeVoiceActivity(speechLvl.peak, speechLvl.rms)
+        )
+
+        val weak = com.bililitetv.util.VoiceMicProbeMath.judgeVoiceActivity(maxPeak = 450, maxRms = 90.0)
+        assertEquals(com.bililitetv.util.VoiceMicProbeMath.AudioVerdict.WEAK_OR_NOISE, weak)
+
+        val hdr = com.bililitetv.util.VoiceMicProbeMath.buildWavHeader(pcmDataBytes = 32000)
+        assertEquals(44, hdr.size)
+        assertEquals("RIFF", String(hdr, 0, 4, Charsets.US_ASCII))
+        assertEquals("WAVE", String(hdr, 8, 4, Charsets.US_ASCII))
+        assertEquals("data", String(hdr, 36, 4, Charsets.US_ASCII))
+        val bb = java.nio.ByteBuffer.wrap(hdr).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        assertEquals(36 + 32000, bb.getInt(4))
+        assertEquals(16000, bb.getInt(24))
+        assertEquals(32000, bb.getInt(40))
+
+        assertTrue(com.bililitetv.util.VoiceMicProbeMath.isVoiceRelatedKeyCode(com.bililitetv.util.VoiceMicProbeMath.KEYCODE_VOICE_ASSIST))
+        assertTrue(com.bililitetv.util.VoiceMicProbeMath.isVoiceRelatedKeyCode(com.bililitetv.util.VoiceMicProbeMath.KEYCODE_ASSIST))
+        assertFalse(com.bililitetv.util.VoiceMicProbeMath.isVoiceRelatedKeyCode(23))
+    }
 }

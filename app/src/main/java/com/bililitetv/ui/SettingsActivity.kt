@@ -696,6 +696,9 @@ class SettingsActivity : AppCompatActivity() {
                     addValueRow("logs", "局域网诊断日志", valueText = "扫码查看") {
                         openDiagnosticLogs()
                     }
+                    addValueRow("voice_mic_probe", "语音拾音测试 (Phase 0)", valueText = "进入诊断") {
+                        startActivity(Intent(this@SettingsActivity, VoiceMicTestActivity::class.java))
+                    }
                 }
 
                 addSection("软件更新") {
