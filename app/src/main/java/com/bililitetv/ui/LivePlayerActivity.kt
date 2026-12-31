@@ -70,6 +70,9 @@ class LivePlayerActivity : AppCompatActivity() {
     private var liveLoadJob: Job? = null
     private var liveLoadSeq: Long = 0L
     private var cloudFilters: List<String> = emptyList()
+    private val liveAntiSpamFilter = com.bililitetv.util.LiveAntiSpamFilter()
+    private val recentDanmakuLock = Any()
+    private val recentLiveDanmaku = ArrayDeque<com.bililitetv.model.DanmakuItem>()
     private var lastBackPressMs = 0L
     private var liveStreamUrls: List<String> = emptyList()
     private var activeLineIndex = 0
@@ -78,6 +81,7 @@ class LivePlayerActivity : AppCompatActivity() {
     private var liveSleepJob: Job? = null
     private var liveSleepMinutes = 0
     private var liveResizeMode = 0 // 0=自适应, 1=铺满全屏, 2=原始比例
+    private var liveMenuDialog: android.app.Dialog? = null
     private val hideLiveHudRunnable = Runnable { binding.layoutLiveHud.visibility = View.GONE }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -247,6 +251,8 @@ class LivePlayerActivity : AppCompatActivity() {
         liveDanmuConnectJob?.cancel()
         liveDanmakuClient?.disconnect()
         liveDanmakuClient = null
+        liveAntiSpamFilter.reset()
+        synchronized(recentDanmakuLock) { recentLiveDanmaku.clear() }
         binding.liveDanmakuView.setDanmakuList(emptyList())
         val targetRoomId = roomId
         dmTickJob = lifecycleScope.launch {
@@ -263,12 +269,21 @@ class LivePlayerActivity : AppCompatActivity() {
             if (!isActive || isFinishing || isDestroyed || targetRoomId != roomId) return@launch
             liveDanmakuClient = LiveDanmakuClient(BiliApp.httpClient.okHttpClient) { dm ->
                 if (targetRoomId != roomId) return@LiveDanmakuClient
+                if (authStorage.isLiveDanmakuUserBlocked(dm.senderUid, dm.senderName)) {
+                    return@LiveDanmakuClient
+                }
+                synchronized(recentDanmakuLock) {
+                    recentLiveDanmaku.addFirst(dm)
+                    while (recentLiveDanmaku.size > 60) {
+                        recentLiveDanmaku.removeLast()
+                    }
+                }
                 val allowed = DanmakuFilter.shouldAllowLive(
                     item = dm,
                     localKeywords = authStorage.getBlockedKeywordList(),
                     cloudKeywords = if (authStorage.danmakuCloudBlockEnabled) cloudFilters else emptyList(),
                     blockColorful = authStorage.danmakuBlockColorful
-                )
+                ) && liveAntiSpamFilter.shouldAllow(dm.text, authStorage.liveAntiSpamMode)
                 if (allowed) {
                     runOnUiThread {
                         if (!isFinishing && !isDestroyed && targetRoomId == roomId) {
@@ -465,6 +480,8 @@ class LivePlayerActivity : AppCompatActivity() {
      * Keeps the left 70% of the live stream bright & unobstructed and supports direct Left/Right D-pad tuning.
      */
     private fun showLiveMenu() {
+        runCatching { liveMenuDialog?.dismiss() }
+        liveMenuDialog = null
         val dialog = android.app.Dialog(this).apply {
             requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
             window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
@@ -554,6 +571,7 @@ class LivePlayerActivity : AppCompatActivity() {
                 textSize = 14f
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
+                isDuplicateParentStateEnabled = true
                 setTextColor(androidx.core.content.ContextCompat.getColorStateList(this@LivePlayerActivity, com.bililitetv.R.color.setting_row_text_color))
             }
             val valTv = android.widget.TextView(this).apply {
@@ -563,6 +581,10 @@ class LivePlayerActivity : AppCompatActivity() {
                 setPadding(dpLive(10), dpLive(3), dpLive(10), dpLive(3))
             }
             fun refreshValue(focused: Boolean = row.hasFocus()) {
+                nameTv.setTextColor(
+                    if (focused) android.graphics.Color.parseColor("#FF000000")
+                    else android.graphics.Color.parseColor("#FFF2F2F7")
+                )
                 valTv.text = valueProvider()
                 val accented = accentProvider()
                 if (focused) {
@@ -708,6 +730,74 @@ class LivePlayerActivity : AppCompatActivity() {
             }
         )
         addControlRow(
+            label = "防刷屏过滤",
+            valueProvider = {
+                when (authStorage.liveAntiSpamMode) {
+                    0 -> "关闭 ◂▸"
+                    2 -> "强力 ◂▸"
+                    else -> "标准 ◂▸"
+                }
+            },
+            accentProvider = { authStorage.liveAntiSpamMode > 0 },
+            onAdjust = { delta ->
+                val next = (authStorage.liveAntiSpamMode + delta + 3) % 3
+                authStorage.liveAntiSpamMode = next
+                liveAntiSpamFilter.reset()
+                TvToast.show(this, "防刷屏过滤：${authStorage.liveAntiSpamModeLabel()}")
+            },
+            onClick = {
+                val next = (authStorage.liveAntiSpamMode + 1) % 3
+                authStorage.liveAntiSpamMode = next
+                liveAntiSpamFilter.reset()
+                TvToast.show(this, "防刷屏过滤：${authStorage.liveAntiSpamModeLabel()}")
+            }
+        )
+        addControlRow(
+            label = "弹幕列表 · 选人屏蔽",
+            valueProvider = {
+                val n = synchronized(recentDanmakuLock) { recentLiveDanmaku.size }
+                if (n > 0) "最近 ${n} 条 ▸" else "暂无弹幕"
+            },
+            onClick = {
+                dialog.dismiss()
+                showRecentDanmakuBlockPicker()
+            }
+        )
+        addControlRow(
+            label = "已屏蔽弹幕用户",
+            valueProvider = {
+                val n = authStorage.getBlockedLiveDanmakuUsers().size
+                if (n > 0) "${n} 人 ▸" else "0 人"
+            },
+            onClick = {
+                dialog.dismiss()
+                showBlockedLiveUsersManager()
+            }
+        )
+        addControlRow(
+            label = "添加弹幕屏蔽词",
+            valueProvider = {
+                val n = authStorage.getBlockedKeywordList().size
+                if (n > 0) "已设 ${n} 条 ▸" else "添加 ▸"
+            },
+            onClick = {
+                dialog.dismiss()
+                TvDarkModal.showTextInput(
+                    context = this,
+                    title = "添加直播弹幕屏蔽词",
+                    initialText = "",
+                    hint = "输入想屏蔽的刷屏词（支持逗号分隔多个）",
+                    confirmLabel = "添加屏蔽"
+                ) { raw ->
+                    val words = raw.split(",", "，", "\n").map { it.trim() }.filter { it.isNotEmpty() }
+                    if (words.isNotEmpty()) {
+                        words.forEach { authStorage.addBlockedKeyword(it) }
+                        TvToast.show(this, "已添加 ${words.size} 个屏蔽词，立即生效")
+                    }
+                }
+            }
+        )
+        addControlRow(
             label = "定时关闭",
             valueProvider = { if (liveSleepMinutes > 0) "${liveSleepMinutes}分钟 ◂▸" else "关闭 ◂▸" },
             accentProvider = { liveSleepMinutes > 0 },
@@ -820,12 +910,81 @@ class LivePlayerActivity : AppCompatActivity() {
             win.attributes = params
         }
         if (!isFinishing && !isDestroyed) {
-            dialog.setOnDismissListener { TvToast.clearOverlayWindow(dialog.window) }
+            dialog.setOnDismissListener {
+                if (liveMenuDialog === dialog) liveMenuDialog = null
+            }
             val shown = runCatching { dialog.show(); true }.getOrDefault(false)
             if (shown) {
-                TvToast.setOverlayWindow(dialog.window)
+                liveMenuDialog = dialog
                 firstFocusRow?.post { firstFocusRow?.requestFocus() }
             }
+        }
+    }
+
+    private fun showRecentDanmakuBlockPicker() {
+        val snapshot = synchronized(recentDanmakuLock) { recentLiveDanmaku.toList() }
+        if (snapshot.isEmpty()) {
+            TvToast.show(this, "当前暂无近期弹幕，请稍后再试")
+            return
+        }
+        val labels = snapshot.map { dm ->
+            val who = dm.senderName.ifBlank { if (dm.senderUid > 0L) "UID ${dm.senderUid}" else "匿名观众" }
+            "${who.take(10)}：${dm.text.take(26)}"
+        }
+        TvDarkModal.showRightSheet(
+            context = this,
+            title = "最近弹幕（选中屏蔽发弹幕的人）",
+            subtitle = "最新在上 · 按确定键屏蔽该用户或词条",
+            items = labels,
+            initialSelectedIndex = 0
+        ) { idx ->
+            val picked = snapshot.getOrNull(idx) ?: return@showRightSheet
+            val who = picked.senderName.ifBlank { if (picked.senderUid > 0L) "UID ${picked.senderUid}" else "" }
+            val canBlockUser = picked.senderUid > 0L || picked.senderName.isNotBlank()
+            val actions = buildList<String> {
+                if (canBlockUser) add("屏蔽「${who.take(14)}」的所有弹幕")
+                add("屏蔽这条弹幕内容（加入屏蔽词）")
+            }
+            TvDarkModal.showChoiceList(
+                context = this,
+                title = picked.text.take(24),
+                items = actions
+            ) { choice ->
+                if (canBlockUser && choice == 0) {
+                    if (authStorage.blockLiveDanmakuUser(picked.senderUid, picked.senderName)) {
+                        synchronized(recentDanmakuLock) {
+                            recentLiveDanmaku.removeAll { item ->
+                                (picked.senderUid > 0L && item.senderUid == picked.senderUid) ||
+                                    (picked.senderName.isNotBlank() && item.senderName.equals(picked.senderName, ignoreCase = true))
+                            }
+                        }
+                        TvToast.show(this, "已屏蔽「${who.take(14)}」，后续不再显示 TA 的弹幕")
+                    }
+                } else {
+                    authStorage.addBlockedKeyword(picked.text)
+                    TvToast.show(this, "已将该弹幕内容加入屏蔽词")
+                }
+            }
+        }
+    }
+
+    private fun showBlockedLiveUsersManager() {
+        val blocked = authStorage.getBlockedLiveDanmakuUsers()
+        if (blocked.isEmpty()) {
+            TvToast.show(this, "当前没有已屏蔽的弹幕用户")
+            return
+        }
+        val labels = blocked.map { (_, name) -> "$name（点击解除屏蔽）" }
+        TvDarkModal.showRightSheet(
+            context = this,
+            title = "已屏蔽弹幕用户 (${blocked.size})",
+            subtitle = "按确定键可解除对该用户的屏蔽",
+            items = labels,
+            initialSelectedIndex = 0
+        ) { idx ->
+            val (key, name) = blocked.getOrNull(idx) ?: return@showRightSheet
+            authStorage.unblockLiveDanmakuUser(key)
+            TvToast.show(this, "已解除对「$name」的弹幕屏蔽")
         }
     }
 
@@ -875,6 +1034,8 @@ class LivePlayerActivity : AppCompatActivity() {
 
     private fun switchToLiveRoomIndex(targetIndex: Int) {
         if (roomQueueIds.isEmpty()) return
+        runCatching { liveMenuDialog?.dismiss() }
+        liveMenuDialog = null
         roomQueueIndex = targetIndex.coerceIn(0, roomQueueIds.lastIndex)
         roomId = roomQueueIds[roomQueueIndex]
         val nextTitle = roomQueueTitles.getOrNull(roomQueueIndex).orEmpty()
@@ -1031,6 +1192,8 @@ class LivePlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        runCatching { liveMenuDialog?.dismiss() }
+        liveMenuDialog = null
         cancelLiveBufferingWatchdog()
         binding.layoutLiveHud.removeCallbacks(hideLiveHudRunnable)
         liveLoadJob?.cancel()

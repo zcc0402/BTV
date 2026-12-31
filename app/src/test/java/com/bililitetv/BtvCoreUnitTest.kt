@@ -419,4 +419,24 @@ class BtvCoreUnitTest {
         assertEquals("av_101,av_103", fmt)
         assertEquals("", com.bililitetv.util.RecommendFeedEngine.formatLastShowlist(emptyList()))
     }
+
+    @Test
+    fun liveAntiSpamFilter_blocksFloodRepeatsAndRateLimitsInStrictMode() {
+        val f = com.bililitetv.util.LiveAntiSpamFilter()
+        // Standard mode (1): deduplicates normalized flood within 6s & blocks >=8 repeated chars
+        assertTrue(f.shouldAllow("666666", mode = 1, nowMs = 1_000L))
+        assertFalse(f.shouldAllow("666!!!", mode = 1, nowMs = 3_000L))
+        assertTrue(f.shouldAllow("666", mode = 1, nowMs = 7_500L))
+        assertFalse(f.shouldAllow("11111111", mode = 1, nowMs = 8_000L))
+
+        // Strict mode (2): blocks lottery/check-in spam & caps rate to 3/sec
+        f.reset()
+        assertFalse(f.shouldAllow("天选时刻冲冲冲", mode = 2, nowMs = 10_000L))
+        assertFalse(f.shouldAllow("打卡", mode = 2, nowMs = 10_100L))
+        assertTrue(f.shouldAllow("主播这波操作厉害", mode = 2, nowMs = 10_200L))
+        assertTrue(f.shouldAllow("刚才那个转场好丝滑", mode = 2, nowMs = 10_300L))
+        assertTrue(f.shouldAllow("bgm叫什么名字", mode = 2, nowMs = 10_400L))
+        assertFalse(f.shouldAllow("第四条同一秒内应被限流", mode = 2, nowMs = 10_500L))
+        assertTrue(f.shouldAllow("下一秒恢复放行", mode = 2, nowMs = 11_300L))
+    }
 }

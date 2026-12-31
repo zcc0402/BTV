@@ -1,19 +1,12 @@
-## BTV v5.67.0 更新日志
+## BTV v5.68.0 更新日志
 
-### 稳定性与并发修复
-- **全链路协程取消与生命周期保护**：补齐首页（`MainActivity`）、详情页（`DetailActivity`）、点播播放器（`PlayerActivity` / `PlayerMenus` / `PlayerOverlays`）、直播间（`LivePlayerActivity`）、UP 主空间（`SpaceActivity`）、设置页（`SettingsActivity`）及网络层（`BiliFeedApi` / `BiliLiveApi` / `BiliVideoApi` / `BiliSocialApi` / `BiliAuthApi`）的 `CancellationException` 透传、`runCatching` 防护与 Activity 销毁拦截，消除页面退出或快速切源后的竞态崩溃与异常弹窗。
-- **后台直播静默防泄漏**：`LivePlayerActivity` 在 Activity 进入后台后不再继续拉起流播放，改为记录待恢复状态并在回到前台时自动恢复。
-- **弹幕分段并发与直播渲染修复**：`PlayerDanmakuCoordinator` 引入合并互斥锁与线程安全任务集合，避免跨分段并发合并覆盖已有弹幕或引发并发修改异常；`DanmakuOverlayView` 修复直播间顶部/底部固定弹幕生成在屏幕外不可见及调整字号后未重新居中的问题。
-- **随心看与账号 Cookie 原子化**：`TvChannelFeed.ensureSeeded()` 纳入互斥双检锁防止并发重复拉取覆盖队列；`AuthStorage` 合并多账号切换为单次原子写入并修复登出与并发请求间的 Cookie 缓存竞态。
-- **更新下载与网络资源释放**：`UpdateManager` 修复竞速测流时未消费 OkHttp 响应/请求泄漏，并新增本地已下载 APK 的大小与 ZIP 魔数校验复用；`LanLogServer` 补齐关闭竞态下的客户端 Socket 释放。
-- **图片列表复用防串图**：`VideoCardAdapter`、`CommentAdapter`、`MiniRelatedAdapter` 及 `ImagePreviewDialog` 补齐 `dispose()` 与索引/存活校验，消除快速滚动时旧封面或头像回写串图。
+### 直播弹幕治理与大屏菜单体验
+- **直播防刷屏弹幕过滤（`LiveAntiSpamFilter`）**：直播右侧参数抽屉新增「防刷屏过滤」三档切换（关闭 / 标准 / 强力，默认标准），支持滑动窗口去重、长复读字符刷屏拦截、抽奖/打卡口令过滤及强力模式每秒限流。
+- **弹幕列表选人屏蔽与管理**：`LiveDanmakuClient` 解析弹幕发送者 UID 与昵称，右侧菜单新增「弹幕列表 · 选人屏蔽」与「已屏蔽弹幕用户」管理，可从最近 60 条弹幕中直接选中某条弹幕永久屏蔽该用户或加入屏蔽词，并随时解除。
+- **修复白底白字与窄侧栏提示条裁切**：修复 `LivePlayerActivity` 右侧参数菜单与 `item_hot_word.xml` 热搜词聚焦时的白底白字问题；`showLiveMenu()` 新增弹窗生命周期追踪防 `WindowLeaked`，并取消窄侧栏抢占 `TvToast` 叠加窗口。
 
-### 遥控器交互与视觉体验优化
-- **多层悬浮控件与提示条防遮挡**：`TvDarkModal` 的底部快捷栏、右侧抽屉与倍速胶囊不再抢占 `TvToast` 叠加窗口，`TvToast` 同步增加小窗尺寸兜底与主线程清理保护，防止提示条被挤入悬浮小窗遮挡按钮或裁切。
-- **遥控器方向键与焦点体验**：
-  - `PlayerActivity` 移除冗余按键分支，恢复普通点播下遥控器频道键（CH+/CH-）切集功能；修复合集「下一集倒计时」封面取错问题。
-  - `TvGridLayoutManager` 补齐非首行快速向上滚屏的 `FOCUS_UP` 拦截，防止焦点中途飞回顶栏。
-  - `SettingsActivity` 修复已保存多账号横向列表内按左键直接跳出左侧栏的焦点陷阱。
-  - `TvDarkModal` 修复底部快捷栏宽列表焦点居中滚屏、选项列表 `1.02×` 放大裁边及空列表焦点陷阱；`UpdateProgressDialog` 下载期间锁定主按钮焦点避免误触。
-  - `LivePlayerActivity` 修正画面比例第 2 档标签与实际模式不一致的问题（改为「拉伸填充」）。
-  - `CommentThreadDialog` 将 300×300 二维码生成移至 `Dispatchers.Default` 后台线程，消除弹窗打开卡顿。
+### 稳定性、并发与遥控器焦点修复
+- **构建与全链路协程取消修复**：修复 `BiliLiveApi.kt` 缺失 `kotlinx.coroutines.CancellationException` 导入（导致 `v5.67.0` Actions 编译失败），并补齐 `MainActivity`、`DetailActivity`、`PlayerActivity`、`LivePlayerActivity`、`SearchActivity`、`SpaceActivity`、`SettingsActivity` 及各网络层的协程取消透传与生命周期保护。
+- **弹幕分段并发与直播渲染修复**：`PlayerDanmakuCoordinator` 引入合并互斥锁与线程安全任务集合，消除跨分段并发合并丢弹幕；`DanmakuOverlayView` 修复直播顶部/底部固定弹幕生成在屏幕外不可见及字号变更未重新居中的问题。
+- **后台直播、随心看与账号原子化**：`LivePlayerActivity` 后台静默防泄漏；`TvChannelFeed.ensureSeeded()` 互斥双检防并发覆盖队列；`AuthStorage` 原子化多账号切换与登出 Cookie 缓存清理；`UpdateManager` 修复测速响应泄漏并支持已下载 APK 校验复用；`LanLogServer` 修复关闭竞态下的 Socket 泄漏；`SearchActivity` 防止扫码弹窗重复叠加。
+- **遥控器方向键与焦点体验**：`TvDarkModal` 底部快捷栏/右侧抽屉/倍速胶囊不再抢占 `TvToast` 窗口，补齐空列表防崩溃、宽列表焦点居中滚动与放大防裁边；`TvGridLayoutManager` 防止非首行快速按上键飞回顶栏；`PlayerActivity` 恢复普通点播频道键（CH+/CH-）切集并修复合集倒计时封面；`SettingsActivity` 修复多账号横栏左键焦点陷阱；`CommentThreadDialog` 二维码生成移至后台线程。

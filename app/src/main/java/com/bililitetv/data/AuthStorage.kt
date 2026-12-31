@@ -16,6 +16,8 @@ class AuthStorage(context: Context) {
     private var cachedCookieHeader: String? = null
     @Volatile
     private var cachedIpPref: Int? = null
+    @Volatile
+    private var cachedBlockedDmKeys: Set<String>? = null
 
     var sessdata: String
         get() = prefs.getString("sessdata", "").orEmpty()
@@ -111,6 +113,88 @@ class AuthStorage(context: Context) {
 
     fun getBlockedKeywordList(): List<String> =
         danmakuBlockKeywords.split(",", "，", "\n").map { it.trim() }.filter { it.isNotBlank() }
+
+    fun addBlockedKeyword(kw: String) {
+        val clean = kw.trim()
+        if (clean.isEmpty()) return
+        val cur = getBlockedKeywordList().toMutableList()
+        if (cur.none { it.equals(clean, ignoreCase = true) }) {
+            cur.add(clean)
+            danmakuBlockKeywords = cur.joinToString(",")
+        }
+    }
+
+    // 0 = 关闭, 1 = 标准(6秒去重+防重复字符), 2 = 强力(12秒去重+拦截抽奖/打卡+限流3条/秒)
+    var liveAntiSpamMode: Int
+        get() = prefs.getInt("live_anti_spam_mode", 1).coerceIn(0, 2)
+        set(value) = prefs.edit().putInt("live_anti_spam_mode", value.coerceIn(0, 2)).apply()
+
+    fun liveAntiSpamModeLabel(): String = when (liveAntiSpamMode) {
+        0 -> "关闭"
+        2 -> "强力（去重+防抽奖+限流）"
+        else -> "标准（防刷屏复读）"
+    }
+
+    fun getBlockedLiveDanmakuUsers(): List<Pair<String, String>> {
+        val raw = prefs.getString("blocked_live_dm_users_json", "[]").orEmpty()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val out = ArrayList<Pair<String, String>>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val key = o.optString("k").trim()
+                val name = o.optString("n").trim().ifBlank { key }
+                if (key.isNotEmpty()) out.add(key to name)
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
+    private fun getBlockedLiveDanmakuKeySet(): Set<String> {
+        cachedBlockedDmKeys?.let { return it }
+        val keys = getBlockedLiveDanmakuUsers().mapTo(HashSet()) { it.first }
+        cachedBlockedDmKeys = keys
+        return keys
+    }
+
+    fun isLiveDanmakuUserBlocked(uid: Long, uname: String): Boolean {
+        val keys = getBlockedLiveDanmakuKeySet()
+        if (keys.isEmpty()) return false
+        if (uid > 0L && "uid:$uid" in keys) return true
+        val normName = uname.trim().lowercase()
+        if (normName.isNotEmpty() && "name:$normName" in keys) return true
+        return false
+    }
+
+    fun blockLiveDanmakuUser(uid: Long, uname: String): Boolean {
+        val cleanName = uname.trim()
+        val key = when {
+            uid > 0L -> "uid:$uid"
+            cleanName.isNotEmpty() -> "name:${cleanName.lowercase()}"
+            else -> return false
+        }
+        val displayName = cleanName.ifBlank { "UID $uid" }
+        val cur = getBlockedLiveDanmakuUsers().filterNot { it.first == key }.toMutableList()
+        cur.add(0, key to displayName)
+        val trimmed = if (cur.size > 500) cur.subList(0, 500) else cur
+        val arr = JSONArray()
+        for ((k, n) in trimmed) {
+            arr.put(JSONObject().put("k", k).put("n", n))
+        }
+        prefs.edit().putString("blocked_live_dm_users_json", arr.toString()).apply()
+        cachedBlockedDmKeys = null
+        return true
+    }
+
+    fun unblockLiveDanmakuUser(key: String) {
+        val cur = getBlockedLiveDanmakuUsers().filterNot { it.first == key }
+        val arr = JSONArray()
+        for ((k, n) in cur) {
+            arr.put(JSONObject().put("k", k).put("n", n))
+        }
+        prefs.edit().putString("blocked_live_dm_users_json", arr.toString()).apply()
+        cachedBlockedDmKeys = null
+    }
 
 
     var directPlayOnClick: Boolean

@@ -243,7 +243,9 @@ data class DanmakuItem(
     val timeSec: Double,
     val mode: Int,
     val color: Int,
-    val text: String
+    val text: String,
+    val senderUid: Long = 0L,
+    val senderName: String = ""
 )
 
 data class SavedAccount(

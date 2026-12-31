@@ -283,7 +283,11 @@ class SearchActivity : AppCompatActivity() {
         }
 
         lifecycleScope.launch {
-            hotWords = runCatching { biliApi.fetchHotSearchWords() }.getOrDefault(emptyList())
+            hotWords = runCatching { biliApi.fetchHotSearchWords() }.getOrElse { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                emptyList()
+            }
+            if (isFinishing || isDestroyed) return@launch
             refreshDiscoveryPane()
         }
 
@@ -536,6 +540,7 @@ class SearchActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val qr = withContext(Dispatchers.Default) { renderQrBitmap(url, 320) }
             if (isFinishing || isDestroyed) return@launch
+            runCatching { phoneQrDialog?.dismiss() }
             phoneQrDialog = TvDarkModal.showQrPrompt(
                 context = this@SearchActivity,
                 title = "手机扫码搜片 / 推片直播",

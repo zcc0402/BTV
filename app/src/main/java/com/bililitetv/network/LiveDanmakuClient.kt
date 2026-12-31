@@ -205,12 +205,17 @@ class LiveDanmakuClient(
             if (text.isBlank()) return
             val metaArr = info.optJSONArray(0)
             val rgb = metaArr?.optInt(3, 0xFFFFFF) ?: 0xFFFFFF
+            val userArr = info.optJSONArray(2)
+            val senderUid = userArr?.optLong(0, 0L) ?: 0L
+            val senderName = userArr?.optString(1).orEmpty().trim()
             onDanmaku(
                 DanmakuItem(
                     timeSec = 0.0,
                     mode = 1,
                     color = (0xFF000000.toInt() or (rgb and 0xFFFFFF)),
-                    text = text
+                    text = text,
+                    senderUid = senderUid,
+                    senderName = senderName
                 )
             )
         }
