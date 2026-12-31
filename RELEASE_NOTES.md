@@ -1,3 +1,8 @@
+## v5.91.0 (versionCode 140)
+- **播放器底部相关推荐卡片离屏动画清理与长视频时长格式修正**（`MiniRelatedAdapter`）：补齐 `onViewDetachedFromWindow` 取消在途缩放动画，并将超过 1 小时的视频时长由 `MM:SS`（如 `65:30`）修正为标准 `H:MM:SS`（如 `1:05:30`）。
+- **全屏看图弹窗失败按确定键一键重试与宿主退出护栏**（`ImagePreviewDialog`）：图片加载失败时在底部提示条明确提示「按确定键重试」，按遥控器确定键直接重新拉取当前图片而非空切缩放态；并在 Coil 成功/失败回调中补齐宿主 `isFinishing || isDestroyed` 校验，避免退出后继续预取大图。
+- **专栏/动态阅读器销毁协程清理与进度回调护栏**（`ArticleReaderDialog`）：在 `lifecycleObserver.onDestroy` 中立即取消 `loadJob` 与 `qrJob`，并为正文排版完成后的 `scroll.post` 补齐 `dialog.isShowing` 与退出态校验。
+
 ## v5.90.0 (versionCode 139)
 - **直播弹幕 WebSocket 重连/心跳代际隔离**：为 `LiveDanmakuClient` 引入单调递增 `sessionGen`，在重连定时回调与心跳任务中校验当前连接代际与活跃实例，避免切换直播间时旧重连任务在释放锁后误建重复 WebSocket 连接。
 - **「随心看」换台队列跨会话写入防护**：为 `TvChannelFeed` 引入 `seedGen` 会话代数，在 `ensureBufferAndPrefetch` 追加推荐列表与写入预取流缓存前校验代数一致，防止重新进入换台模式后旧会话在途请求污染新队列与流缓存。

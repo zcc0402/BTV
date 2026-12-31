@@ -68,6 +68,11 @@ class MiniRelatedAdapter(
 
     override fun getItemCount(): Int = items.size
 
+    override fun onViewDetachedFromWindow(holder: MiniHolder) {
+        super.onViewDetachedFromWindow(holder)
+        holder.itemView.animate().cancel()
+    }
+
     inner class MiniHolder(
         private val binding: ItemPlayerRelatedBinding
     ) : RecyclerView.ViewHolder(binding.root) {
@@ -102,8 +107,9 @@ class MiniRelatedAdapter(
     }
 
     private fun formatDuration(sec: Int): String {
-        val m = sec / 60
+        val h = sec / 3600
+        val m = (sec % 3600) / 60
         val s = sec % 60
-        return "%02d:%02d".format(m, s)
+        return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
     }
 }

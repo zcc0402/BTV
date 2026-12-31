@@ -210,6 +210,8 @@ object ArticleReaderDialog {
         var loadJob: kotlinx.coroutines.Job? = null
         val lifecycleObserver = object : DefaultLifecycleObserver {
             override fun onDestroy(owner: LifecycleOwner) {
+                loadJob?.cancel()
+                qrJob?.cancel()
                 runCatching { if (dialog.isShowing) dialog.dismiss() }
             }
         }
@@ -429,7 +431,11 @@ object ArticleReaderDialog {
                     )
                 }
             }
-            scroll.post { updateProgressLabel() }
+            scroll.post {
+                if (dialog.isShowing && !activity.isFinishing && !activity.isDestroyed) {
+                    updateProgressLabel()
+                }
+            }
         }
     }
 

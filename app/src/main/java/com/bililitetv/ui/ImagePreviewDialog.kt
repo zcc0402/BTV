@@ -37,6 +37,7 @@ object ImagePreviewDialog {
         if (hostAct != null && (hostAct.isFinishing || hostAct.isDestroyed)) return
         var currentIndex = startIndex.coerceIn(0, images.lastIndex)
         var isLongOrZoomed = false
+        var loadFailed = false
 
         val dialog = Dialog(context)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -151,6 +152,7 @@ object ImagePreviewDialog {
         fun loadCurrent() {
             val reqIdx = currentIndex
             val img = images[reqIdx]
+            loadFailed = false
             isLongOrZoomed = img.width > 0 && img.height > (img.width * 3.5)
             applyDisplayMode()
             progressBar.visibility = View.VISIBLE
@@ -160,7 +162,10 @@ object ImagePreviewDialog {
                 precision(Precision.INEXACT)
                 listener(
                     onSuccess = { _, result ->
-                        if (!dialog.isShowing || reqIdx != currentIndex) return@listener
+                        if (!dialog.isShowing || reqIdx != currentIndex ||
+                            (hostAct != null && (hostAct.isFinishing || hostAct.isDestroyed))
+                        ) return@listener
+                        loadFailed = false
                         progressBar.visibility = View.GONE
                         val d = result.drawable
                         if (img.width <= 0 && d.intrinsicWidth > 0 && d.intrinsicHeight > d.intrinsicWidth * 3.5) {
@@ -170,9 +175,12 @@ object ImagePreviewDialog {
                         prefetchNext(currentIndex)
                     },
                     onError = { _, _ ->
-                        if (!dialog.isShowing || reqIdx != currentIndex) return@listener
+                        if (!dialog.isShowing || reqIdx != currentIndex ||
+                            (hostAct != null && (hostAct.isFinishing || hostAct.isDestroyed))
+                        ) return@listener
+                        loadFailed = true
                         progressBar.visibility = View.GONE
-                        showHudBriefly("图片加载失败 (${currentIndex + 1}/${images.size})", autoHide = false)
+                        showHudBriefly("图片加载失败 (${currentIndex + 1}/${images.size}) · 按确定键重试", autoHide = false)
                     }
                 )
             }
@@ -206,8 +214,12 @@ object ImagePreviewDialog {
                     true
                 }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                    isLongOrZoomed = !isLongOrZoomed
-                    applyDisplayMode()
+                    if (loadFailed) {
+                        loadCurrent()
+                    } else {
+                        isLongOrZoomed = !isLongOrZoomed
+                        applyDisplayMode()
+                    }
                     true
                 }
                 else -> false
