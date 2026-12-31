@@ -95,6 +95,7 @@ object TvDarkModal {
         root.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160L).start()
         targetBtn?.let { btn ->
             scroll.post {
+                if (!dialog.isShowing || !btn.isAttachedToWindow) return@post
                 btn.requestFocus()
                 scroll.smoothScrollTo(0, (btn.top - dp(context, 90)).coerceAtLeast(0))
             }
@@ -315,7 +316,7 @@ object TvDarkModal {
         root.addView(closeBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 42)))
 
         dialog.setContentView(root)
-        safeShow(context, dialog, onDismiss)
+        if (!safeShow(context, dialog, onDismiss)) return dialog
         closeBtn.requestFocus()
         return dialog
     }
@@ -387,7 +388,7 @@ object TvDarkModal {
         root.addView(btnRow)
 
         dialog.setContentView(root)
-        safeShow(context, dialog, onDismiss)
+        if (!safeShow(context, dialog, onDismiss)) return
         closeBtn.requestFocus()
     }
 
@@ -520,7 +521,9 @@ object TvDarkModal {
             win.attributes = params
         }
         if (!safeShow(context, dialog, registerToastOverlay = false)) return
-        targetBtn?.post { targetBtn.requestFocus() }
+        targetBtn?.post {
+            if (dialog.isShowing && targetBtn.isAttachedToWindow) targetBtn.requestFocus()
+        }
     }
 
     /**
@@ -640,6 +643,7 @@ object TvDarkModal {
         if (!safeShow(context, dialog, registerToastOverlay = false)) return
         targetBtn?.let { btn ->
             btn.post {
+                if (!dialog.isShowing || !btn.isAttachedToWindow) return@post
                 btn.requestFocus()
                 btn.parent?.requestChildFocus(btn, btn)
             }
@@ -768,8 +772,10 @@ object TvDarkModal {
             win.attributes = params
         }
         if (!safeShow(context, dialog, onDismiss, registerToastOverlay = false)) return
-        buttons.getOrNull(targetIdx)?.post {
-            buttons.getOrNull(targetIdx)?.requestFocus()
+        buttons.getOrNull(targetIdx)?.let { btn ->
+            btn.post {
+                if (dialog.isShowing && btn.isAttachedToWindow) btn.requestFocus()
+            }
         }
     }
 }

@@ -1,3 +1,8 @@
+## v5.98.0 (versionCode 147)
+- **全局深色弹窗延迟聚焦与展示失败护栏**（`TvDarkModal`）：为 `showChoiceList`、`showBottomActionDock`、`showRightSheet`、`showSpeedCapsule` 的 `post` 首焦回调补齐 `dialog.isShowing && isAttachedToWindow` 校验，并修复 `showQrPrompt` 与 `showQrDiagnostic` 未检查 `safeShow` 返回值即抢焦的问题。
+- **动态/评论 UP 头像缓存改为有界 LRU**（`BiliSocialApi`）：将 `upAvatarCache` 由无上限 `ConcurrentHashMap` 改为 400 条容量上限的同步 LRU 缓存，避免长时间大屏浏览导致内存持续累积。
+- **图片 CDN 缩放后缀跳过含 `#` Fragment 链接**（`ImageUrlOptimizer`）：避免对含 `#` 锚点的 B 站图片 URL 错误拼接 `@...webp` 缩放后缀。
+
 ## v5.97.0 (versionCode 146)
 - **检查更新多源竞速慢连接强制取消修复**（`UpdateManager`）：为 `fetchReleaseFromGithubApi` 与 `fetchReleaseFromGradleMirror` 登记在途 OkHttp `Call`，并在 `checkLatestReleaseResult` 与 `probeBestDownloadRoute` 的 `finally` 块中统一 `call.cancel()`，避免镜像已快速返回后仍被慢速直连 GitHub 阻塞 5–10 秒。
 - **直播防刷屏过滤器系统时钟回拨兜底**（`DanmakuFilter`）：在 `LiveAntiSpamFilter.shouldAllow` 的去重窗口与每秒频控清理中补齐负时间差保护，避免 Android TV 开机 NTP 校时回拨导致正常直播弹幕被误屏蔽。

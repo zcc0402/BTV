@@ -22,7 +22,7 @@ object ImageUrlOptimizer {
         val lower = url.lowercase()
         val isBiliCdn = lower.contains("hdslb.com/") || lower.contains("biliimg.com/")
         if (!isBiliCdn) return url
-        if (lower.contains(".gif") || url.contains("@") || url.contains("?")) return url
+        if (lower.contains(".gif") || url.contains("@") || url.contains("?") || url.contains("#")) return url
         return "$url$suffix"
     }
 }

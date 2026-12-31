@@ -617,4 +617,12 @@ class BtvCoreUnitTest {
         assertTrue(filter.shouldAllow("主播打得太好了", mode = 2, nowMs = 50_000L))
         assertTrue(filter.shouldAllow("下一把必赢", mode = 2, nowMs = 50_100L))
     }
+
+    @Test
+    fun imageUrlOptimizer_skipsFragmentAndGifUrls() {
+        val frag = "https://i0.hdslb.com/bfs/archive/abc.jpg#frag"
+        assertEquals(frag, com.bililitetv.util.ImageUrlOptimizer.forCardCover(frag))
+        val plain = "https://i0.hdslb.com/bfs/archive/abc.jpg"
+        assertEquals("$plain@480w_270h_1c.webp", com.bililitetv.util.ImageUrlOptimizer.forCardCover(plain))
+    }
 }

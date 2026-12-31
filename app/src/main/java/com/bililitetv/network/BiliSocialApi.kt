@@ -52,11 +52,13 @@ import java.util.zip.Inflater
  */
 class BiliSocialApi(private val core: BiliApiCore) {
 
-    private val upAvatarCache = java.util.concurrent.ConcurrentHashMap<Long, String>()
+    private val upAvatarCache = object : LinkedHashMap<Long, String>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, String>?): Boolean = size > 400
+    }
 
     private fun resolveUpAvatar(mid: Long): String {
         if (mid <= 0L) return ""
-        upAvatarCache[mid]?.let { return it }
+        synchronized(upAvatarCache) { upAvatarCache[mid] }?.let { return it }
         val face = runCatching {
             core.httpClient.get("https://api.bilibili.com/x/web-interface/card?mid=$mid").use { resp ->
                 val root = JSONObject(resp.body?.string().orEmpty())
@@ -64,7 +66,9 @@ class BiliSocialApi(private val core: BiliApiCore) {
                 core.normalizeUrl(f)
             }
         }.getOrDefault("")
-        if (face.isNotBlank()) upAvatarCache[mid] = face
+        if (face.isNotBlank()) {
+            synchronized(upAvatarCache) { upAvatarCache[mid] = face }
+        }
         return face
     }
 
