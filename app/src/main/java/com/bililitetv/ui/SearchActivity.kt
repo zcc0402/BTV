@@ -796,7 +796,13 @@ class SearchActivity : AppCompatActivity() {
                         if (autoFocusResults && !focusOnTabBar) {
                             if (list.isNotEmpty()) {
                                 binding.rvSearchResults.post {
-                                    binding.rvSearchResults.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                                    if (isFinishing || isDestroyed || mySearchSeq != searchSeq) return@post
+                                    val stillOnTabBar = currentFocus?.let {
+                                        isDescendantOf(it, binding.rvSearchTypes) || it === binding.btnSearchSort
+                                    } == true
+                                    if (!stillOnTabBar) {
+                                        binding.rvSearchResults.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                                    }
                                 }
                             } else {
                                 binding.btnDoSearch.requestFocus()

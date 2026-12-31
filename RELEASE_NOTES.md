@@ -1,3 +1,8 @@
+## v5.89.0 (versionCode 138)
+- **播放器发弹幕跨集隔离与章节/字幕越界防护**：为 `PlayerMenus.sendDanmakuNow` 补齐 `partSessionGen` 校验，避免切集瞬间旧视频弹幕误投屏到新分集；为 `showChapterPicker` 引入章节快照并用 `getOrNull` 替代下标直取（同步加固 `showSubtitlePicker`），杜绝切集清空章节期间点击越界崩溃。
+- **搜索结果首焦延迟回调防抢焦**：为 `SearchActivity` 结果列表首焦 `post` 补齐 `searchSeq`、退出态及分类/排序栏焦点二次校验，避免快速发起新搜索或焦点已移至分类栏时被上一帧延迟回调拉回结果首卡。
+- **详情页底部标签切换首焦防错位**：为 `DetailActivity.selectBottomTab` 的「相关推荐」与「热门评论」异步首焦 `post` 补齐 `activeBottomTab` 与退出态校验，避免快速切换标签时旧回调把焦点拉回已隐藏列表。
+
 ## v5.88.0 (versionCode 137)
 - **点播解析回调退出态护栏**：为 `PlayerActivity.loadPart` 的 `onSuccess` 与 `onFailure` 补齐 `isFinishing || isDestroyed` 校验，防止用户按返回键退出播放器瞬间迟到的选流结果继续调用 `startExoPlayback` 或操作已销毁视图。
 - **下一集流预取任务去重与协程取消透传**：为 `PlayerActivity.scheduleNextStreamPrefetch` 补齐启动前 `prefetchNextJob?.cancel()`、`isFinishing || isDestroyed` 护栏以及 `CancellationException` 透传，避免重复预取泄漏并确保切集或退出时即时中止冗余网络请求。

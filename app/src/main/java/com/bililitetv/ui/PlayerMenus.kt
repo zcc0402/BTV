@@ -331,11 +331,12 @@ internal fun PlayerActivity.showSendDanmakuModal() {
 internal fun PlayerActivity.sendDanmakuNow(cid: Long, text: String) {
     if (text.isBlank()) return
     val posMs = player?.currentPosition ?: 0L
+    val reqSessionGen = partSessionGen
     lifecycleScope.launch {
         val ok = runCatching { biliApi.sendDanmaku(aid, cid, text, posMs) }
             .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
             .getOrDefault(false)
-        if (isFinishing || isDestroyed) return@launch
+        if (reqSessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
         if (ok) {
             binding.danmakuView.pushLiveDanmaku(
                 DanmakuItem(
@@ -381,7 +382,7 @@ internal fun PlayerActivity.showSubtitlePicker() {
                 showNotice("字幕字号已切换为 ${nextSp.toInt()} sp")
             }
             else -> {
-                val track = tracks[which - 1]
+                val track = tracks.getOrNull(which - 1) ?: return@showRightSheet
                 val reqSessionGen = partSessionGen
                 lifecycleScope.launch {
                     val ok = runCatching { subtitleManager.selectTrack(track) }
@@ -397,14 +398,16 @@ internal fun PlayerActivity.showSubtitlePicker() {
 }
 
 internal fun PlayerActivity.showChapterPicker() {
-    if (chapters.isEmpty()) return
-    val labels = chapters.map { "${formatMs(it.fromSec * 1000L)}  ${it.title}" }
+    val snapshot = chapters.toList()
+    if (snapshot.isEmpty()) return
+    val labels = snapshot.map { "${formatMs(it.fromSec * 1000L)}  ${it.title}" }
     TvDarkModal.showRightSheet(
         context = this,
         title = "视频章节跳转",
         items = labels
     ) { which ->
-        val ch = chapters[which]
+        if (isFinishing || isDestroyed) return@showRightSheet
+        val ch = snapshot.getOrNull(which) ?: return@showRightSheet
         val targetMs = ch.fromSec * 1000L
         player?.seekTo(targetMs)
         binding.danmakuView.onSeekTo(ch.fromSec.toDouble())

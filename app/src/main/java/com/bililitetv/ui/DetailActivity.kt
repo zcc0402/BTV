@@ -528,6 +528,7 @@ class DetailActivity : AppCompatActivity() {
             binding.tvDetailCommentsEmpty.visibility = View.GONE
             if (focusContent) {
                 binding.rvRelated.post {
+                    if (isFinishing || isDestroyed || activeBottomTab != 0) return@post
                     binding.rvRelated.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
                         ?: binding.btnTabRelated.requestFocus()
                 }
@@ -537,6 +538,7 @@ class DetailActivity : AppCompatActivity() {
             updateCommentsPaneVisibility()
             if (focusContent) {
                 binding.rvComments.post {
+                    if (isFinishing || isDestroyed || activeBottomTab != 1) return@post
                     if (commentAdapter.itemCount > 0) {
                         binding.rvComments.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
                             ?: binding.btnTabComments.requestFocus()
