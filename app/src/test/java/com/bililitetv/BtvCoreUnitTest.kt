@@ -439,4 +439,20 @@ class BtvCoreUnitTest {
         assertFalse(f.shouldAllow("第四条同一秒内应被限流", mode = 2, nowMs = 10_500L))
         assertTrue(f.shouldAllow("下一秒恢复放行", mode = 2, nowMs = 11_300L))
     }
+
+    @Test
+    fun subtitleManager_handlesOverlappingAndNestedBilingualCues() {
+        val cues = listOf(
+            com.bililitetv.model.SubtitleCue(10.0, 15.0, "第一句长字幕"),
+            com.bililitetv.model.SubtitleCue(11.0, 12.0, "[音效] 掌声"),
+            com.bililitetv.model.SubtitleCue(16.0, 18.0, "第二句独立字幕")
+        )
+        val maxDur = cues.maxOf { it.toSec - it.fromSec }
+        assertEquals(null, com.bililitetv.util.SubtitleManager.resolveCueAt(cues, 9.5, maxDur))
+        assertEquals("第一句长字幕", com.bililitetv.util.SubtitleManager.resolveCueAt(cues, 10.5, maxDur))
+        assertEquals("第一句长字幕\n[音效] 掌声", com.bililitetv.util.SubtitleManager.resolveCueAt(cues, 11.5, maxDur))
+        assertEquals("第一句长字幕", com.bililitetv.util.SubtitleManager.resolveCueAt(cues, 13.0, maxDur))
+        assertEquals(null, com.bililitetv.util.SubtitleManager.resolveCueAt(cues, 15.5, maxDur))
+        assertEquals("第二句独立字幕", com.bililitetv.util.SubtitleManager.resolveCueAt(cues, 17.0, maxDur))
+    }
 }

@@ -30,7 +30,7 @@ class LiveDanmakuClient(
 
     companion object {
         private const val MAX_INFLATE_BYTES = 4 * 1024 * 1024
-        private const val MAX_RECONNECT_ATTEMPTS = 3
+        private const val MAX_RECONNECT_ATTEMPTS = 8
     }
 
     private val stateLock = Any()
@@ -138,7 +138,7 @@ class LiveDanmakuClient(
             if (reconnectCount >= MAX_RECONNECT_ATTEMPTS) return
             val info = lastInfo ?: return
             reconnectCount += 1
-            val delayMs = (1L shl reconnectCount) * 1500L // 3s -> 6s -> 12s
+            val delayMs = ((1L shl reconnectCount.coerceAtMost(4)) * 1500L).coerceAtMost(30_000L)
             reconnectFuture?.cancel(false)
             reconnectFuture = ensureSchedulerLocked().schedule({
                 synchronized(stateLock) {
@@ -154,8 +154,12 @@ class LiveDanmakuClient(
         heartbeatFuture?.cancel(false)
         heartbeatFuture = ensureSchedulerLocked().scheduleAtFixedRate({
             if (closed) return@scheduleAtFixedRate
-            runCatching {
+            val sent = runCatching {
                 ws.send(packPacket(op = 2, body = "[object Object]".toByteArray()).toByteString())
+            }.getOrDefault(false)
+            if (!sent) {
+                runCatching { ws.cancel() }
+                scheduleReconnectIfNeeded(ws)
             }
         }, 25_000L, 30_000L, TimeUnit.MILLISECONDS)
     }

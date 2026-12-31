@@ -16,6 +16,9 @@ class SubtitleManager(private val httpClient: BiliHttpClient) {
     @Volatile
     private var cues: List<SubtitleCue> = emptyList()
 
+    @Volatile
+    private var maxCueDurationSec: Double = 0.0
+
     private val selectionSeq = AtomicLong(0L)
 
     var tracks: List<SubtitleTrack> = emptyList()
@@ -30,12 +33,14 @@ class SubtitleManager(private val httpClient: BiliHttpClient) {
         tracks = newTracks.filter { it.url.isNotBlank() }
         activeTrack = null
         cues = emptyList()
+        maxCueDurationSec = 0.0
     }
 
     fun clearActiveTrack() {
         selectionSeq.incrementAndGet()
         activeTrack = null
         cues = emptyList()
+        maxCueDurationSec = 0.0
     }
 
     suspend fun selectTrack(track: SubtitleTrack): Boolean = withContext(Dispatchers.IO) {
@@ -76,6 +81,7 @@ class SubtitleManager(private val httpClient: BiliHttpClient) {
         if (loaded.isEmpty()) return@withContext false
 
         activeTrack = track
+        maxCueDurationSec = loaded.maxOfOrNull { (it.toSec - it.fromSec).coerceAtLeast(0.0) } ?: 0.0
         cues = loaded
         true
     }
@@ -103,23 +109,38 @@ class SubtitleManager(private val httpClient: BiliHttpClient) {
         }
     }
 
-    fun cueAt(posSec: Double): String? {
-        val list = cues
-        if (list.isEmpty()) return null
-        var low = 0
-        var high = list.lastIndex
-        var candidate = -1
-        while (low <= high) {
-            val mid = (low + high) ushr 1
-            if (list[mid].fromSec <= posSec) {
-                candidate = mid
-                low = mid + 1
-            } else {
-                high = mid - 1
+    fun cueAt(posSec: Double): String? = resolveCueAt(cues, posSec, maxCueDurationSec)
+
+    companion object {
+        fun resolveCueAt(list: List<SubtitleCue>, posSec: Double, maxDurationSec: Double = Double.POSITIVE_INFINITY): String? {
+            if (list.isEmpty()) return null
+            var low = 0
+            var high = list.lastIndex
+            var candidate = -1
+            while (low <= high) {
+                val mid = (low + high) ushr 1
+                if (list[mid].fromSec <= posSec) {
+                    candidate = mid
+                    low = mid + 1
+                } else {
+                    high = mid - 1
+                }
             }
+            if (candidate < 0) return null
+            val active = ArrayList<String>(2)
+            var idx = candidate
+            while (idx >= 0) {
+                val cue = list[idx]
+                if (posSec - cue.fromSec > maxDurationSec) break
+                if (posSec <= cue.toSec) {
+                    active.add(cue.content)
+                }
+                idx--
+            }
+            if (active.isEmpty()) return null
+            if (active.size == 1) return active[0]
+            active.reverse()
+            return active.joinToString("\n")
         }
-        if (candidate < 0) return null
-        val cue = list[candidate]
-        return if (posSec <= cue.toSec) cue.content else null
     }
 }

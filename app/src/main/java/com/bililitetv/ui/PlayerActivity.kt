@@ -757,7 +757,13 @@ class PlayerActivity : AppCompatActivity() {
                 CrashLogger.logError("PLAYER", "Error bvid=$bvid qn=$currentQn cdn=$cdnIndex playing=$shouldAutoPlay: ${error.errorCodeName}", error)
                 val isDecodeError = error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
-                    error.errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+                val isAudioError = error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_INIT_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_WRITE_FAILED
                 if (isDecodeError && info != null) {
                     val posSec = ((player?.currentPosition ?: 0L) / 1000L).toInt()
                     failedCodecIdsForCurrent.add(info.codecId)
@@ -782,7 +788,7 @@ class PlayerActivity : AppCompatActivity() {
                     if (shouldAutoPlay) TvToast.show(this@PlayerActivity, "视频硬解异常，请按菜单键切换清晰度或编码", 3200L)
                     return
                 }
-                if (info != null && !usingFallbackAudio && info.fallbackAudioUrls.isNotEmpty()) {
+                if (isAudioError && info != null && !usingFallbackAudio && info.fallbackAudioUrls.isNotEmpty()) {
                     usingFallbackAudio = true
                     binding.layoutPlayerLoading.visibility = View.VISIBLE
                     binding.tvPlayerStatus.text = "正在切换标准 AAC 音轨…"
