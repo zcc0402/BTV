@@ -1,3 +1,8 @@
+## v5.88.0 (versionCode 137)
+- **点播解析回调退出态护栏**：为 `PlayerActivity.loadPart` 的 `onSuccess` 与 `onFailure` 补齐 `isFinishing || isDestroyed` 校验，防止用户按返回键退出播放器瞬间迟到的选流结果继续调用 `startExoPlayback` 或操作已销毁视图。
+- **下一集流预取任务去重与协程取消透传**：为 `PlayerActivity.scheduleNextStreamPrefetch` 补齐启动前 `prefetchNextJob?.cancel()`、`isFinishing || isDestroyed` 护栏以及 `CancellationException` 透传，避免重复预取泄漏并确保切集或退出时即时中止冗余网络请求。
+- **直播拉流回调退出态护栏**：为 `LivePlayerActivity.loadLiveStream` 的 `onSuccess` 与 `onFailure` 补齐 `isFinishing || isDestroyed` 校验，防止退出直播间后迟到的拉流响应继续触发起播、关注状态查询或残留错误提示条。
+
 ## v5.87.0 (versionCode 136)
 - **「随心看」换台入口防重入保护**：为 `MainActivity.launchTvChannelMode` 增加 `tvChannelLaunchJob` 活跃态拦截，避免弱网下遥控器连按确认键并发改写换台队列并重复拉起多个播放器页面。
 - **首页静默刷新协程取消透传**：为 `MainActivity.silentRefreshCurrentTab` 的 `runCatching` 补齐 `CancellationException` 透传，避免快速切换频道或退出首页时吞掉协程取消信号。

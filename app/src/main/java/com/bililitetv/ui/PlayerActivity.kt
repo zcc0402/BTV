@@ -1084,7 +1084,7 @@ class PlayerActivity : AppCompatActivity() {
                     else -> biliApi.fetchPlayStream(bvid, cid, currentQn, epId = epId, excludeCodecIds = failedCodecIdsForCurrent.toSet())
                 }
             }.onSuccess { streamInfo ->
-                if (sessionGen != partSessionGen) return@onSuccess
+                if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@onSuccess
                 currentStreamInfo = streamInfo
                 activeAudioTrackIndex = streamInfo.activeAudioIndex
                 currentQn = streamInfo.actualQn
@@ -1097,7 +1097,7 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }.onFailure { err ->
                 if (err is kotlinx.coroutines.CancellationException) throw err
-                if (sessionGen != partSessionGen) return@onFailure
+                if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@onFailure
                 CrashLogger.logError("PLAYURL", "Resolve failed bvid=$bvid qn=$currentQn", err)
                 binding.pbPlayerLoading.visibility = View.GONE
                 binding.tvPlayerStatus.text = "解析失败: ${err.message}"
@@ -2246,18 +2246,22 @@ class PlayerActivity : AppCompatActivity() {
         val key = "$nextBvid:$nextCid:$qn"
         if (nextCid > 0L && prefetchedStreams.containsKey(key)) return
 
+        prefetchNextJob?.cancel()
         prefetchNextJob = lifecycleScope.launch {
             runCatching {
                 val resolvedCid = if (nextCid > 0L) nextCid else biliApi.fetchVideoDetail(nextBvid).cid
-                if (resolvedCid <= 0L) return@runCatching
+                if (resolvedCid <= 0L || isFinishing || isDestroyed) return@runCatching
                 val resolvedKey = "$nextBvid:$resolvedCid:$qn"
                 if (prefetchedStreams.containsKey(resolvedKey)) return@runCatching
                 val info = biliApi.fetchPlayStream(nextBvid, resolvedCid, qn)
+                if (isFinishing || isDestroyed) return@runCatching
                 if (prefetchedStreams.size >= 4) {
                     val oldest = prefetchedStreams.keys.firstOrNull()
                     if (oldest != null) prefetchedStreams.remove(oldest)
                 }
                 prefetchedStreams[resolvedKey] = System.currentTimeMillis() to info
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
             }
         }
     }
