@@ -563,4 +563,29 @@ class BtvCoreUnitTest {
         assertTrue(com.bililitetv.util.VoiceMicProbeMath.isVoiceRelatedKeyCode(com.bililitetv.util.VoiceMicProbeMath.KEYCODE_ASSIST))
         assertFalse(com.bililitetv.util.VoiceMicProbeMath.isVoiceRelatedKeyCode(23))
     }
+
+    @Test
+    fun searchInputResolver_supportsTBilibiliDynamicLinks() {
+        val tLink = com.bililitetv.util.SearchInputResolver.resolve("https://t.bilibili.com/987654321098765432?tab=2")
+        assertEquals(com.bililitetv.util.SearchDirectTarget.Dynamic("987654321098765432"), tLink)
+
+        val opusLink = com.bililitetv.util.SearchInputResolver.resolve("https://www.bilibili.com/opus/123456789012345678")
+        assertEquals(com.bililitetv.util.SearchDirectTarget.Dynamic("123456789012345678"), opusLink)
+    }
+
+    @Test
+    fun protobufDanmakuParser_clampsTruncatedElemWithoutBleedingIntoNextElem() {
+        // Elem 1: valid text "A" (field 7, len 1, 'A') followed by a truncated varint field 2 (0x10, 0x80) at elem end
+        val elem1 = byteArrayOf(0x3A, 0x01, 'A'.code.toByte(), 0x10, 0x80.toByte())
+        // Elem 2: valid progress=2000ms (field 2 = 2000 -> 0xD0 0x0F) and text "B" (field 7 = "B")
+        val elem2 = byteArrayOf(0x10, 0xD0.toByte(), 0x0F, 0x3A, 0x01, 'B'.code.toByte())
+        val payload = byteArrayOf(0x0A, elem1.size.toByte()) + elem1 + byteArrayOf(0x0A, elem2.size.toByte()) + elem2
+
+        val parsed = com.bililitetv.network.ProtobufDanmakuParser.parseSegment(payload)
+        assertEquals(2, parsed.size)
+        assertEquals("A", parsed[0].text)
+        assertEquals(0.0, parsed[0].timeSec, 0.001)
+        assertEquals("B", parsed[1].text)
+        assertEquals(2.0, parsed[1].timeSec, 0.001)
+    }
 }

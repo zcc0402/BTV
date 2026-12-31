@@ -359,7 +359,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
 
     fun updatePlayback(positionSec: Double, isPlaying: Boolean) {
         isPlayingState = isPlaying
-        if (!isDanmakuVisible || width <= 0 || height <= 0) {
+        if (!isAttachedToWindow || !isDanmakuVisible || width <= 0 || height <= 0) {
             stopVsync()
             return
         }

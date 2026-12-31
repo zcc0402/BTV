@@ -1,3 +1,8 @@
+## v5.93.0 (versionCode 142)
+- **点播弹幕离屏渲染与 Bitmap 分配防护**（`DanmakuOverlayView`）：为 `updatePlayback` 补齐 `!isAttachedToWindow` 校验，避免页面退场或窗口分离瞬间在旧宽高仍大于 0 时继续生成弹幕条目与 `ARGB_8888` 纹理。
+- **分段弹幕 Protobuf 解析单条边界钳位**（`ProtobufDanmakuParser`）：为 `readVarint` 与 `skipField` 增加 `limit` 边界参数并在 `parseElem` 内严格限定在当前元素 `end` 范围内，防止畸形/截断 varint 跨元素越界吞噬后续弹幕。
+- **搜索直达支持 `t.bilibili.com` 动态分享链接**（`SearchInputResolver`）：与评论区链接解析对齐，支持在电视搜索或手机扫码推送中直接解析 `t.bilibili.com/<id>` 动态链接并直达动态阅读器。
+
 ## v5.92.0 (versionCode 141)
 - **评论表情异步加载防内存泄漏与离屏写回防护**（`CommentEmoteRenderer`）：改用 `applicationContext` 发起 Coil 表情请求，并在回调中通过 `WeakReference<TextView>` 与 `isAttachedToWindow` 校验，避免弱网下载表情期间强引用滞留页面视图或向已离屏文本写入 Span。
 - **全局浮层 Toast 窗口附着校验与过期节点自愈**（`TvToast`）：展示前校验 `decor.isAttachedToWindow`，并在缓存胶囊视图已脱离父容器时自动清理重建，避免窗口重建边界下提示条静默丢失。

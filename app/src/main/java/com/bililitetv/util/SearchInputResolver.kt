@@ -23,7 +23,7 @@ object SearchInputResolver {
     )
     private val URL_LIVE_REGEX = Regex("""live\.bilibili\.com/(?:h5/)?(\d+)""", RegexOption.IGNORE_CASE)
     private val URL_ARTICLE_REGEX = Regex("""bilibili\.com/read/(cv\d+)""", RegexOption.IGNORE_CASE)
-    private val URL_OPUS_REGEX = Regex("""bilibili\.com/opus/(\d+)""", RegexOption.IGNORE_CASE)
+    private val URL_OPUS_REGEX = Regex("""(?:(?:www\.)?bilibili\.com/opus|t\.bilibili\.com)/(\d+)""", RegexOption.IGNORE_CASE)
     private val URL_SPACE_REGEX = Regex("""space\.bilibili\.com/(\d+)""", RegexOption.IGNORE_CASE)
 
     fun resolve(rawInput: String): SearchDirectTarget? {

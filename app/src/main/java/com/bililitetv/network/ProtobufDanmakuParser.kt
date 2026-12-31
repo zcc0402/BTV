@@ -42,39 +42,42 @@ object ProtobufDanmakuParser {
         var content = ""
 
         while (idx < end) {
-            val (tag, nextIdx) = readVarint(bytes, idx)
-            if (nextIdx <= idx) break
+            val (tag, nextIdx) = readVarint(bytes, idx, end)
+            if (nextIdx <= idx || nextIdx > end) break
             idx = nextIdx
             val fieldNum = (tag ushr 3).toInt()
             val wireType = (tag and 0x7L).toInt()
             when {
                 fieldNum == 2 && wireType == 0 -> {
-                    val (v, n) = readVarint(bytes, idx)
+                    val (v, n) = readVarint(bytes, idx, end)
+                    if (n <= idx || n > end) break
                     progressMs = v
                     idx = n
                 }
                 fieldNum == 3 && wireType == 0 -> {
-                    val (v, n) = readVarint(bytes, idx)
+                    val (v, n) = readVarint(bytes, idx, end)
+                    if (n <= idx || n > end) break
                     mode = v.toInt()
                     idx = n
                 }
                 fieldNum == 5 && wireType == 0 -> {
-                    val (v, n) = readVarint(bytes, idx)
+                    val (v, n) = readVarint(bytes, idx, end)
+                    if (n <= idx || n > end) break
                     color = v.toInt()
                     idx = n
                 }
                 fieldNum == 7 && wireType == 2 -> {
-                    val (len, s) = readVarint(bytes, idx)
+                    val (len, s) = readVarint(bytes, idx, end)
                     val remaining = (end - s).toLong()
-                    if (len < 0L || s > end || len > remaining) break
+                    if (s <= idx || len < 0L || s > end || len > remaining) break
                     val e = s + len.toInt()
                     content = String(bytes, s, e - s, Charsets.UTF_8).trim()
                     if (e <= idx) break
                     idx = e
                 }
                 else -> {
-                    val next = skipField(bytes, idx, wireType)
-                    if (next <= idx) break
+                    val next = skipField(bytes, idx, wireType, end)
+                    if (next <= idx || next > end) break
                     idx = next
                 }
             }
@@ -88,11 +91,12 @@ object ProtobufDanmakuParser {
         )
     }
 
-    private fun readVarint(bytes: ByteArray, start: Int): Pair<Long, Int> {
+    private fun readVarint(bytes: ByteArray, start: Int, limit: Int = bytes.size): Pair<Long, Int> {
+        val safeLimit = limit.coerceAtMost(bytes.size)
         var shift = 0
         var value = 0L
         var i = start
-        while (i < bytes.size && shift < 64) {
+        while (i < safeLimit && shift < 64) {
             val b = bytes[i++].toInt() and 0xFF
             value = value or ((b and 0x7F).toLong() shl shift)
             if ((b and 0x80) == 0) break
@@ -101,15 +105,18 @@ object ProtobufDanmakuParser {
         return value to i
     }
 
-    private fun skipField(bytes: ByteArray, start: Int, wireType: Int): Int = when (wireType) {
-        0 -> readVarint(bytes, start).second
-        1 -> (start + 8).coerceAtMost(bytes.size)
-        2 -> {
-            val (len, s) = readVarint(bytes, start)
-            val remaining = (bytes.size - s).toLong()
-            if (len < 0L || len > remaining) bytes.size else s + len.toInt()
+    private fun skipField(bytes: ByteArray, start: Int, wireType: Int, limit: Int = bytes.size): Int {
+        val safeLimit = limit.coerceAtMost(bytes.size)
+        return when (wireType) {
+            0 -> readVarint(bytes, start, safeLimit).second
+            1 -> (start + 8).coerceAtMost(safeLimit)
+            2 -> {
+                val (len, s) = readVarint(bytes, start, safeLimit)
+                val remaining = (safeLimit - s).toLong()
+                if (len < 0L || s > safeLimit || len > remaining) safeLimit else s + len.toInt()
+            }
+            5 -> (start + 4).coerceAtMost(safeLimit)
+            else -> safeLimit
         }
-        5 -> (start + 4).coerceAtMost(bytes.size)
-        else -> bytes.size
     }
 }
