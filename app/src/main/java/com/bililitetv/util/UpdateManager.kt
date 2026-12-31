@@ -14,6 +14,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
@@ -406,7 +407,7 @@ object UpdateManager {
             }
 
             if (outcome.isSuccess) return@withContext outcome
-            kotlinx.coroutines.ensureActive()
+            ensureActive()
 
             // Final fallback: direct GitHub redirect
             val redirectFallback = runCatching { checkLatestReleaseViaWebRedirect(context, cleanRepo) }

@@ -38,6 +38,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 class MainActivity : AppCompatActivity() {
@@ -1753,7 +1754,7 @@ class MainActivity : AppCompatActivity() {
                     val bytes = BiliApp.httpClient.okHttpClient.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) null else resp.body?.bytes()
                     } ?: return@runCatching emptyList<Bitmap>()
-                    kotlinx.coroutines.ensureActive()
+                    ensureActive()
                     if (bytes.isEmpty() || bytes.size > 4 * 1024 * 1024) return@runCatching emptyList<Bitmap>()
                     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
