@@ -66,7 +66,7 @@ class BiliLiveApi(private val core: BiliApiCore) {
                 }
                 if (dynamicAreas.isNotEmpty()) base + dynamicAreas else DEFAULT_AREA_TABS
             }
-        }.getOrDefault(DEFAULT_AREA_TABS)
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(DEFAULT_AREA_TABS)
     }
 
     suspend fun fetchLiveRooms(
@@ -202,7 +202,9 @@ class BiliLiveApi(private val core: BiliApiCore) {
                 val url = "https://api.live.bilibili.com/room/v3/Area/getRoomList" +
                     "?platform=web&parent_area_id=$areaId&cate_id=0&area_id=0" +
                     "&sort_type=${if (sortByOnline) "online" else "livetime"}&page=$page&page_size=8"
-                runCatching { parseLiveListUrl(url, followedOnly = false) }.getOrDefault(emptyList())
+                runCatching { parseLiveListUrl(url, followedOnly = false) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrDefault(emptyList())
             }
         }.awaitAll()
 
@@ -340,7 +342,7 @@ class BiliLiveApi(private val core: BiliApiCore) {
                 val wssPort = hostObj?.optInt("wss_port", 443) ?: 443
                 LiveDanmuInfo(wsUrl = "wss://$host:$wssPort/sub", token = token)
             }
-        }.getOrNull()
+        }.onFailure { if (it is CancellationException) throw it }.getOrNull()
     }
 
     suspend fun fetchLiveStreamInfo(roomId: Long, targetQn: Int = 10000): LiveStreamInfo =
@@ -431,7 +433,7 @@ class BiliLiveApi(private val core: BiliApiCore) {
                         uname = ai?.optString("uname").orEmpty()
                     }
                 }
-            }
+            }.onFailure { if (it is CancellationException) throw it }
             val finalUrls = collectedLines.toList().ifEmpty { listOfNotNull(resolvedUrl.takeIf { it.isNotBlank() }) }
             val resolvedLiveStatus = if (liveStatus >= 0) liveStatus else if (finalUrls.isNotEmpty()) 1 else 0
 
@@ -464,6 +466,6 @@ class BiliLiveApi(private val core: BiliApiCore) {
                     coverUrl = core.normalizeUrl(data.optString("cover"))
                 )
             }
-        }.getOrDefault(UpLiveStatus(false))
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(UpLiveStatus(false))
     }
 }

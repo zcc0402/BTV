@@ -102,6 +102,7 @@ object TvToast {
             val decor = targetWindow.decorView as? FrameLayout ?: return@runOnUiThread
 
             val holder = holders.getOrPut(targetWindow) {
+                val winRef = java.lang.ref.WeakReference(targetWindow)
                 val tv = TextView(activity).apply {
                     setBackgroundResource(R.drawable.toast_pill_bg)
                     setTextColor(Color.parseColor("#F3F6FB"))
@@ -117,7 +118,23 @@ object TvToast {
                     ).apply { topMargin = dp(28) }
                     decor.addView(this, lp)
                 }
-                ToastHolder(tv)
+                val created = ToastHolder(tv)
+                tv.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) = Unit
+                    override fun onViewDetachedFromWindow(v: View) {
+                        v.removeOnAttachStateChangeListener(this)
+                        created.hideRunnable?.let { tv.removeCallbacks(it) }
+                        created.hideRunnable = null
+                        tv.animate().cancel()
+                        winRef.get()?.let { win ->
+                            if (holders[win] === created) holders.remove(win)
+                            synchronized(overlayWindowStack) {
+                                overlayWindowStack.removeAll { it.get() == null || it.get() === win }
+                            }
+                        }
+                    }
+                })
+                created
             }
 
             val pill = holder.pill
