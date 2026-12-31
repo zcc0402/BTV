@@ -1,3 +1,8 @@
+## v5.85.0 (versionCode 134)
+- **快进缩略图跨雪碧图裁切竞态修复**：将 `VideoshotPreviewer.getFrameAt` 的雪碧图宽高读取与裁剪逻辑统一收口至 `synchronized(this)` 内，消除跨图快进时旧图被并发 `recycle()` 引起的 TOCTOU 竞态，并在 `PlayerOverlays.showSeekPreview` 补充 `!bmp.isRecycled` 护栏。
+- **局域网搜片/日志服务启停同步与停止后回调防护**：为 `LanSearchServer` 与 `LanLogServer` 的 `start()`/`stop()` 补充 `@Synchronized` 并将 `sessionToken` 声明为 `@Volatile`，同时在 `LanSearchServer` 主线程回调中增加 `running` 校验，防止服务已停止或页面退出后仍触发过期搜索回调。
+- **播放器评论侧栏与底部抽屉异步首焦防抢焦**：为 `PlayerOverlays` 中评论侧栏加载完成及底部相关推荐抽屉展开后的 `post { requestFocus() }` 补齐 `isFinishing || isDestroyed` 与面板可见性校验，避免用户快速关闭浮层时焦点被延迟回调拉回隐藏容器。
+
 ## v5.84.0 (versionCode 133)
 - **楼中楼评论弹窗显示异常清理与扫码协程收敛**：为 `CommentThreadDialog` 补齐 `dialog.show()` 失败时的 `lifecycleObserver` 卸载与早退防护，并为「手机扫码回复」补充 `qrJob` 取消去重与 `dialog.isShowing` 校验，避免弹窗已关闭后弹出孤立二维码框。
 - **UP 主空间异步回调退出态护栏**：为 `SpaceActivity.loadPage` 的 `onSuccess`、`onFailure` 及首焦 `post` 回调补齐 `isFinishing || isDestroyed` 校验，防止快速返回退出后迟到响应操作已销毁视图。

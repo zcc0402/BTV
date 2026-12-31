@@ -335,7 +335,7 @@ internal fun PlayerActivity.showSeekPreview(targetMs: Long, deltaLabel: String) 
             null
         }
         if (reqGen != partSessionGen || isFinishing || isDestroyed) return@launch
-        if (bmp != null) {
+        if (bmp != null && !bmp.isRecycled) {
             binding.ivSeekThumb.visibility = View.VISIBLE
             binding.ivSeekThumb.setImageBitmap(bmp)
         } else {
@@ -389,6 +389,7 @@ internal fun PlayerActivity.loadPlayerSidebarComments(reset: Boolean = true, clo
                 if (items.isNotEmpty()) {
                     binding.tvPlayerCommentsStatus.visibility = View.GONE
                     binding.rvPlayerComments.post {
+                        if (isFinishing || isDestroyed || binding.layoutCommentSidebar.visibility != View.VISIBLE) return@post
                         binding.rvPlayerComments.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
                             ?: binding.rvPlayerComments.requestFocus()
                     }
@@ -446,6 +447,7 @@ internal fun PlayerActivity.setRelatedShelfVisible(visible: Boolean) {
             if (win.isNotEmpty()) (curIdx + 1).coerceAtMost(win.lastIndex).coerceAtLeast(0) else 0
         } else 0
         binding.rvPlayerRelated.post {
+            if (isFinishing || isDestroyed || binding.layoutRelatedShelf.visibility != View.VISIBLE) return@post
             if (miniRelatedAdapter.itemCount > 0) {
                 binding.rvPlayerRelated.scrollToPosition(focusIdx)
                 binding.rvPlayerRelated.findViewHolderForAdapterPosition(focusIdx)?.itemView?.requestFocus()

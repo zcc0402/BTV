@@ -26,9 +26,11 @@ class LanSearchServer(
     private var running = false
     private var serverSocket: ServerSocket? = null
     private var workerPool: ExecutorService? = null
+    @Volatile
     private var sessionToken: String = ""
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    @Synchronized
     fun start(): String? {
         stop()
         val ip = findLanIpv4() ?: return null
@@ -56,6 +58,7 @@ class LanSearchServer(
         }.getOrNull()
     }
 
+    @Synchronized
     fun stop() {
         running = false
         mainHandler.removeCallbacksAndMessages(null)
@@ -89,8 +92,8 @@ class LanSearchServer(
                         ?.removePrefix("q=")
                         .orEmpty()
                     val decoded = runCatching { URLDecoder.decode(rawQuery.take(2048), "UTF-8") }.getOrDefault("").trim().take(400)
-                    if (decoded.isNotBlank()) {
-                        mainHandler.post { onQueryReceived(decoded) }
+                    if (running && decoded.isNotBlank()) {
+                        mainHandler.post { if (running) onQueryReceived(decoded) }
                     }
                     writeResponse(s, "200 OK", "application/json; charset=utf-8", """{"ok":true}""")
                 }

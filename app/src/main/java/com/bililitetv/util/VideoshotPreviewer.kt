@@ -55,17 +55,16 @@ class VideoshotPreviewer(private val httpClient: BiliHttpClient) {
         val sheetUrl = m.imageUrls.getOrNull(sheetIdx) ?: return@withContext null
 
         val sheet = loadSheet(gen, sheetIdx, sheetUrl) ?: return@withContext null
-        if (gen != generation.get() || sheet.isRecycled) return@withContext null
         val col = localIdx % m.xLen
         val row = localIdx / m.xLen
-        val left = (col * m.xSize).coerceIn(0, (sheet.width - 1).coerceAtLeast(0))
-        val top = (row * m.ySize).coerceIn(0, (sheet.height - 1).coerceAtLeast(0))
-        val w = m.xSize.coerceAtMost(sheet.width - left)
-        val h = m.ySize.coerceAtMost(sheet.height - top)
-        if (w <= 0 || h <= 0) return@withContext null
 
         synchronized(this) {
             if (gen != generation.get() || sheet.isRecycled) return@withContext null
+            val left = (col * m.xSize).coerceIn(0, (sheet.width - 1).coerceAtLeast(0))
+            val top = (row * m.ySize).coerceIn(0, (sheet.height - 1).coerceAtLeast(0))
+            val w = m.xSize.coerceAtMost(sheet.width - left)
+            val h = m.ySize.coerceAtMost(sheet.height - top)
+            if (w <= 0 || h <= 0) return@withContext null
             runCatching { Bitmap.createBitmap(sheet, left, top, w, h) }.getOrNull()
         }
     }

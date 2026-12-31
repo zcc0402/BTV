@@ -24,11 +24,13 @@ class LanLogServer {
 
     private var serverSocket: ServerSocket? = null
     private var workerPool: ExecutorService? = null
+    @Volatile
     private var sessionToken: String = ""
 
     @Volatile
     private var running = false
 
+    @Synchronized
     fun start(): String? {
         stop()
         val ip = getLocalIpv4() ?: return null
@@ -267,6 +269,7 @@ function clearLogs(){
 </html>"""
     }
 
+    @Synchronized
     fun stop() {
         running = false
         runCatching { serverSocket?.close() }
