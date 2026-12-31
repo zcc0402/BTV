@@ -356,6 +356,8 @@ internal fun PlayerActivity.loadPlayerSidebarComments(reset: Boolean = true, clo
             binding.tvPlayerCommentsStatus.visibility = View.VISIBLE
         }
     }
+    val reqGen = partSessionGen
+    val reqBvid = bvid
     val reqCursor = sidebarCommentCursor
     val reqSort = commentSortMode
     var myJob: kotlinx.coroutines.Job? = null
@@ -372,7 +374,7 @@ internal fun PlayerActivity.loadPlayerSidebarComments(reset: Boolean = true, clo
                 }
             } else null
             if (isFinishing || isDestroyed) return@launch
-            if ((aid != targetAid && targetAid > 0L) || reqSort != commentSortMode) {
+            if (reqGen != partSessionGen || reqBvid != bvid || reqSort != commentSortMode) {
                 return@launch
             }
             val items = res?.items.orEmpty()

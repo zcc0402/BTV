@@ -1,6 +1,6 @@
-## BTV v5.72.0 更新日志
+## BTV v5.73.0 更新日志
 
-### 设置页与评论楼中楼稳定性优化
-- **修复扫码登录后返回设置页状态不刷新（`SettingsActivity`）**：新增 `onResume()` 登录态变化检测，从扫码登录页返回后自动同步刷新账号卡片与凭证健康状态并保持焦点；同时为凭证检测补充协程取消与异常兜底，为缓存清理补充并发互斥保护。
-- **修复局域网诊断日志服务取消竞态与端口泄漏（`SettingsActivity`）**：`openDiagnosticLogs()` 在 IO 阶段捕获协程取消并立即释放 `LanLogServer` 监听端口，仅在主线程确认页面存活后挂载实例引用，消除页面销毁或连续点击时的端口与线程泄漏。
-- **消除评论楼中楼弹窗窗口泄漏与稳定 ID 冲突（`CommentThreadDialog`）**：绑定宿主 `Activity` 生命周期观察者在 `onDestroy` 时自动关闭弹窗并清理 `TvToast` 浮层引用，同时将主评头 `getItemId(0)` 调整为 `-1L` 避免与 `rpid == 0` 的回复发生稳定 ID 冲突。
+### 直播交互稳定性、弹窗生命周期与播放器评论竞态修复
+- **修复直播间抽屉画质直调、关注竞态与断流重连体验（`LivePlayerActivity`）**：左右键快速调节「直播画质」时立即更新目标清晰度并重置硬解回退计数，解决连续切画质时回显旧值与重复请求同一画质的问题；为「关注主播」补充并发互斥锁防止连按触发重复请求；当直播间未开播或拉流失败时按确定键自动触发重新拉流，不再误提示「已回到直播最新画面」。
+- **消除专栏阅读与大图预览弹窗窗口泄漏（`ArticleReaderDialog`、`ImagePreviewDialog`）**：为两个全屏弹窗绑定宿主 `LifecycleOwner` 的 `DefaultLifecycleObserver`，宿主页面销毁时自动关闭弹窗并清理 `TvToast` 浮层引用，避免 `WindowLeaked` 与浮层指针残留。
+- **修复播放器评论侧边栏跨视频切换竞态（`PlayerOverlays`）**：`loadPlayerSidebarComments()` 改用 `partSessionGen` + `bvid` 会话代次校验，防止旧视频 `ensureAid()` 返回空值或延迟回调污染并关闭新视频的评论侧边栏。

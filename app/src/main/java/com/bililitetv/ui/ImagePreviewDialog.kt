@@ -14,6 +14,8 @@ import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import coil.dispose
 import coil.imageLoader
 import coil.load
@@ -214,7 +216,15 @@ object ImagePreviewDialog {
 
         dialog.setContentView(root)
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        val owner = context as? LifecycleOwner
+        val lifecycleObserver = object : DefaultLifecycleObserver {
+            override fun onDestroy(owner: LifecycleOwner) {
+                runCatching { if (dialog.isShowing) dialog.dismiss() }
+            }
+        }
+        owner?.lifecycle?.addObserver(lifecycleObserver)
         dialog.setOnDismissListener {
+            owner?.lifecycle?.removeObserver(lifecycleObserver)
             hud.removeCallbacks(hideHudRunnable)
             hud.animate().cancel()
             imageView.dispose()
@@ -222,9 +232,15 @@ object ImagePreviewDialog {
             TvToast.clearOverlayWindow(dialog.window)
         }
         val act = context as? android.app.Activity
-        if (act != null && (act.isFinishing || act.isDestroyed)) return
+        if (act != null && (act.isFinishing || act.isDestroyed)) {
+            owner?.lifecycle?.removeObserver(lifecycleObserver)
+            return
+        }
         val shown = runCatching { dialog.show(); true }.getOrDefault(false)
-        if (!shown) return
+        if (!shown) {
+            owner?.lifecycle?.removeObserver(lifecycleObserver)
+            return
+        }
         TvToast.setOverlayWindow(dialog.window)
         loadCurrent()
     }

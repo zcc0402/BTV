@@ -511,4 +511,18 @@ class BtvCoreUnitTest {
             tmpDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun livePlayer_stepLiveQnAndReloadOnOkKeyHandleEdgeCases() {
+        val qns = listOf(20000, 10000, 400, 250)
+        assertEquals(10000, com.bililitetv.ui.LivePlayerActivity.stepLiveQn(qns, 20000, +1))
+        assertEquals(250, com.bililitetv.ui.LivePlayerActivity.stepLiveQn(qns, 20000, -1))
+        assertEquals(20000, com.bililitetv.ui.LivePlayerActivity.stepLiveQn(qns, 250, +1))
+        assertEquals(10000, com.bililitetv.ui.LivePlayerActivity.stepLiveQn(qns, 99999, +1))
+        assertEquals(10000, com.bililitetv.ui.LivePlayerActivity.stepLiveQn(listOf(10000), 10000, +1))
+
+        assertTrue(com.bililitetv.ui.LivePlayerActivity.shouldReloadOnOkKey(isRoomOffline = true, hasStreamUrls = true))
+        assertTrue(com.bililitetv.ui.LivePlayerActivity.shouldReloadOnOkKey(isRoomOffline = false, hasStreamUrls = false))
+        assertFalse(com.bililitetv.ui.LivePlayerActivity.shouldReloadOnOkKey(isRoomOffline = false, hasStreamUrls = true))
+    }
 }

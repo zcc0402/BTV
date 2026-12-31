@@ -47,6 +47,16 @@ class LivePlayerActivity : AppCompatActivity() {
         const val EXTRA_ROOM_TITLES = "extra_room_titles"
         const val EXTRA_ROOM_UNAMES = "extra_room_unames"
         const val EXTRA_ROOM_INDEX = "extra_room_index"
+
+        internal fun stepLiveQn(availableQns: List<Int>, currentQn: Int, delta: Int): Int {
+            if (availableQns.size <= 1) return currentQn
+            val idx = availableQns.indexOf(currentQn).coerceAtLeast(0)
+            val nextIdx = (idx + delta).mod(availableQns.size)
+            return availableQns[nextIdx]
+        }
+
+        internal fun shouldReloadOnOkKey(isRoomOffline: Boolean, hasStreamUrls: Boolean): Boolean =
+            isRoomOffline || !hasStreamUrls
     }
 
     private lateinit var binding: ActivityLivePlayerBinding
@@ -63,6 +73,7 @@ class LivePlayerActivity : AppCompatActivity() {
     private var currentLiveQn = 10000
     private var availableLiveQns: List<Int> = listOf(10000, 400, 250, 150)
     private var isFollowingAnchor = false
+    private var isModifyingFollowAnchor = false
     private var liveDanmakuClient: LiveDanmakuClient? = null
     private var dmTickJob: Job? = null
     private var liveDanmuConnectJob: Job? = null
@@ -692,13 +703,12 @@ class LivePlayerActivity : AppCompatActivity() {
             valueProvider = { "${liveQnLabel(currentLiveQn)} ◂▸" },
             accentProvider = { true },
             onAdjust = { delta ->
-                if (availableLiveQns.size > 1) {
-                    val idx = availableLiveQns.indexOf(currentLiveQn).coerceAtLeast(0)
-                    val nextQn = availableLiveQns[(idx + delta + availableLiveQns.size) % availableLiveQns.size]
-                    if (nextQn != currentLiveQn) {
-                        binding.layoutLiveHud.visibility = View.VISIBLE
-                        loadLiveStream(nextQn)
-                    }
+                val nextQn = stepLiveQn(availableLiveQns, currentLiveQn, delta)
+                if (nextQn != currentLiveQn) {
+                    currentLiveQn = nextQn
+                    liveDecodeFallbackCount = 0
+                    binding.layoutLiveHud.visibility = View.VISIBLE
+                    loadLiveStream(nextQn)
                 }
             },
             onClick = {
@@ -845,24 +855,29 @@ class LivePlayerActivity : AppCompatActivity() {
             onClick = {
                 if (anchorUid <= 0L) {
                     TvToast.show(this, "未获取到主播信息")
-                } else {
+                } else if (!isModifyingFollowAnchor) {
+                    isModifyingFollowAnchor = true
                     val targetUid = anchorUid
                     val targetName = anchorName
+                    val target = !isFollowingAnchor
                     lifecycleScope.launch {
-                        val target = !isFollowingAnchor
-                        val ok = runCatching { biliApi.modifyFollow(targetUid, target) }.getOrElse { err ->
-                            if (err is kotlinx.coroutines.CancellationException) throw err
-                            false
-                        }
-                        if (isFinishing || isDestroyed) return@launch
-                        if (ok) {
-                            if (anchorUid == targetUid) {
-                                isFollowingAnchor = target
-                                if (dialog.isShowing) followRowRefresh?.invoke()
+                        try {
+                            val ok = runCatching { biliApi.modifyFollow(targetUid, target) }.getOrElse { err ->
+                                if (err is kotlinx.coroutines.CancellationException) throw err
+                                false
                             }
-                            TvToast.show(this@LivePlayerActivity, if (target) "已关注 $targetName" else "已取消关注")
-                        } else {
-                            TvToast.show(this@LivePlayerActivity, "操作失败或未登录")
+                            if (isFinishing || isDestroyed) return@launch
+                            if (ok) {
+                                if (anchorUid == targetUid) {
+                                    isFollowingAnchor = target
+                                    if (dialog.isShowing) followRowRefresh?.invoke()
+                                }
+                                TvToast.show(this@LivePlayerActivity, if (target) "已关注 $targetName" else "已取消关注")
+                            } else {
+                                TvToast.show(this@LivePlayerActivity, "操作失败或未登录")
+                            }
+                        } finally {
+                            isModifyingFollowAnchor = false
                         }
                     }
                 }
@@ -1126,6 +1141,14 @@ class LivePlayerActivity : AppCompatActivity() {
         if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
             binding.layoutLiveHud.visibility = View.VISIBLE
             scheduleHideHud()
+            if (shouldReloadOnOkKey(isRoomOffline, liveStreamUrls.isNotEmpty())) {
+                liveRetryCount = 0
+                liveDecodeFallbackCount = 0
+                liveRetryJob?.cancel()
+                TvToast.show(this, "正在重新获取直播流…")
+                loadLiveStream(currentLiveQn)
+                return true
+            }
             player?.let { exo ->
                 if (exo.isPlaying) {
                     exo.pause()

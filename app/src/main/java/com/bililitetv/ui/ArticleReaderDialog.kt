@@ -19,6 +19,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import coil.load
 import com.bililitetv.BiliApp
@@ -206,9 +208,16 @@ object ArticleReaderDialog {
         val scrollListener = android.view.ViewTreeObserver.OnScrollChangedListener { updateProgressLabel() }
         scroll.viewTreeObserver.addOnScrollChangedListener(scrollListener)
         var loadJob: kotlinx.coroutines.Job? = null
+        val lifecycleObserver = object : DefaultLifecycleObserver {
+            override fun onDestroy(owner: LifecycleOwner) {
+                runCatching { if (dialog.isShowing) dialog.dismiss() }
+            }
+        }
+        activity.lifecycle.addObserver(lifecycleObserver)
         dialog.setOnDismissListener {
             loadJob?.cancel()
             qrJob?.cancel()
+            activity.lifecycle.removeObserver(lifecycleObserver)
             TvToast.clearOverlayWindow(dialog.window)
             if (scroll.viewTreeObserver.isAlive) {
                 scroll.viewTreeObserver.removeOnScrollChangedListener(scrollListener)
@@ -289,7 +298,13 @@ object ArticleReaderDialog {
 
         dialog.setContentView(root)
         val shown = runCatching { dialog.show(); true }.getOrDefault(false)
-        if (!shown) return
+        if (!shown) {
+            activity.lifecycle.removeObserver(lifecycleObserver)
+            if (scroll.viewTreeObserver.isAlive) {
+                scroll.viewTreeObserver.removeOnScrollChangedListener(scrollListener)
+            }
+            return
+        }
         TvToast.setOverlayWindow(dialog.window)
         scroll.requestFocus()
 
