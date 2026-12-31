@@ -50,6 +50,9 @@ class SettingsActivity : AppCompatActivity() {
     private var isRebuildingCategory = false
     private var categoryFocusJob: Job? = null
     private var activeLogServer: LanLogServer? = null
+    private var cookieCheckJob: Job? = null
+    private var isClearingCache = false
+    private var lastObservedLoginKey = ""
     private var cookieHealthText = "检测中…"
     private var cacheSizeText = "计算中…"
 
@@ -61,6 +64,7 @@ class SettingsActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         authStorage = BiliApp.authStorage
+        lastObservedLoginKey = "${authStorage.isLoggedIn()}|${authStorage.dedeUserId}"
         binding.tvSettingsFooterVer.text = "BTV v${UpdateManager.getCurrentVersionName(this)}"
 
         setupCategories()
@@ -837,8 +841,20 @@ class SettingsActivity : AppCompatActivity() {
         }
         cookieHealthText = "检测中…"
         if (activeCategory == 3) updateValuePillInPlace("cookie", cookieHealthText)
-        lifecycleScope.launch {
-            val st = BiliApp.biliApi.checkCookieStatus()
+        cookieCheckJob?.cancel()
+        cookieCheckJob = lifecycleScope.launch {
+            val st = try {
+                BiliApp.biliApi.checkCookieStatus()
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                if (!isFinishing && !isDestroyed) {
+                    cookieHealthText = "检测失败"
+                    if (activeCategory == 3) updateValuePillInPlace("cookie", cookieHealthText)
+                    if (interactive) TvToast.show(this@SettingsActivity, "凭证检测失败，请稍后重试")
+                }
+                return@launch
+            }
             if (isFinishing || isDestroyed) return@launch
             cookieHealthText = when {
                 !st.loggedIn -> "已失效"
@@ -898,6 +914,7 @@ class SettingsActivity : AppCompatActivity() {
     private fun refreshCacheLabelAsync() {
         lifecycleScope.launch {
             val bytes = withContext(Dispatchers.IO) { dirSizeBytes(cacheDir) }
+            if (isFinishing || isDestroyed) return@launch
             cacheSizeText = formatBytes(bytes)
             if (activeCategory == 2) updateValuePillInPlace("cache", cacheSizeText)
         }
@@ -905,55 +922,79 @@ class SettingsActivity : AppCompatActivity() {
 
     @OptIn(coil.annotation.ExperimentalCoilApi::class)
     private fun clearImageCachesAsync() {
+        if (isClearingCache) {
+            TvToast.show(this, "正在清理缓存，请稍候…")
+            return
+        }
+        isClearingCache = true
         lifecycleScope.launch {
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    coil.Coil.imageLoader(this@SettingsActivity).memoryCache?.clear()
-                    coil.Coil.imageLoader(this@SettingsActivity).diskCache?.clear()
+            try {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        coil.Coil.imageLoader(this@SettingsActivity).memoryCache?.clear()
+                        coil.Coil.imageLoader(this@SettingsActivity).diskCache?.clear()
+                    }
+                    cacheDir.listFiles()?.forEach { f ->
+                        if (f.name != "updates") runCatching { f.deleteRecursively() }
+                    }
                 }
-                cacheDir.listFiles()?.forEach { f ->
-                    if (f.name != "updates") runCatching { f.deleteRecursively() }
-                }
+                if (isFinishing || isDestroyed) return@launch
+                TvToast.show(this@SettingsActivity, "已清理图片与播放缓存")
+                refreshCacheLabelAsync()
+            } finally {
+                isClearingCache = false
             }
-            if (isFinishing || isDestroyed) return@launch
-            TvToast.show(this@SettingsActivity, "已清理图片与播放缓存")
-            refreshCacheLabelAsync()
         }
     }
 
     private var diagOpenJob: Job? = null
 
+    private data class DiagPayload(
+        val logText: String,
+        val url: String?,
+        val qrBitmap: Bitmap?,
+        val server: LanLogServer
+    )
+
     private fun openDiagnosticLogs() {
         diagOpenJob?.cancel()
+        activeLogServer?.stop()
+        activeLogServer = null
         diagOpenJob = lifecycleScope.launch {
-            val (logText, url, qrBitmap) = withContext(Dispatchers.IO) {
+            val payload = withContext(Dispatchers.IO) {
                 val digest = CrashLogger.buildDigest(8_000)
-                activeLogServer?.stop()
                 val server = LanLogServer()
-                val startedUrl = server.start()
-                activeLogServer = server
-                val bmp = if (startedUrl != null) generateQrBitmap(startedUrl, 260) else null
-                Triple(digest, startedUrl, bmp)
+                try {
+                    val startedUrl = server.start()
+                    val bmp = if (startedUrl != null) generateQrBitmap(startedUrl, 260) else null
+                    DiagPayload(digest, startedUrl, bmp, server)
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    runCatching { server.stop() }
+                    throw ce
+                }
             }
             if (isFinishing || isDestroyed) {
-                activeLogServer?.stop()
-                activeLogServer = null
+                runCatching { payload.server.stop() }
                 return@launch
             }
-            val sub = if (url != null) "同一 Wi-Fi 下手机扫码一键复制摘要 / 下载日志：$url" else "局域网服务未启动，以下为精简诊断摘要"
+            activeLogServer?.stop()
+            activeLogServer = payload.server
+            val sub = if (payload.url != null) "同一 Wi-Fi 下手机扫码一键复制摘要 / 下载日志：${payload.url}" else "局域网服务未启动，以下为精简诊断摘要"
             TvDarkModal.showQrDiagnostic(
                 context = this@SettingsActivity,
                 title = "诊断日志（手机扫码查看）",
                 subtitle = sub,
-                qrBitmap = qrBitmap,
-                logText = logText,
+                qrBitmap = payload.qrBitmap,
+                logText = payload.logText,
                 onClear = {
                     CrashLogger.clear()
                     TvToast.show(this@SettingsActivity, "已清空诊断日志")
                 },
                 onDismiss = {
-                    activeLogServer?.stop()
-                    activeLogServer = null
+                    if (activeLogServer === payload.server) {
+                        activeLogServer = null
+                    }
+                    runCatching { payload.server.stop() }
                 }
             )
         }
@@ -1039,8 +1080,22 @@ class SettingsActivity : AppCompatActivity() {
         return if (mb >= 1.0) String.format("%.1f MB", mb) else "${bytes / 1024} KB"
     }
 
+    override fun onResume() {
+        super.onResume()
+        val currentLoginKey = "${authStorage.isLoggedIn()}|${authStorage.dedeUserId}"
+        if (currentLoginKey != lastObservedLoginKey) {
+            lastObservedLoginKey = currentLoginKey
+            setResult(RESULT_OK)
+            refreshCookieHealth(interactive = false)
+            if (activeCategory == 3) {
+                renderCategory(keepFocusTag = "cookie")
+            }
+        }
+    }
+
     override fun onDestroy() {
         categoryFocusJob?.cancel()
+        cookieCheckJob?.cancel()
         manualUpdateJob?.cancel()
         diagOpenJob?.cancel()
         activeLogServer?.stop()

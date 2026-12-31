@@ -16,6 +16,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -193,8 +195,15 @@ object CommentThreadDialog {
             win.attributes = params
         }
 
+        val lifecycleObserver = object : DefaultLifecycleObserver {
+            override fun onDestroy(owner: LifecycleOwner) {
+                runCatching { if (dialog.isShowing) dialog.dismiss() }
+            }
+        }
+        activity.lifecycle.addObserver(lifecycleObserver)
         dialog.setOnDismissListener {
             loadJob?.cancel()
+            activity.lifecycle.removeObserver(lifecycleObserver)
             TvToast.clearOverlayWindow(dialog.window)
         }
         runCatching {
@@ -251,7 +260,7 @@ object CommentThreadDialog {
         }
 
         override fun getItemId(position: Int): Long =
-            if (position == 0) 0L else replies.getOrNull(position - 1)?.rpid ?: position.toLong()
+            if (position == 0) -1L else (replies.getOrNull(position - 1)?.rpid?.takeIf { it > 0L } ?: position.toLong())
 
         fun submitReplies(list: List<CommentItem>) {
             replies.clear()
