@@ -94,6 +94,8 @@ class SearchActivity : AppCompatActivity() {
     private var searchSeq: Long = 0L
     private var lanSearchServer: LanSearchServer? = null
     private var lanSearchUrl: String? = null
+    private var lanStartJob: Job? = null
+    private var phoneQrJob: Job? = null
     private var phoneQrDialog: Dialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -485,53 +487,71 @@ class SearchActivity : AppCompatActivity() {
     }
 
     private fun startInlineQrServer() {
+        lanStartJob?.cancel()
         lanSearchServer?.stop()
-        val server = LanSearchServer { query ->
-            runOnUiThread {
-                if (!isFinishing && !isDestroyed) {
-                    phoneQrDialog?.dismiss()
-                    when (val target = com.bililitetv.util.BiliPushLinkParser.parse(query)) {
-                        is com.bililitetv.util.BiliPushLinkParser.PushTarget.Video -> {
-                            TvToast.show(this, "收到手机推片，正在打开 ${target.bvid}")
-                            val cls = if (authStorage.directPlayOnClick) PlayerActivity::class.java else DetailActivity::class.java
-                            startActivity(Intent(this, cls).apply {
-                                putExtra(if (authStorage.directPlayOnClick) PlayerActivity.EXTRA_BVID else DetailActivity.EXTRA_BVID, target.bvid)
-                            })
-                        }
-                        is com.bililitetv.util.BiliPushLinkParser.PushTarget.LiveRoom -> {
-                            TvToast.show(this, "收到手机推送，正在进入直播间 ${target.roomId}")
-                            startActivity(Intent(this, LivePlayerActivity::class.java).apply {
-                                putExtra(LivePlayerActivity.EXTRA_ROOM_ID, target.roomId)
-                                putExtra(LivePlayerActivity.EXTRA_TITLE, "直播间 ${target.roomId}")
-                            })
-                        }
-                        is com.bililitetv.util.BiliPushLinkParser.PushTarget.Article -> {
-                            TvToast.show(this, "收到手机推送，正在打开专栏 ${target.cvId}")
-                            ArticleReaderDialog.show(
-                                this,
-                                biliApi,
-                                CommentLink(CommentLinkType.ARTICLE, target.cvId, target.cvId)
-                            )
-                        }
-                        is com.bililitetv.util.BiliPushLinkParser.PushTarget.SearchQuery -> {
-                            binding.etSearch.setText(target.query)
-                            binding.etSearch.setSelection(target.query.length)
-                            doSearch(target.query, reset = true, autoFocusResults = true)
+        lanSearchServer = null
+        lanSearchUrl = null
+        lanStartJob = lifecycleScope.launch {
+            val server = LanSearchServer { query ->
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        phoneQrDialog?.dismiss()
+                        when (val target = com.bililitetv.util.BiliPushLinkParser.parse(query)) {
+                            is com.bililitetv.util.BiliPushLinkParser.PushTarget.Video -> {
+                                TvToast.show(this@SearchActivity, "收到手机推片，正在打开 ${target.bvid}")
+                                val cls = if (authStorage.directPlayOnClick) PlayerActivity::class.java else DetailActivity::class.java
+                                startActivity(Intent(this@SearchActivity, cls).apply {
+                                    putExtra(if (authStorage.directPlayOnClick) PlayerActivity.EXTRA_BVID else DetailActivity.EXTRA_BVID, target.bvid)
+                                })
+                            }
+                            is com.bililitetv.util.BiliPushLinkParser.PushTarget.LiveRoom -> {
+                                TvToast.show(this@SearchActivity, "收到手机推送，正在进入直播间 ${target.roomId}")
+                                startActivity(Intent(this@SearchActivity, LivePlayerActivity::class.java).apply {
+                                    putExtra(LivePlayerActivity.EXTRA_ROOM_ID, target.roomId)
+                                    putExtra(LivePlayerActivity.EXTRA_TITLE, "直播间 ${target.roomId}")
+                                })
+                            }
+                            is com.bililitetv.util.BiliPushLinkParser.PushTarget.Article -> {
+                                TvToast.show(this@SearchActivity, "收到手机推送，正在打开专栏 ${target.cvId}")
+                                ArticleReaderDialog.show(
+                                    this@SearchActivity,
+                                    biliApi,
+                                    CommentLink(CommentLinkType.ARTICLE, target.cvId, target.cvId)
+                                )
+                            }
+                            is com.bililitetv.util.BiliPushLinkParser.PushTarget.SearchQuery -> {
+                                binding.etSearch.setText(target.query)
+                                binding.etSearch.setSelection(target.query.length)
+                                doSearch(target.query, reset = true, autoFocusResults = true)
+                            }
                         }
                     }
                 }
             }
-        }
-        val url = server.start()
-        if (url == null) {
-            binding.tvQrHint.text = "未检测到局域网连接"
-            return
-        }
-        lanSearchServer = server
-        lanSearchUrl = url
-        lifecycleScope.launch {
-            val qr = withContext(Dispatchers.Default) { renderQrBitmap(url, 180) }
-            if (!isFinishing && !isDestroyed && qr != null) {
+            val started = withContext(Dispatchers.IO) {
+                try {
+                    val url = server.start()
+                    val qr = if (url != null) renderQrBitmap(url, 180) else null
+                    url to qr
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    runCatching { server.stop() }
+                    throw ce
+                }
+            }
+            val (url, qr) = started
+            if (isFinishing || isDestroyed) {
+                runCatching { server.stop() }
+                return@launch
+            }
+            if (url == null) {
+                runCatching { server.stop() }
+                binding.tvQrHint.text = "未检测到局域网连接"
+                return@launch
+            }
+            lanSearchServer?.stop()
+            lanSearchServer = server
+            lanSearchUrl = url
+            if (qr != null) {
                 binding.ivInlineQr.setImageBitmap(qr)
             }
         }
@@ -543,7 +563,8 @@ class SearchActivity : AppCompatActivity() {
             TvToast.show(this, "局域网服务未启动，请检查 Wi-Fi")
             return
         }
-        lifecycleScope.launch {
+        phoneQrJob?.cancel()
+        phoneQrJob = lifecycleScope.launch {
             val qr = withContext(Dispatchers.Default) { renderQrBitmap(url, 320) }
             if (isFinishing || isDestroyed) return@launch
             runCatching { phoneQrDialog?.dismiss() }
@@ -574,8 +595,12 @@ class SearchActivity : AppCompatActivity() {
         suggestJob?.cancel()
         searchJob?.cancel()
         bangumiOpenJob?.cancel()
-        phoneQrDialog?.dismiss()
+        lanStartJob?.cancel()
+        phoneQrJob?.cancel()
+        runCatching { phoneQrDialog?.dismiss() }
+        phoneQrDialog = null
         lanSearchServer?.stop()
+        lanSearchServer = null
         super.onDestroy()
     }
 

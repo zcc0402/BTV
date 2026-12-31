@@ -3,6 +3,7 @@ package com.bililitetv.ui.player
 import com.bililitetv.model.DanmakuItem
 import com.bililitetv.network.BiliApi
 import com.bililitetv.util.DanmakuFilter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,6 +26,7 @@ class PlayerDanmakuCoordinator(
     }
 
     private val loadedSegs = HashSet<Int>()
+    private val inFlightSegs = HashSet<Int>()
     private val allLoaded = mutableListOf<DanmakuItem>()
     private val activeJobs = CopyOnWriteArraySet<Job>()
     private val mergeMutex = Mutex()
@@ -35,6 +37,7 @@ class PlayerDanmakuCoordinator(
         activeJobs.forEach { it.cancel() }
         activeJobs.clear()
         loadedSegs.clear()
+        inFlightSegs.clear()
         allLoaded.clear()
     }
 
@@ -42,9 +45,11 @@ class PlayerDanmakuCoordinator(
         currentGen += 1L
         activeJobs.forEach { it.cancel() }
         activeJobs.clear()
+        inFlightSegs.clear()
     }
 
-    fun isSegmentLoaded(segIndex: Int): Boolean = loadedSegs.contains(segIndex)
+    fun isSegmentLoaded(segIndex: Int): Boolean =
+        loadedSegs.contains(segIndex) || inFlightSegs.contains(segIndex)
 
     fun ensureSegmentLoaded(
         sessionGen: Long,
@@ -58,38 +63,52 @@ class PlayerDanmakuCoordinator(
         currentPosSecProvider: () -> Double,
         onApplied: (items: List<DanmakuItem>, isFirstSegment: Boolean, posSec: Double) -> Unit
     ) {
-        if (sessionGen != currentGen || cid <= 0L || segIndex < 1 || !loadedSegs.add(segIndex)) return
+        if (sessionGen != currentGen || cid <= 0L || segIndex < 1) return
+        if (loadedSegs.contains(segIndex) || !inFlightSegs.add(segIndex)) return
         val job = scope.launch {
-            val rawSeg = biliApi.fetchSegmentedDanmaku(aid, cid, segIndex)
-            if (sessionGen != currentGen) return@launch
-            val segItems = withContext(Dispatchers.Default) {
-                DanmakuFilter.filterAndMerge(
-                    items = rawSeg,
-                    localKeywords = localKeywords,
-                    cloudKeywords = cloudKeywords,
-                    blockColorful = blockColorful,
-                    mergeRepeats = mergeRepeats
-                )
-            }
-            if (sessionGen != currentGen || segItems.isEmpty()) return@launch
-            mergeMutex.withLock {
-                if (sessionGen != currentGen) return@withLock
-                val baseSnapshot = allLoaded.toList()
-                val mergedSorted = withContext(Dispatchers.Default) {
-                    val combined = ArrayList<DanmakuItem>(baseSnapshot.size + segItems.size)
-                    combined.addAll(baseSnapshot)
-                    combined.addAll(segItems)
-                    combined.sortBy { it.timeSec }
-                    if (combined.size > MAX_LOADED_DANMAKU) {
-                        combined.subList(combined.size - MAX_LOADED_DANMAKU, combined.size).toList()
-                    } else {
-                        combined
-                    }
+            try {
+                val rawSeg = try {
+                    biliApi.fetchSegmentedDanmaku(aid, cid, segIndex)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    return@launch
                 }
-                if (sessionGen != currentGen) return@withLock
-                allLoaded.clear()
-                allLoaded.addAll(mergedSorted)
-                onApplied(mergedSorted, loadedSegs.size <= 1, currentPosSecProvider())
+                if (sessionGen != currentGen) return@launch
+                loadedSegs.add(segIndex)
+                val segItems = withContext(Dispatchers.Default) {
+                    DanmakuFilter.filterAndMerge(
+                        items = rawSeg,
+                        localKeywords = localKeywords,
+                        cloudKeywords = cloudKeywords,
+                        blockColorful = blockColorful,
+                        mergeRepeats = mergeRepeats
+                    )
+                }
+                if (sessionGen != currentGen || segItems.isEmpty()) return@launch
+                mergeMutex.withLock {
+                    if (sessionGen != currentGen) return@withLock
+                    val baseSnapshot = allLoaded.toList()
+                    val mergedSorted = withContext(Dispatchers.Default) {
+                        val combined = ArrayList<DanmakuItem>(baseSnapshot.size + segItems.size)
+                        combined.addAll(baseSnapshot)
+                        combined.addAll(segItems)
+                        combined.sortBy { it.timeSec }
+                        if (combined.size > MAX_LOADED_DANMAKU) {
+                            combined.subList(combined.size - MAX_LOADED_DANMAKU, combined.size).toList()
+                        } else {
+                            combined
+                        }
+                    }
+                    if (sessionGen != currentGen) return@withLock
+                    allLoaded.clear()
+                    allLoaded.addAll(mergedSorted)
+                    onApplied(mergedSorted, loadedSegs.size <= 1, currentPosSecProvider())
+                }
+            } finally {
+                if (sessionGen == currentGen) {
+                    inFlightSegs.remove(segIndex)
+                }
             }
         }
         activeJobs.add(job)

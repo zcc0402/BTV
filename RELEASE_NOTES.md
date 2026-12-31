@@ -1,7 +1,6 @@
-## BTV v5.74.0 更新日志
+## BTV v5.75.0 更新日志
 
-### 语音功能 Phase 0：电视/遥控器拾音与按键诊断工具
-- **新增「语音拾音测试 (Phase 0)」独立诊断页**：入口位于 `设置 -> 账号与安全 -> 语音拾音测试 (Phase 0)`，完全隔离于主流程，不影响扫码登录、4K/8K 硬解及现有遥控器焦点逻辑。
-- **权限、设备与 ABI 全景诊断**：支持运行时申请 `RECORD_AUDIO` 权限、枚举 `AudioManager.GET_DEVICES_INPUTS` 全部音频输入设备、切换 `VOICE_RECOGNITION` / `MIC` 音源，并展示设备型号、Android 版本、当前进程 32/64 位架构与 `SUPPORTED_ABIS`。
-- **三姿势 8 秒拾音对比与 WAV 导出**：提供「① 仅 App 内录音」「② 仅按遥控器语音键（按键拦截监测）」「③ App 录音 + 按住遥控器语音键」三种测试姿势，实时展示 RMS / 峰值 / dBFS 电平并自动判定是否录到有效人声，自动保存 16kHz 单声道 WAV 与汇总诊断报告至 App 外部文件目录 `voice_phase0`。
-- **遥控器按键事件实时记录**：实时捕获并高亮展示 `VOICE_ASSIST` / `ASSIST` / `SEARCH` 等语音相关键值与扫描码，快速验证 HyperOS 系统是否拦截遥控器语音键。
+### 更新弹窗生命周期、分段弹幕容错与搜索页局域网启动优化
+- **消除应用内更新弹窗窗口泄漏与单例残留（`UpdateProgressDialog`）**：为更新弹窗绑定宿主 `LifecycleOwner` 的 `DefaultLifecycleObserver`，宿主页面销毁时自动取消下载协程、关闭弹窗并清理 `TvToast` 浮层引用，避免下载中页面销毁触发 `WindowLeaked` 或锁死后续更新弹窗。
+- **修复分段弹幕请求异常/取消后永久锁死分段的问题（`PlayerDanmakuCoordinator`）**：拆分 `inFlightSegs` 与 `loadedSegs` 状态集合，仅在分段拉取成功后才写入 `loadedSegs`，并在 `catch` / `finally` 中安全释放进行中标记，消除网络抖动或协程取消导致该 6 分钟弹幕分段永久无法重试的缺陷。
+- **优化搜索页局域网扫码搜片启动与弹窗防连点（`SearchActivity`）**：将 `LanSearchServer.start()` 与初始二维码渲染移至后台 IO 线程并在取消/页面销毁时即时释放端口，消除进入搜索页时的主线程端口绑定阻塞；为 `openPhoneQrModal()` 补充 `phoneQrJob` 取消防重入，避免连续点击重复弹出扫码窗。

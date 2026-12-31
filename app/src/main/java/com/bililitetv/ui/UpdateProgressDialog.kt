@@ -15,6 +15,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.bililitetv.R
 import com.bililitetv.util.DownloadProgress
@@ -282,7 +284,15 @@ object UpdateProgressDialog {
         )
 
         var downloadJob: Job? = null
+        val lifecycleObserver = object : DefaultLifecycleObserver {
+            override fun onDestroy(owner: LifecycleOwner) {
+                downloadJob?.cancel()
+                runCatching { if (dialog.isShowing) dialog.dismiss() }
+            }
+        }
+        activity.lifecycle.addObserver(lifecycleObserver)
         dialog.setOnDismissListener {
+            activity.lifecycle.removeObserver(lifecycleObserver)
             TvToast.clearOverlayWindow(dialog.window)
             downloadJob?.cancel()
             if (activeDialog === dialog) {
@@ -385,7 +395,10 @@ object UpdateProgressDialog {
 
         dialog.setContentView(root)
         val shown = runCatching { dialog.show(); true }.getOrDefault(false)
-        if (!shown || !dialog.isShowing) return
+        if (!shown || !dialog.isShowing) {
+            activity.lifecycle.removeObserver(lifecycleObserver)
+            return
+        }
         activeDialog = dialog
         activeActivityRef = java.lang.ref.WeakReference(activity)
         TvToast.setOverlayWindow(dialog.window)
