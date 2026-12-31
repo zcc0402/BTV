@@ -947,11 +947,17 @@ class LivePlayerActivity : AppCompatActivity() {
         if (!isFinishing && !isDestroyed) {
             dialog.setOnDismissListener {
                 if (liveMenuDialog === dialog) liveMenuDialog = null
+                TvToast.clearOverlayWindow(dialog.window)
             }
             val shown = runCatching { dialog.show(); true }.getOrDefault(false)
             if (shown) {
                 liveMenuDialog = dialog
-                firstFocusRow?.post { firstFocusRow?.requestFocus() }
+                TvToast.setOverlayWindow(dialog.window)
+                firstFocusRow?.post {
+                    if (!isFinishing && !isDestroyed && dialog.isShowing) {
+                        firstFocusRow?.requestFocus()
+                    }
+                }
             }
         }
     }

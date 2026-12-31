@@ -207,7 +207,10 @@ object TvDarkModal {
         registerToastOverlay: Boolean = true
     ): Boolean {
         val act = resolveActivity(context)
-        if (act != null && (act.isFinishing || act.isDestroyed)) return false
+        if (act != null && (act.isFinishing || act.isDestroyed)) {
+            runCatching { onDismiss?.invoke() }
+            return false
+        }
         val owner = (act as? LifecycleOwner) ?: (context as? LifecycleOwner)
         val lifecycleObserver = object : DefaultLifecycleObserver {
             override fun onDestroy(owner: LifecycleOwner) {
@@ -223,6 +226,7 @@ object TvDarkModal {
         val shown = runCatching { dialog.show(); true }.getOrDefault(false)
         if (!shown) {
             owner?.lifecycle?.removeObserver(lifecycleObserver)
+            runCatching { onDismiss?.invoke() }
             return false
         }
         if (registerToastOverlay) TvToast.setOverlayWindow(dialog.window)

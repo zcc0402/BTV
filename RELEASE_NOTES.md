@@ -1,3 +1,8 @@
+## v5.86.0 (versionCode 135)
+- **弹窗显示失败时 `onDismiss` 资源回收兜底**：修复 `TvDarkModal.safeShow` 在宿主退出或 `dialog.show()` 异常失败时未触发 `onDismiss` 回调的问题，确保诊断日志 `LanLogServer`、扫码搜片 `LanSearchServer` 与播放器倍速胶囊定时器在任何异常路径下都能及时释放，并为 `PlayerMenus.showSpeedPicker` 补齐退出态校验。
+- **设置页分类快速切换重建态竞态修复**：为 `SettingsActivity.renderCategory` 引入单调序号 `renderCategorySeq` 并改为在常驻容器 `layoutSettingsContainer.post` 中复位 `isRebuildingCategory` 与恢复焦点，避免快速切分类时旧 `target` 离屏导致 `isRebuildingCategory` 卡死或对已分离视图抢焦。
+- **直播右侧控制抽屉 Toast 浮层置顶与首焦护栏**：为 `LivePlayerActivity.showLiveMenu` 接入 `TvToast.setOverlayWindow` / `clearOverlayWindow`，确保在直播控制抽屉内左右调参（切线/弹幕/防刷屏/关注）时提示条清晰浮于弹窗顶层不被遮挡，并为首焦 `post` 补齐 `dialog.isShowing` 与退出态校验。
+
 ## v5.85.0 (versionCode 134)
 - **快进缩略图跨雪碧图裁切竞态修复**：将 `VideoshotPreviewer.getFrameAt` 的雪碧图宽高读取与裁剪逻辑统一收口至 `synchronized(this)` 内，消除跨图快进时旧图被并发 `recycle()` 引起的 TOCTOU 竞态，并在 `PlayerOverlays.showSeekPreview` 补充 `!bmp.isRecycled` 护栏。
 - **局域网搜片/日志服务启停同步与停止后回调防护**：为 `LanSearchServer` 与 `LanLogServer` 的 `start()`/`stop()` 补充 `@Synchronized` 并将 `sessionToken` 声明为 `@Volatile`，同时在 `LanSearchServer` 主线程回调中增加 `running` 校验，防止服务已停止或页面退出后仍触发过期搜索回调。

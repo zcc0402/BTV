@@ -48,6 +48,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var authStorage: AuthStorage
     private var activeCategory = 0
     private var isRebuildingCategory = false
+    private var renderCategorySeq: Long = 0L
     private var categoryFocusJob: Job? = null
     private var activeLogServer: LanLogServer? = null
     private var cookieCheckJob: Job? = null
@@ -187,6 +188,7 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun renderCategory(focusFirstRow: Boolean = false, keepFocusTag: String? = null) {
+        val myRenderSeq = ++renderCategorySeq
         isRebuildingCategory = true
         val savedScrollY = if (keepFocusTag != null) binding.scrollSettings.scrollY else 0
         val container = binding.layoutSettingsContainer
@@ -738,12 +740,14 @@ class SettingsActivity : AppCompatActivity() {
         val target = restoreFocusable ?: if (focusFirstRow) firstFocusable else null
         if (target != null) {
             target.requestFocus()
-            target.post {
+            container.post {
+                if (myRenderSeq != renderCategorySeq) return@post
+                isRebuildingCategory = false
+                if (isFinishing || isDestroyed || !target.isAttachedToWindow) return@post
                 if (keepFocusTag != null && savedScrollY > 0) {
                     binding.scrollSettings.scrollTo(0, savedScrollY)
                 }
                 if (!target.hasFocus()) target.requestFocus()
-                isRebuildingCategory = false
             }
         } else {
             isRebuildingCategory = false

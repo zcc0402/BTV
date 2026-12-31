@@ -137,7 +137,7 @@ internal fun PlayerActivity.showSpeedPicker() {
         initialSelectedIndex = initCapsuleIdx,
         anchorView = anchor,
         onDismiss = {
-            if (anchor != null && isCustomControllerVisible()) {
+            if (!isFinishing && !isDestroyed && anchor != null && isCustomControllerVisible()) {
                 setCtrlQuickBarFocusable(true)
                 binding.btnCtrlSpeed.requestFocus()
                 scheduleQuickBarIdleHide()
