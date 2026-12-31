@@ -167,6 +167,12 @@ class VideoCardAdapter(
         super.onBindViewHolder(holder, position, payloads)
     }
 
+    override fun onViewDetachedFromWindow(holder: VideoViewHolder) {
+        holder.stopHoverPreview(null)
+        holder.cancelTitleAnimations()
+        super.onViewDetachedFromWindow(holder)
+    }
+
     override fun onViewRecycled(holder: VideoViewHolder) {
         holder.stopHoverPreview(null)
         holder.cancelTitleAnimations()
@@ -233,6 +239,7 @@ class VideoCardAdapter(
         private fun startHoverPreview(item: VideoItem) {
             val provider = onRequestHoverPreview ?: return
             if (item.bvid.isBlank() || item.roomId > 0L) return
+            stopHoverPreview(null)
             val targetBvid = item.bvid
             val startTask = Runnable {
                 if (!binding.root.hasFocus() || previewBoundBvid != targetBvid) return@Runnable
@@ -245,7 +252,12 @@ class VideoCardAdapter(
                     val cycle = object : Runnable {
                         override fun run() {
                             if (!binding.root.hasFocus() || previewBoundBvid != targetBvid || previewFrames.isEmpty()) return
-                            binding.ivCover.setImageBitmap(previewFrames[previewFrameIdx % previewFrames.size])
+                            val frame = previewFrames[previewFrameIdx % previewFrames.size]
+                            if (frame.isRecycled) {
+                                stopHoverPreview(item.coverUrl)
+                                return
+                            }
+                            binding.ivCover.setImageBitmap(frame)
                             previewFrameIdx++
                             binding.root.postDelayed(this, 850L)
                         }

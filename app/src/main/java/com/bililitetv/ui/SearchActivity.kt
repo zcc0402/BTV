@@ -264,7 +264,7 @@ class SearchActivity : AppCompatActivity() {
                     } catch (_: Throwable) {
                         emptyList()
                     }
-                    if (term != binding.etSearch.text?.toString()?.trim().orEmpty()) return@launch
+                    if (isFinishing || isDestroyed || term != binding.etSearch.text?.toString()?.trim().orEmpty()) return@launch
                     if (suggestions.isNotEmpty()) {
                         binding.rvSuggestions.visibility = View.VISIBLE
                         suggestionAdapter.submit(suggestions)
@@ -635,6 +635,7 @@ class SearchActivity : AppCompatActivity() {
             return
         }
         if (item.seasonId > 0L) {
+            TvToast.show(this, "正在加载剧集…")
             bangumiOpenJob?.cancel()
             bangumiOpenJob = lifecycleScope.launch {
                 val eps = try {
@@ -774,7 +775,7 @@ class SearchActivity : AppCompatActivity() {
         searchJob = lifecycleScope.launch {
             runCatching { biliApi.searchByType(keyword, reqType, page = targetPage, order = orderParam) }
                 .onSuccess { list ->
-                    if (mySearchSeq != searchSeq || requestKey != activeSearchRequestKey) return@onSuccess
+                    if (isFinishing || isDestroyed || mySearchSeq != searchSeq || requestKey != activeSearchRequestKey) return@onSuccess
                     isSearching = false
                     if (reset) {
                         totalLoaded = list.size
@@ -816,7 +817,7 @@ class SearchActivity : AppCompatActivity() {
                 }
                 .onFailure { err ->
                     if (err is kotlinx.coroutines.CancellationException) throw err
-                    if (mySearchSeq != searchSeq || requestKey != activeSearchRequestKey) return@onFailure
+                    if (isFinishing || isDestroyed || mySearchSeq != searchSeq || requestKey != activeSearchRequestKey) return@onFailure
                     isSearching = false
                     if (reset) {
                         resultAdapter.submitNewList(emptyList())

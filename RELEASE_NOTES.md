@@ -1,3 +1,7 @@
+## v5.81.0 (versionCode 130)
+- **视频卡片离屏预览定时器清理与位图回收防护**：为 `VideoCardAdapter` 补充 `onViewDetachedFromWindow()` 自动停止悬停预览定时器与标题动画；启动预览前先清理旧任务防抖，并在轮播帧绘制前校验 `!frame.isRecycled`，避免内存回收后绘制崩溃。
+- **搜索页异步退出态护栏与番剧点击加载反馈**：为 `SearchActivity` 联想词与搜索结果/分页回调补齐 `isFinishing || isDestroyed` 护栏；点击番剧搜索结果时立即提示「正在加载剧集…」，消除弱网下的静默等待感。
+
 ## v5.80.0 (versionCode 129)
 - **首页卡片悬停预览取消与退出态护栏**：为 `MainActivity.loadHoverPreviewFrames` 补充 `ensureActive()`、`CancellationException` 透传及 `isFinishing || isDestroyed` 校验，避免方向键快速切卡时继续解码雪碧图或在页面销毁后回调 UI / 写入预览缓存。
 - **更新检查与空降助手协程取消收敛**：为 `UpdateManager.checkLatestReleaseResult` 在兜底重定向前补齐 `ensureActive()` 与取消透传，并为 `SettingsActivity` 手动检查更新与 `SponsorBlockApi.fetchSkipSegments` 补充 `CancellationException` 透传，退出页面或切集时立即中断冗余请求。
