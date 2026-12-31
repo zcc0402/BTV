@@ -97,6 +97,10 @@ class CommentAdapter(
             holder.binding.ivCommentAvatar.visibility = View.GONE
         }
 
+        val avatarFocused = holder.binding.layoutCommentAvatar.hasFocus()
+        holder.binding.layoutCommentAvatar.animate().cancel()
+        holder.binding.layoutCommentAvatar.scaleX = if (avatarFocused) 1.16f else 1f
+        holder.binding.layoutCommentAvatar.scaleY = if (avatarFocused) 1.16f else 1f
         holder.binding.layoutCommentAvatar.setOnFocusChangeListener { v, hasFocus ->
             v.animate().cancel()
             v.animate()
@@ -220,6 +224,13 @@ class CommentAdapter(
     private fun formatCompactCount(count: Int): String = when {
         count >= 10000 -> "%.1f万".format(count / 10000.0).replace(".0万", "万")
         else -> count.toString()
+    }
+
+    override fun onViewDetachedFromWindow(holder: CommentHolder) {
+        holder.binding.layoutCommentAvatar.animate().cancel()
+        holder.binding.layoutCommentAvatar.scaleX = 1f
+        holder.binding.layoutCommentAvatar.scaleY = 1f
+        super.onViewDetachedFromWindow(holder)
     }
 
     override fun onViewRecycled(holder: CommentHolder) {

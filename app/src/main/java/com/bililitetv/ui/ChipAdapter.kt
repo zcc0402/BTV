@@ -65,6 +65,11 @@ class ChipAdapter(
         pendingFocusSwitch = null
     }
 
+    override fun onViewDetachedFromWindow(holder: ChipHolder) {
+        cancelPendingFocusSwitch()
+        super.onViewDetachedFromWindow(holder)
+    }
+
     override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
         cancelPendingFocusSwitch()
         super.onDetachedFromRecyclerView(recyclerView)

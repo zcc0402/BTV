@@ -35,25 +35,30 @@ class AmbientBackdropHelper(
         intArrayOf(currentGlowColor, baseColor, baseColor)
     )
     private var attached = false
+    @Volatile
+    private var released = false
     private var sampleJob: Job? = null
     private var animator: ValueAnimator? = null
     private var lastUrl: String = ""
 
     fun onFocusCover(coverUrl: String) {
-        if (coverUrl.isBlank() || coverUrl == lastUrl) return
+        if (released || coverUrl.isBlank() || coverUrl == lastUrl) return
         lastUrl = coverUrl
         sampleJob?.cancel()
         sampleJob = scope.launch {
             // Wait until user actually rests on a card so rapid D-pad movement stays 60fps
             delay(380L)
+            if (released) return@launch
             val accent = sampleAccentColor(ImageUrlOptimizer.forMiniCover(coverUrl)) ?: return@launch
-            if (accent == currentGlowColor) return@launch
+            if (released || accent == currentGlowColor) return@launch
             animateGlowTo(accent)
         }
     }
 
     fun release() {
+        released = true
         sampleJob?.cancel()
+        sampleJob = null
         animator?.cancel()
         animator = null
     }
@@ -76,6 +81,7 @@ class AmbientBackdropHelper(
     }
 
     private fun extractMutedGlow(bmp: Bitmap): Int {
+        if (bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0) return Color.parseColor("#121214")
         var rSum = 0L
         var gSum = 0L
         var bSum = 0L
@@ -111,6 +117,7 @@ class AmbientBackdropHelper(
     }
 
     private fun animateGlowTo(targetColor: Int) {
+        if (released) return
         if (!attached) {
             targetView.background = bgDrawable
             attached = true

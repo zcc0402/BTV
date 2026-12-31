@@ -1,3 +1,8 @@
+## v5.82.0 (versionCode 131)
+- **评论头像复用缩放复位与离屏动画清理**：修复 `CommentAdapter` 在局部刷新复用时头像聚焦放大态未复位的问题，并补充 `onViewDetachedFromWindow()` 离屏立即取消缩放动画。
+- **分区/分集 Chip 离屏防抖任务清理**：为 `ChipAdapter` 补充 `onViewDetachedFromWindow()` 自动取消待执行的 110ms 焦点切换任务，避免页面退出瞬间触发过期回调。
+- **首页氛围背景释放态护栏**：为 `AmbientBackdropHelper` 增加 `released` 标记及位图回收检查，防止窗口销毁时的焦点回收级联重新启动背景取色协程或渐变动画。
+
 ## v5.81.0 (versionCode 130)
 - **视频卡片离屏预览定时器清理与位图回收防护**：为 `VideoCardAdapter` 补充 `onViewDetachedFromWindow()` 自动停止悬停预览定时器与标题动画；启动预览前先清理旧任务防抖，并在轮播帧绘制前校验 `!frame.isRecycled`，避免内存回收后绘制崩溃。
 - **搜索页异步退出态护栏与番剧点击加载反馈**：为 `SearchActivity` 联想词与搜索结果/分页回调补齐 `isFinishing || isDestroyed` 护栏；点击番剧搜索结果时立即提示「正在加载剧集…」，消除弱网下的静默等待感。
