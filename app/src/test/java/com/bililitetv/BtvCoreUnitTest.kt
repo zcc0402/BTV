@@ -588,4 +588,16 @@ class BtvCoreUnitTest {
         assertEquals("B", parsed[1].text)
         assertEquals(2.0, parsed[1].timeSec, 0.001)
     }
+
+    @Test
+    fun biliPushLinkParser_normalizesLowercaseBvidAndRespectsBoundaries() {
+        val lower = com.bililitetv.util.BiliPushLinkParser.parse("看这个bv1xx411c7mD很清晰")
+        assertEquals(com.bililitetv.util.BiliPushLinkParser.PushTarget.Video("BV1xx411c7mD"), lower)
+
+        val lowerUrl = com.bililitetv.util.BiliPushLinkParser.parse("https://www.bilibili.com/video/bv1AB411c7mD/")
+        assertEquals(com.bililitetv.util.BiliPushLinkParser.PushTarget.Video("BV1AB411c7mD"), lowerUrl)
+
+        val notBvid = com.bililitetv.util.BiliPushLinkParser.parse("prefixBV1xx411c7mDsuffix")
+        assertEquals(com.bililitetv.util.BiliPushLinkParser.PushTarget.SearchQuery("prefixBV1xx411c7mDsuffix"), notBvid)
+    }
 }

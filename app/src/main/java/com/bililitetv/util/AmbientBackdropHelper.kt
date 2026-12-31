@@ -23,11 +23,12 @@ import kotlinx.coroutines.withContext
  * or 4K full-screen GradientDrawable shader rebuilds.
  */
 class AmbientBackdropHelper(
-    private val context: Context,
+    context: Context,
     private val scope: CoroutineScope,
     private val targetView: View
 ) {
 
+    private val appContext: Context = context.applicationContext
     private val baseColor = Color.parseColor("#000000")
     private var currentGlowColor = Color.parseColor("#121214")
     private val bgDrawable = GradientDrawable(
@@ -65,12 +66,12 @@ class AmbientBackdropHelper(
 
     private suspend fun sampleAccentColor(url: String): Int? = withContext(Dispatchers.IO) {
         try {
-            val req = ImageRequest.Builder(context)
+            val req = ImageRequest.Builder(appContext)
                 .data(url)
                 .size(24, 24)
                 .allowHardware(false)
                 .build()
-            val bmp = (context.imageLoader.execute(req).drawable as? BitmapDrawable)?.bitmap
+            val bmp = (appContext.imageLoader.execute(req).drawable as? BitmapDrawable)?.bitmap
                 ?: return@withContext null
             extractMutedGlow(bmp)
         } catch (ce: kotlinx.coroutines.CancellationException) {
@@ -117,7 +118,7 @@ class AmbientBackdropHelper(
     }
 
     private fun animateGlowTo(targetColor: Int) {
-        if (released) return
+        if (released || !targetView.isAttachedToWindow) return
         if (!attached) {
             targetView.background = bgDrawable
             attached = true
@@ -128,6 +129,10 @@ class AmbientBackdropHelper(
         animator = ValueAnimator.ofObject(ArgbEvaluator(), from, targetColor).apply {
             duration = 240L
             addUpdateListener { va ->
+                if (released || !targetView.isAttachedToWindow) {
+                    va.cancel()
+                    return@addUpdateListener
+                }
                 val c = va.animatedValue as Int
                 if (c != lastApplied) {
                     lastApplied = c

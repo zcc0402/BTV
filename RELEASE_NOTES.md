@@ -1,3 +1,8 @@
+## v5.94.0 (versionCode 143)
+- **氛围背光 Context 泄漏与离屏动画防护**（`AmbientBackdropHelper`）：Coil 取色请求改用 `applicationContext` 避免切页期间短时持有 Activity 引用，并在 `animateGlowTo` 入口与每帧 `ValueAnimator` 回调中校验 `targetView.isAttachedToWindow`，离屏时自动取消动画。
+- **评论楼中楼弹窗生命周期清理、首焦护栏与加载失败提示**（`CommentThreadDialog`）：在 `lifecycleObserver.onDestroy` 立即取消在途 `loadJob` / `qrJob`，为延迟聚焦 `rv.post` 与 `showCommenterActionDock` 补齐宿主退出态校验，并在楼中楼回复接口异常时弹出 `TvToast` 提示而非静默留白。
+- **手机扫码推片 BV 号大小写容错与边界校验**（`BiliPushLinkParser`）：支持忽略大小写识别 `bv1...` 并自动规范化前缀为 `BV`，同时通过字母数字边界校验避免普通英文词误判为 BV 号。
+
 ## v5.93.0 (versionCode 142)
 - **点播弹幕离屏渲染与 Bitmap 分配防护**（`DanmakuOverlayView`）：为 `updatePlayback` 补齐 `!isAttachedToWindow` 校验，避免页面退场或窗口分离瞬间在旧宽高仍大于 0 时继续生成弹幕条目与 `ARGB_8888` 纹理。
 - **分段弹幕 Protobuf 解析单条边界钳位**（`ProtobufDanmakuParser`）：为 `readVarint` 与 `skipField` 增加 `limit` 边界参数并在 `parseElem` 内严格限定在当前元素 `end` 范围内，防止畸形/截断 varint 跨元素越界吞噬后续弹幕。

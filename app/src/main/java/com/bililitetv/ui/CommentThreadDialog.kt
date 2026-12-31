@@ -104,7 +104,10 @@ object CommentThreadDialog {
                     isLoading = false
                 }
                 if (activity.isFinishing || activity.isDestroyed || !dialog.isShowing) return@launch
-                if (list == null) return@launch
+                if (list == null) {
+                    TvToast.show(activity, "加载回复失败，请稍后重试")
+                    return@launch
+                }
                 if (list.isEmpty()) {
                     noMore = true
                 } else {
@@ -199,6 +202,8 @@ object CommentThreadDialog {
 
         val lifecycleObserver = object : DefaultLifecycleObserver {
             override fun onDestroy(owner: LifecycleOwner) {
+                loadJob?.cancel()
+                qrJob?.cancel()
                 runCatching { if (dialog.isShowing) dialog.dismiss() }
             }
         }
@@ -233,6 +238,7 @@ object CommentThreadDialog {
             false
         }
         rv.post {
+            if (activity.isFinishing || activity.isDestroyed || !dialog.isShowing) return@post
             val startPos = if (threadAdapter.itemCount > 1) 1 else 0
             rv.findViewHolderForAdapterPosition(startPos)?.itemView?.requestFocus() ?: rv.requestFocus()
         }
@@ -555,6 +561,7 @@ object CommentThreadDialog {
         comment: CommentItem,
         onOpenReplies: (() -> Unit)? = null
     ) {
+        if (activity.isFinishing || activity.isDestroyed) return
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         if (comment.mid > 0L) {
             actions.add("进入主页" to {
