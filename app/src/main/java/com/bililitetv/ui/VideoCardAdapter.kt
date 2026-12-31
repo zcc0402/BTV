@@ -168,12 +168,14 @@ class VideoCardAdapter(
     }
 
     override fun onViewDetachedFromWindow(holder: VideoViewHolder) {
+        holder.resetFocusAnimationState()
         holder.stopHoverPreview(null)
         holder.cancelTitleAnimations()
         super.onViewDetachedFromWindow(holder)
     }
 
     override fun onViewRecycled(holder: VideoViewHolder) {
+        holder.resetFocusAnimationState()
         holder.stopHoverPreview(null)
         holder.cancelTitleAnimations()
         super.onViewRecycled(holder)
@@ -191,6 +193,14 @@ class VideoCardAdapter(
         private var previewBoundBvid = ""
         private var titleExpandRunnable: Runnable? = null
         private var titleScrollAnimator: android.animation.Animator? = null
+
+        fun resetFocusAnimationState() {
+            binding.root.animate().cancel()
+            binding.root.scaleX = 1.0f
+            binding.root.scaleY = 1.0f
+            binding.root.elevation = 0f
+            binding.thumbContainer.isActivated = false
+        }
 
         fun cancelTitleAnimations() {
             titleExpandRunnable?.let { binding.root.removeCallbacks(it) }
@@ -227,7 +237,7 @@ class VideoCardAdapter(
             previewFrames = emptyList()
             previewFrameIdx = 0
             binding.tvPreviewBadge.visibility = View.GONE
-            if (wasActive && !restoreCoverUrl.isNullOrBlank()) {
+            if (wasActive && !restoreCoverUrl.isNullOrBlank() && binding.root.isAttachedToWindow) {
                 binding.ivCover.load(ImageUrlOptimizer.forCardCover(restoreCoverUrl)) {
                     size(COVER_WIDTH, COVER_HEIGHT)
                     allowRgb565(true)
@@ -242,16 +252,16 @@ class VideoCardAdapter(
             stopHoverPreview(null)
             val targetBvid = item.bvid
             val startTask = Runnable {
-                if (!binding.root.hasFocus() || previewBoundBvid != targetBvid) return@Runnable
+                if (!binding.root.isAttachedToWindow || !binding.root.hasFocus() || previewBoundBvid != targetBvid) return@Runnable
                 provider(item) { frames ->
-                    if (!binding.root.hasFocus() || previewBoundBvid != targetBvid || frames.isEmpty()) return@provider
+                    if (!binding.root.isAttachedToWindow || !binding.root.hasFocus() || previewBoundBvid != targetBvid || frames.isEmpty()) return@provider
                     previewFrames = frames
                     previewFrameIdx = 0
                     previewActive = true
                     binding.tvPreviewBadge.visibility = View.VISIBLE
                     val cycle = object : Runnable {
                         override fun run() {
-                            if (!binding.root.hasFocus() || previewBoundBvid != targetBvid || previewFrames.isEmpty()) return
+                            if (!binding.root.isAttachedToWindow || !binding.root.hasFocus() || previewBoundBvid != targetBvid || previewFrames.isEmpty()) return
                             val frame = previewFrames[previewFrameIdx % previewFrames.size]
                             if (frame.isRecycled) {
                                 stopHoverPreview(item.coverUrl)

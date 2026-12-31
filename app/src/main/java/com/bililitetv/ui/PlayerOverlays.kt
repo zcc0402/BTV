@@ -61,7 +61,7 @@ internal fun PlayerActivity.setQuickMenuVisible(visible: Boolean) {
         val focusTarget = targetBtn ?: binding.btnQuickQuality
         focusTarget.requestFocus()
         binding.layoutQuickMenu.post {
-            if (binding.layoutQuickMenu.visibility == View.VISIBLE && !focusTarget.hasFocus()) {
+            if (!isFinishing && !isDestroyed && binding.layoutQuickMenu.visibility == View.VISIBLE && !binding.layoutQuickMenu.hasFocus()) {
                 focusTarget.requestFocus()
             }
         }
@@ -81,6 +81,7 @@ internal fun PlayerActivity.setQuickMenuVisible(visible: Boolean) {
                 .translationX(48f)
                 .setDuration(140L)
                 .withEndAction {
+                    if (isFinishing || isDestroyed) return@withEndAction
                     binding.layoutQuickMenu.visibility = View.GONE
                     binding.layoutQuickMenu.translationX = 0f
                     updatePlayerBackgroundFocus()

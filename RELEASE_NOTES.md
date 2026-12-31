@@ -1,3 +1,8 @@
+## v5.95.0 (versionCode 144)
+- **横向分类标签栏滚动误取消防抖切换修复**（`ChipAdapter`）：新增 `pendingFocusPos` 跟踪待切换位置，仅当离屏节点为当前待切换项或持有焦点时才取消 110ms 防抖回调，避免横向滚动触发无关标签离屏时误吞新聚焦标签的自动切换，并补齐回调前 `isAttachedToWindow` 校验。
+- **视频卡片离屏缩放动画清理与悬停预览离屏防护**（`VideoCardAdapter`）：在 `onViewDetachedFromWindow` 与 `onViewRecycled` 中取消在途缩放动画并复位 `scale`/`elevation` 与激活态，同时为悬停预览回调与封面恢复补齐 `isAttachedToWindow` 校验。
+- **播放器快捷菜单延迟补焦防抢焦与退场动画退出态护栏**（`PlayerOverlays`）：`setQuickMenuVisible` 延迟补焦改为仅在菜单容器完全失焦且宿主未退出时触发，防止用户快速下移选项被拉回原按钮；退场动画 `withEndAction` 补齐退出态校验。
+
 ## v5.94.0 (versionCode 143)
 - **氛围背光 Context 泄漏与离屏动画防护**（`AmbientBackdropHelper`）：Coil 取色请求改用 `applicationContext` 避免切页期间短时持有 Activity 引用，并在 `animateGlowTo` 入口与每帧 `ValueAnimator` 回调中校验 `targetView.isAttachedToWindow`，离屏时自动取消动画。
 - **评论楼中楼弹窗生命周期清理、首焦护栏与加载失败提示**（`CommentThreadDialog`）：在 `lifecycleObserver.onDestroy` 立即取消在途 `loadJob` / `qrJob`，为延迟聚焦 `rv.post` 与 `showCommenterActionDock` 补齐宿主退出态校验，并在楼中楼回复接口异常时弹出 `TvToast` 提示而非静默留白。

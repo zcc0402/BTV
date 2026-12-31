@@ -21,6 +21,7 @@ class ChipAdapter(
     private var selectedPos = -1
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingFocusSwitch: Runnable? = null
+    private var pendingFocusPos: Int = RecyclerView.NO_POSITION
 
     init {
         setHasStableIds(true)
@@ -63,10 +64,14 @@ class ChipAdapter(
     private fun cancelPendingFocusSwitch() {
         pendingFocusSwitch?.let { mainHandler.removeCallbacks(it) }
         pendingFocusSwitch = null
+        pendingFocusPos = RecyclerView.NO_POSITION
     }
 
     override fun onViewDetachedFromWindow(holder: ChipHolder) {
-        cancelPendingFocusSwitch()
+        val adapterPos = holder.bindingAdapterPosition
+        if (adapterPos == pendingFocusPos || holder.itemView.hasFocus()) {
+            cancelPendingFocusSwitch()
+        }
         super.onViewDetachedFromWindow(holder)
     }
 
@@ -110,11 +115,14 @@ class ChipAdapter(
                         cancelPendingFocusSwitch()
                         if (pos != selectedPos) {
                             val runnable = Runnable {
-                                if (v.hasFocus() && pos != selectedPos && pos in labels.indices) {
+                                pendingFocusSwitch = null
+                                pendingFocusPos = RecyclerView.NO_POSITION
+                                if (v.isAttachedToWindow && v.hasFocus() && pos != selectedPos && pos in labels.indices) {
                                     onClick(pos, labels[pos])
                                 }
                             }
                             pendingFocusSwitch = runnable
+                            pendingFocusPos = pos
                             mainHandler.postDelayed(runnable, FOCUS_SWITCH_DEBOUNCE_MS)
                         }
                     } else {
