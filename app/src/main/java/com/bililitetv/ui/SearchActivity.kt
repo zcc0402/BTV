@@ -222,6 +222,12 @@ class SearchActivity : AppCompatActivity() {
             authStorage.clearSearchHistory()
             refreshDiscoveryPane()
             TvToast.show(this, "搜索历史已清空")
+            binding.rvHotWords.post {
+                if (isFinishing || isDestroyed) return@post
+                binding.rvHotWords.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                    ?: binding.rvKeypad.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                    ?: binding.btnDoSearch.requestFocus()
+            }
         }
 
         binding.etSearch.setOnEditorActionListener { _, actionId, event ->

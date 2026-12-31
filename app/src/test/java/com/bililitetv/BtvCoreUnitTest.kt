@@ -465,4 +465,50 @@ class BtvCoreUnitTest {
         assertEquals(null, com.bililitetv.network.BiliLiveApi.pickLowerLiveQn(250, qns))
         assertEquals(10000, com.bililitetv.network.BiliLiveApi.pickLowerLiveQn(20000, listOf(20000)))
     }
+
+    @Test
+    fun updateManager_verifyApkIntegrityRejectsTruncatedAndMissingManifest() {
+        val tmpDir = java.io.File.createTempFile("btv_apk_test", "").apply {
+            delete()
+            mkdirs()
+        }
+        try {
+            val validApk = java.io.File(tmpDir, "valid.apk")
+            java.util.zip.ZipOutputStream(validApk.outputStream()).use { zos ->
+                zos.putNextEntry(java.util.zip.ZipEntry("AndroidManifest.xml"))
+                zos.write(ByteArray(128) { 1 })
+                zos.closeEntry()
+            }
+            UpdateManager.verifyApkIntegrity(validApk, expectedSizeBytes = validApk.length(), minBytes = 32L)
+
+            // Wrong expected size must fail
+            val wrongSizeFailed = runCatching {
+                UpdateManager.verifyApkIntegrity(validApk, expectedSizeBytes = validApk.length() + 10L, minBytes = 32L)
+            }.isFailure
+            assertTrue(wrongSizeFailed)
+
+            // Truncated ZIP (valid PK header, missing End-of-Central-Directory) must fail
+            val truncated = java.io.File(tmpDir, "truncated.apk")
+            val raw = validApk.readBytes()
+            truncated.writeBytes(raw.copyOf(raw.size - 20))
+            val truncatedFailed = runCatching {
+                UpdateManager.verifyApkIntegrity(truncated, expectedSizeBytes = 0L, minBytes = 32L)
+            }.isFailure
+            assertTrue(truncatedFailed)
+
+            // Valid ZIP missing AndroidManifest.xml must fail
+            val noManifest = java.io.File(tmpDir, "nomanifest.apk")
+            java.util.zip.ZipOutputStream(noManifest.outputStream()).use { zos ->
+                zos.putNextEntry(java.util.zip.ZipEntry("README.txt"))
+                zos.write(ByteArray(128) { 2 })
+                zos.closeEntry()
+            }
+            val noManifestFailed = runCatching {
+                UpdateManager.verifyApkIntegrity(noManifest, expectedSizeBytes = 0L, minBytes = 32L)
+            }.isFailure
+            assertTrue(noManifestFailed)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
 }

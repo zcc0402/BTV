@@ -1,5 +1,6 @@
-## BTV v5.70.0 更新日志
+## BTV v5.71.0 更新日志
 
-### 直播播放稳定性与流畅度优化
-- **直播高规格硬解异常自动降级画质（`LivePlayerActivity` / `BiliLiveApi`）**：当电视盒子播放 4K / 杜比 / HDR 等高规格直播流触发硬解异常（含 `ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES` 与 `ERROR_CODE_DECODING_FORMAT_UNSUPPORTED`）时，不再在同画质下死循环切线路重试，改为自动阶梯降级至下一档可用画质（如 杜比 → 4K → 原画 → 蓝光）平滑续播，并补充降级逻辑单元测试。
-- **修复直播暂停/后台时弹幕反复唤醒 VSYNC 卡顿（`LivePlayerActivity`）**：在直播暂停或页面切入后台期间不再向 `DanmakuOverlayView` 推送新弹幕，消除 `pushLiveDanmaku()` 强行拉起 60/120Hz 渲染循环与 250ms 定时暂停互相打架造成的暂停画面弹幕抽搐及后台无谓位图分配。
+### 更新校验、详情页稳定性与搜索焦点修复
+- **升级 APK 完整性与截断校验（`UpdateManager`）**：下载与缓存复用校验由仅检查 4 字节 ZIP 文件头升级为完整 `ZipFile` 尾表结构 + `AndroidManifest.xml` 存在性 + 体积一致性校验；当镜像采用 chunked 传输中途截断时可立即识别并自动切换备用高速线路，避免损坏包进入系统安装器报错，并补充单元测试。
+- **修复详情页互动并发竞态与评论弹窗窗口泄漏（`DetailActivity`）**：为点赞、投币、一键三连、稍后再看与收藏夹操作补充并发互斥锁、异常捕获与生命周期检查，防止遥控器连击触发乱序覆盖；并在 `onDestroy()` 中统一关闭评论抽屉弹窗与取消协程任务，消除 `WindowLeaked` 风险。
+- **修复搜索页清空历史后遥控器焦点丢失（`SearchActivity`）**：点击「清空历史」隐藏历史区域后，自动将遥控器焦点平稳移交至热搜首项（或左侧键盘首键），避免焦点悬空或误触发输入框弹出软键盘。

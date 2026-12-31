@@ -31,6 +31,7 @@ import java.net.SocketTimeoutException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.zip.ZipFile
 
 data class ReleaseInfo(
     val versionName: String,
@@ -448,8 +449,7 @@ object UpdateManager {
 
             val cachedApkValid = release.assetSizeBytes > 0L &&
                 apkFile.exists() &&
-                apkFile.length() == release.assetSizeBytes &&
-                runCatching { verifyApkMagicHeader(apkFile) }.isSuccess
+                runCatching { verifyApkIntegrity(apkFile, expectedSizeBytes = release.assetSizeBytes) }.isSuccess
 
             if (!cachedApkValid) {
             val candidates = orderCandidatesWithVerified(release)
@@ -772,16 +772,29 @@ object UpdateManager {
                 throw ce
             }
 
-            if (expectedLen > 0L && readTotal != expectedLen) {
-                throw IOException("安装包下载不完整（$readTotal / $expectedLen 字节）")
+            val verifyExpectedSize = when {
+                expectedLen > 0L -> expectedLen
+                winner.totalBytes > 0L -> winner.totalBytes
+                else -> 0L
             }
-            verifyApkMagicHeader(tmpFile)
+            if (verifyExpectedSize > 0L && readTotal != verifyExpectedSize) {
+                throw IOException("安装包下载不完整（$readTotal / $verifyExpectedSize 字节）")
+            }
+            verifyApkIntegrity(tmpFile, expectedSizeBytes = verifyExpectedSize)
         }
     }
 
-    private fun verifyApkMagicHeader(file: File) {
-        if (file.length() < MIN_VALID_APK_BYTES) {
-            throw IllegalStateException("安装包体积过小，可能已损坏")
+    internal fun verifyApkIntegrity(
+        file: File,
+        expectedSizeBytes: Long = 0L,
+        minBytes: Long = MIN_VALID_APK_BYTES
+    ) {
+        val len = file.length()
+        if (!file.exists() || len < minBytes) {
+            throw IOException("安装包体积过小，可能已损坏")
+        }
+        if (expectedSizeBytes > 0L && len != expectedSizeBytes) {
+            throw IOException("安装包大小校验不匹配（$len / $expectedSizeBytes 字节）")
         }
         val magic = ByteArray(4)
         file.inputStream().use { input ->
@@ -797,8 +810,19 @@ object UpdateManager {
                 magic[2] != 0x03.toByte() ||
                 magic[3] != 0x04.toByte()
             ) {
-                throw IllegalStateException("安装包校验失败，文件可能已损坏")
+                throw IOException("安装包头校验失败，文件可能已损坏")
             }
+        }
+        try {
+            ZipFile(file).use { zf ->
+                if (zf.getEntry("AndroidManifest.xml") == null) {
+                    throw IOException("安装包缺少 AndroidManifest.xml，文件可能已损坏")
+                }
+            }
+        } catch (ioe: IOException) {
+            throw ioe
+        } catch (t: Throwable) {
+            throw IOException("安装包 ZIP 结构校验失败，文件可能已截断", t)
         }
     }
 

@@ -63,6 +63,8 @@ class DetailActivity : AppCompatActivity() {
     private var lastRelatedSeedBvid = ""
     private var isLoadingRelated = false
     private var relatedHasMore = true
+    private val inFlightInteractActions = HashSet<String>()
+    private var commentsPopupDialog: android.app.Dialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -228,33 +230,57 @@ class DetailActivity : AppCompatActivity() {
         binding.btnLike.setOnClickListener {
             if (!ensureLoggedInForAction("点赞")) return@setOnClickListener
             val aid = detail?.aid ?: return@setOnClickListener
+            if (!inFlightInteractActions.add("like")) return@setOnClickListener
             lifecycleScope.launch {
-                val nextLike = !interactState.liked
-                val ok = biliApi.likeVideo(aid, like = nextLike)
-                if (ok) {
-                    interactState = interactState.copy(liked = nextLike)
-                    updateInteractButtonsUi()
-                }
-                TvToast.show(
-                    this@DetailActivity,
-                    when {
-                        !ok -> "操作失败，请稍后重试"
-                        nextLike -> "点赞成功"
-                        else -> "已取消点赞"
+                try {
+                    val nextLike = !interactState.liked
+                    val ok = try {
+                        biliApi.likeVideo(aid, like = nextLike)
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        false
                     }
-                )
+                    if (isFinishing || isDestroyed) return@launch
+                    if (ok) {
+                        interactState = interactState.copy(liked = nextLike)
+                        updateInteractButtonsUi()
+                    }
+                    TvToast.show(
+                        this@DetailActivity,
+                        when {
+                            !ok -> "操作失败，请稍后重试"
+                            nextLike -> "点赞成功"
+                            else -> "已取消点赞"
+                        }
+                    )
+                } finally {
+                    inFlightInteractActions.remove("like")
+                }
             }
         }
         binding.btnCoin.setOnClickListener {
             if (!ensureLoggedInForAction("投币")) return@setOnClickListener
             val aid = detail?.aid ?: return@setOnClickListener
+            if (!inFlightInteractActions.add("coin")) return@setOnClickListener
             lifecycleScope.launch {
-                val ok = biliApi.coinVideo(aid, 1)
-                if (ok) {
-                    interactState = interactState.copy(coins = (interactState.coins + 1).coerceAtMost(2))
-                    updateInteractButtonsUi()
+                try {
+                    val ok = try {
+                        biliApi.coinVideo(aid, 1)
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        false
+                    }
+                    if (isFinishing || isDestroyed) return@launch
+                    if (ok) {
+                        interactState = interactState.copy(coins = (interactState.coins + 1).coerceAtMost(2))
+                        updateInteractButtonsUi()
+                    }
+                    TvToast.show(this@DetailActivity, if (ok) "投币成功" else "投币失败或已投满")
+                } finally {
+                    inFlightInteractActions.remove("coin")
                 }
-                TvToast.show(this@DetailActivity, if (ok) "投币成功" else "投币失败或已投满")
             }
         }
         binding.btnFav.setOnClickListener {
@@ -264,13 +290,25 @@ class DetailActivity : AppCompatActivity() {
         binding.btnTriple.setOnClickListener {
             if (!ensureLoggedInForAction("一键三连")) return@setOnClickListener
             val aid = detail?.aid ?: return@setOnClickListener
+            if (!inFlightInteractActions.add("triple")) return@setOnClickListener
             lifecycleScope.launch {
-                val ok = biliApi.tripleVideo(aid)
-                if (ok) {
-                    interactState = interactState.copy(liked = true, coins = 2, favoured = true)
-                    updateInteractButtonsUi()
+                try {
+                    val ok = try {
+                        biliApi.tripleVideo(aid)
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        false
+                    }
+                    if (isFinishing || isDestroyed) return@launch
+                    if (ok) {
+                        interactState = interactState.copy(liked = true, coins = 2, favoured = true)
+                        updateInteractButtonsUi()
+                    }
+                    TvToast.show(this@DetailActivity, if (ok) "一键三连成功！" else "三连失败，请稍后重试")
+                } finally {
+                    inFlightInteractActions.remove("triple")
                 }
-                TvToast.show(this@DetailActivity, if (ok) "一键三连成功！" else "三连失败，请稍后重试")
             }
         }
         binding.btnDetailCommentSort.setOnClickListener {
@@ -282,21 +320,33 @@ class DetailActivity : AppCompatActivity() {
         binding.btnToView.setOnClickListener {
             if (!ensureLoggedInForAction("操作稍后再看")) return@setOnClickListener
             val aid = detail?.aid ?: return@setOnClickListener
+            if (!inFlightInteractActions.add("toview")) return@setOnClickListener
             lifecycleScope.launch {
-                val nextInToView = !interactState.inToView
-                val ok = if (nextInToView) biliApi.addToView(aid) else biliApi.removeFromToView(aid)
-                if (ok) {
-                    interactState = interactState.copy(inToView = nextInToView)
-                    updateInteractButtonsUi()
-                }
-                TvToast.show(
-                    this@DetailActivity,
-                    when {
-                        !ok -> "操作失败，请稍后重试"
-                        nextInToView -> "已加入稍后再看"
-                        else -> "已移出稍后再看"
+                try {
+                    val nextInToView = !interactState.inToView
+                    val ok = try {
+                        if (nextInToView) biliApi.addToView(aid) else biliApi.removeFromToView(aid)
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        false
                     }
-                )
+                    if (isFinishing || isDestroyed) return@launch
+                    if (ok) {
+                        interactState = interactState.copy(inToView = nextInToView)
+                        updateInteractButtonsUi()
+                    }
+                    TvToast.show(
+                        this@DetailActivity,
+                        when {
+                            !ok -> "操作失败，请稍后重试"
+                            nextInToView -> "已加入稍后再看"
+                            else -> "已移出稍后再看"
+                        }
+                    )
+                } finally {
+                    inFlightInteractActions.remove("toview")
+                }
             }
         }
         binding.btnDetailHome.setOnClickListener {
@@ -588,10 +638,12 @@ class DetailActivity : AppCompatActivity() {
         val density = resources.displayMetrics.density
         fun dp(v: Int) = (v * density).toInt()
 
+        runCatching { commentsPopupDialog?.dismiss() }
         val dialog = android.app.Dialog(this).apply {
             requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
             window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
         }
+        commentsPopupDialog = dialog
 
         val root = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
@@ -754,6 +806,7 @@ class DetailActivity : AppCompatActivity() {
 
         dialog.setOnDismissListener {
             modalJob?.cancel()
+            if (commentsPopupDialog === dialog) commentsPopupDialog = null
             TvToast.clearOverlayWindow(dialog.window)
             binding.btnOpenComments.post {
                 if (!isFinishing && !isDestroyed) binding.btnOpenComments.requestFocus()
@@ -809,29 +862,41 @@ class DetailActivity : AppCompatActivity() {
                     ) { which ->
                         val folder = folders[which]
                         val removing = folder.containsVideo
+                        if (!inFlightInteractActions.add("fav")) return@showRightSheet
                         lifecycleScope.launch {
-                            val ok = if (removing) {
-                                biliApi.removeVideoFromFavFolder(aid, folder.id)
-                            } else {
-                                biliApi.addVideoToFavFolder(aid, folder.id)
-                            }
-                            if (ok) {
-                                val stillFav = if (removing) {
-                                    folders.any { it.id != folder.id && it.containsVideo }
-                                } else {
-                                    true
+                            try {
+                                val ok = try {
+                                    if (removing) {
+                                        biliApi.removeVideoFromFavFolder(aid, folder.id)
+                                    } else {
+                                        biliApi.addVideoToFavFolder(aid, folder.id)
+                                    }
+                                } catch (ce: kotlinx.coroutines.CancellationException) {
+                                    throw ce
+                                } catch (_: Throwable) {
+                                    false
                                 }
-                                interactState = interactState.copy(favoured = stillFav)
-                                updateInteractButtonsUi()
-                            }
-                            TvToast.show(
-                                this@DetailActivity,
-                                when {
-                                    !ok -> "操作失败，请稍后重试"
-                                    removing -> "已从「${folder.title}」取消收藏"
-                                    else -> "已收藏到「${folder.title}」"
+                                if (isFinishing || isDestroyed) return@launch
+                                if (ok) {
+                                    val stillFav = if (removing) {
+                                        folders.any { it.id != folder.id && it.containsVideo }
+                                    } else {
+                                        true
+                                    }
+                                    interactState = interactState.copy(favoured = stillFav)
+                                    updateInteractButtonsUi()
                                 }
-                            )
+                                TvToast.show(
+                                    this@DetailActivity,
+                                    when {
+                                        !ok -> "操作失败，请稍后重试"
+                                        removing -> "已从「${folder.title}」取消收藏"
+                                        else -> "已收藏到「${folder.title}」"
+                                    }
+                                )
+                            } finally {
+                                inFlightInteractActions.remove("fav")
+                            }
                         }
                     }
                 }
@@ -1036,6 +1101,14 @@ class DetailActivity : AppCompatActivity() {
             title = "视频完整简介",
             message = body
         )
+    }
+
+    override fun onDestroy() {
+        bottomTabFocusJob?.cancel()
+        commentLoadJob?.cancel()
+        runCatching { commentsPopupDialog?.dismiss() }
+        commentsPopupDialog = null
+        super.onDestroy()
     }
 
     override fun onResume() {
