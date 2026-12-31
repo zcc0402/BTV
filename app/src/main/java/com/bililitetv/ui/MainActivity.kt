@@ -84,6 +84,7 @@ class MainActivity : AppCompatActivity() {
     private var loadSeq: Long = 0L
     private var prefetchJob: Job? = null
     private var silentRefreshJob: Job? = null
+    private var tvChannelLaunchJob: Job? = null
     private var pendingTopTabRunnable: Runnable? = null
     private var lastBackPressMs = 0L
     private var recommendLastFocusedPos = 0
@@ -866,7 +867,9 @@ class MainActivity : AppCompatActivity() {
         }
         silentRefreshJob?.cancel()
         silentRefreshJob = lifecycleScope.launch {
-            val fresh = runCatching { fetchFirstPageForPrefetch(snapSection, snapSubIdx) }.getOrNull().orEmpty()
+            val fresh = runCatching { fetchFirstPageForPrefetch(snapSection, snapSubIdx) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull().orEmpty()
             if (fresh.isNotEmpty() && currentTabCacheKey() == expectedKey && !isFinishing && !isDestroyed) {
                 prefetchCovers(fresh)
                 adapter.submitNewList(fresh)
@@ -1423,10 +1426,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun launchTvChannelMode() {
+        if (tvChannelLaunchJob?.isActive == true) return
         val seedList = if (currentSection == Section.RECOMMEND) adapter.currentItems() else emptyList()
         BiliApp.tvChannelFeed.seed(seedList, 0, shuffleAll = true)
         TvToast.show(this, "正在进入「随心看」无缝换台模式…")
-        lifecycleScope.launch {
+        tvChannelLaunchJob = lifecycleScope.launch {
             val ready = runCatching { BiliApp.tvChannelFeed.ensureSeeded(biliApi) }
                 .getOrElse { err ->
                     if (err is CancellationException) throw err

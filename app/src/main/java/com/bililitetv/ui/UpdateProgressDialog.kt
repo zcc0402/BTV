@@ -338,13 +338,21 @@ object UpdateProgressDialog {
             btnPrimary.text = "下载中…"
             btnSkip?.visibility = View.GONE
             btnCancel.text = "取消下载"
+            renderBarWidth(0)
+            percentTv.text = "0%"
+            bytesTv.text = ""
+            speedTv.text = "连接中…"
+            statusTv.text = "正在连接下载线路…"
+            routeBadge.text = "准备中"
+            routeBadge.setTextColor(Color.parseColor("#22D3EE"))
+            (routeBadge.background as? GradientDrawable)?.setColor(Color.parseColor("#2A22D3EE"))
             btnCancel.requestFocus()
             downloadJob = activity.lifecycleScope.launch {
                 try {
                     val res = UpdateManager.downloadAndInstall(activity, release) { p ->
                         applyProgress(p)
                     }
-                    if (!dialog.isShowing) return@launch
+                    if (!dialog.isShowing || activity.isFinishing || activity.isDestroyed) return@launch
                     res.onSuccess {
                         dialog.setCancelable(true)
                         dialog.dismiss()

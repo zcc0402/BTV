@@ -1,3 +1,8 @@
+## v5.87.0 (versionCode 136)
+- **「随心看」换台入口防重入保护**：为 `MainActivity.launchTvChannelMode` 增加 `tvChannelLaunchJob` 活跃态拦截，避免弱网下遥控器连按确认键并发改写换台队列并重复拉起多个播放器页面。
+- **首页静默刷新协程取消透传**：为 `MainActivity.silentRefreshCurrentTab` 的 `runCatching` 补齐 `CancellationException` 透传，避免快速切换频道或退出首页时吞掉协程取消信号。
+- **更新弹窗失败重试界面即时复位与退出态守卫**：修复 `UpdateProgressDialog` 在下载失败后点击「重试下载」时仍短暂残留红色「下载失败」徽标、旧错误文案与旧进度条的问题，并在下载完成回调中补齐 `activity.isFinishing || activity.isDestroyed` 校验。
+
 ## v5.86.0 (versionCode 135)
 - **弹窗显示失败时 `onDismiss` 资源回收兜底**：修复 `TvDarkModal.safeShow` 在宿主退出或 `dialog.show()` 异常失败时未触发 `onDismiss` 回调的问题，确保诊断日志 `LanLogServer`、扫码搜片 `LanSearchServer` 与播放器倍速胶囊定时器在任何异常路径下都能及时释放，并为 `PlayerMenus.showSpeedPicker` 补齐退出态校验。
 - **设置页分类快速切换重建态竞态修复**：为 `SettingsActivity.renderCategory` 引入单调序号 `renderCategorySeq` 并改为在常驻容器 `layoutSettingsContainer.post` 中复位 `isRebuildingCategory` 与恢复焦点，避免快速切分类时旧 `target` 离屏导致 `isRebuildingCategory` 卡死或对已分离视图抢焦。
