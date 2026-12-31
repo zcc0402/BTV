@@ -36,6 +36,12 @@ class BiliLiveApi(private val core: BiliApiCore) {
             LiveAreaTab(parentAreaId = 11, name = "知识"),
             LiveAreaTab(parentAreaId = 13, name = "赛事")
         )
+
+        fun pickLowerLiveQn(currentQn: Int, availableQns: List<Int>): Int? {
+            val lower = availableQns.filter { it in 1 until currentQn }.maxOrNull()
+            if (lower != null) return lower
+            return if (currentQn > 10000) 10000 else null
+        }
     }
 
     suspend fun fetchLiveAreaTabs(): List<LiveAreaTab> = withContext(Dispatchers.IO) {

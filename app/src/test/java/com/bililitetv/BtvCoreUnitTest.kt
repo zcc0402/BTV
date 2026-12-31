@@ -455,4 +455,14 @@ class BtvCoreUnitTest {
         assertEquals(null, com.bililitetv.util.SubtitleManager.resolveCueAt(cues, 15.5, maxDur))
         assertEquals("第二句独立字幕", com.bililitetv.util.SubtitleManager.resolveCueAt(cues, 17.0, maxDur))
     }
+
+    @Test
+    fun biliLiveApi_pickLowerLiveQnStepsDownSafely() {
+        val qns = listOf(25000, 20000, 10000, 400, 250)
+        assertEquals(20000, com.bililitetv.network.BiliLiveApi.pickLowerLiveQn(25000, qns))
+        assertEquals(10000, com.bililitetv.network.BiliLiveApi.pickLowerLiveQn(20000, qns))
+        assertEquals(400, com.bililitetv.network.BiliLiveApi.pickLowerLiveQn(10000, qns))
+        assertEquals(null, com.bililitetv.network.BiliLiveApi.pickLowerLiveQn(250, qns))
+        assertEquals(10000, com.bililitetv.network.BiliLiveApi.pickLowerLiveQn(20000, listOf(20000)))
+    }
 }

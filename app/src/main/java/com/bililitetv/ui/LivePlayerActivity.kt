@@ -77,6 +77,7 @@ class LivePlayerActivity : AppCompatActivity() {
     private var liveStreamUrls: List<String> = emptyList()
     private var activeLineIndex = 0
     private var liveRetryCount = 0
+    private var liveDecodeFallbackCount = 0
     private var liveRetryJob: Job? = null
     private var liveSleepJob: Job? = null
     private var liveSleepMinutes = 0
@@ -154,6 +155,22 @@ class LivePlayerActivity : AppCompatActivity() {
             override fun onPlayerError(error: PlaybackException) {
                 cancelLiveBufferingWatchdog()
                 val errorRoomId = roomId
+                val isDecodeError = error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+                if (isDecodeError && liveDecodeFallbackCount < 2) {
+                    val lowerQn = com.bililitetv.network.BiliLiveApi.pickLowerLiveQn(currentLiveQn, availableLiveQns)
+                    if (lowerQn != null && lowerQn < currentLiveQn) {
+                        liveDecodeFallbackCount += 1
+                        currentLiveQn = lowerQn
+                        binding.pbLiveLoading.visibility = View.VISIBLE
+                        TvToast.show(this@LivePlayerActivity, "当前直播画质硬解异常，已自动切换至 ${liveQnLabel(lowerQn)}")
+                        loadLiveStream(lowerQn)
+                        return
+                    }
+                }
                 if (activeLineIndex + 1 < liveStreamUrls.size) {
                     activeLineIndex += 1
                     binding.pbLiveLoading.visibility = View.VISIBLE
@@ -286,7 +303,10 @@ class LivePlayerActivity : AppCompatActivity() {
                 ) && liveAntiSpamFilter.shouldAllow(dm.text, authStorage.liveAntiSpamMode)
                 if (allowed) {
                     runOnUiThread {
-                        if (!isFinishing && !isDestroyed && targetRoomId == roomId) {
+                        val activeUi = !isFinishing && !isDestroyed && targetRoomId == roomId &&
+                            lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) &&
+                            player?.isPlaying == true
+                        if (activeUi) {
                             binding.liveDanmakuView.pushLiveDanmaku(dm)
                         }
                     }
@@ -1002,6 +1022,7 @@ class LivePlayerActivity : AppCompatActivity() {
         ) { which ->
             val qn = availableLiveQns[which]
             if (qn != currentLiveQn) {
+                liveDecodeFallbackCount = 0
                 binding.layoutLiveHud.visibility = View.VISIBLE
                 loadLiveStream(qn)
             }
@@ -1044,6 +1065,7 @@ class LivePlayerActivity : AppCompatActivity() {
         isFollowingAnchor = false
         isRoomOffline = false
         liveRetryCount = 0
+        liveDecodeFallbackCount = 0
         liveRetryJob?.cancel()
         cancelLiveBufferingWatchdog()
         player?.pause()

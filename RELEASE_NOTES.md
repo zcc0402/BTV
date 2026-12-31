@@ -1,10 +1,5 @@
-## BTV v5.69.0 更新日志
+## BTV v5.70.0 更新日志
 
-### 播放流畅度与异常恢复优化
-- **修复高规格音频误降级与硬解超限漏判（`PlayerActivity`）**：
-  - 将标准 AAC 音轨兜底严格限定为音频轨道异常（`ERROR_CODE_AUDIO_TRACK_*`），修复播放 Hi-Res / 杜比音轨视频遇到 CDN 网络波动时被误判为「音轨不兼容」、白白降级音质且未切换视频 CDN 的问题。
-  - 补齐 `ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES` 与 `ERROR_CODE_DECODING_FORMAT_UNSUPPORTED` 硬解超限判定，遇到超出电视盒子硬解上限的高规格码流时直接触发备用编码/清晰度平滑降级。
-
-### 字幕与直播弹幕体验修复
-- **修复双语/重叠 CC 字幕中途闪失（`SubtitleManager`）**：升级字幕时间轴检索逻辑，在保持 $O(\log N)$ 二分查找的基础上支持重叠区间多条字幕按时间顺序分行合并展示，消除短注释或双语字幕嵌套导致主句后半段消失的问题，并补充单元测试覆盖。
-- **强化直播弹幕断线自愈（`LiveDanmakuClient`）**：检测心跳帧发送失败（半开 TCP 连接假死）后立即主动断开并触发重连；将最大重连次数由 3 次提升至 8 次并采用上限 30 秒的指数退避，显著降低长时间看直播遇到短暂 Wi-Fi 抖动后弹幕永久停更的概率。
+### 直播播放稳定性与流畅度优化
+- **直播高规格硬解异常自动降级画质（`LivePlayerActivity` / `BiliLiveApi`）**：当电视盒子播放 4K / 杜比 / HDR 等高规格直播流触发硬解异常（含 `ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES` 与 `ERROR_CODE_DECODING_FORMAT_UNSUPPORTED`）时，不再在同画质下死循环切线路重试，改为自动阶梯降级至下一档可用画质（如 杜比 → 4K → 原画 → 蓝光）平滑续播，并补充降级逻辑单元测试。
+- **修复直播暂停/后台时弹幕反复唤醒 VSYNC 卡顿（`LivePlayerActivity`）**：在直播暂停或页面切入后台期间不再向 `DanmakuOverlayView` 推送新弹幕，消除 `pushLiveDanmaku()` 强行拉起 60/120Hz 渲染循环与 250ms 定时暂停互相打架造成的暂停画面弹幕抽搐及后台无谓位图分配。
