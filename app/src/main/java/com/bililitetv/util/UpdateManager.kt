@@ -14,7 +14,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
@@ -173,7 +172,11 @@ object UpdateManager {
         )
     }
 
-    private fun fetchReleaseFromGithubApi(context: Context, cleanRepo: String): Result<ReleaseInfo?> {
+    private fun fetchReleaseFromGithubApi(
+        context: Context,
+        cleanRepo: String,
+        activeCalls: CopyOnWriteArrayList<Call>? = null
+    ): Result<ReleaseInfo?> {
         return runCatching {
             val url = "https://api.github.com/repos/$cleanRepo/releases/latest"
             val req = Request.Builder()
@@ -182,7 +185,9 @@ object UpdateManager {
                 .header("User-Agent", "BTV-Updater")
                 .get()
                 .build()
-            apiCheckClient.newCall(req).execute().use { resp ->
+            val call = apiCheckClient.newCall(req)
+            activeCalls?.add(call)
+            call.execute().use { resp ->
                 if (!resp.isSuccessful) {
                     throw IllegalStateException("GitHub API HTTP ${resp.code}")
                 }
@@ -218,7 +223,12 @@ object UpdateManager {
         }
     }
 
-    private fun fetchReleaseFromGradleMirror(context: Context, cleanRepo: String, mirrorPrefix: String): Result<ReleaseInfo?> {
+    private fun fetchReleaseFromGradleMirror(
+        context: Context,
+        cleanRepo: String,
+        mirrorPrefix: String,
+        activeCalls: CopyOnWriteArrayList<Call>? = null
+    ): Result<ReleaseInfo?> {
         return runCatching {
             val rawUrl = "https://raw.githubusercontent.com/$cleanRepo/main/app/build.gradle.kts"
             val req = Request.Builder()
@@ -226,7 +236,9 @@ object UpdateManager {
                 .header("User-Agent", "BTV-Updater")
                 .get()
                 .build()
-            probeClient.newCall(req).execute().use { resp ->
+            val call = probeClient.newCall(req)
+            activeCalls?.add(call)
+            call.execute().use { resp ->
                 if (!resp.isSuccessful) throw IOException("Mirror HTTP ${resp.code}")
                 val tag = parseVersionNameFromGradle(resp.body?.string().orEmpty())
                 if (tag.isBlank()) throw IOException("Mirror versionName empty")
@@ -310,21 +322,24 @@ object UpdateManager {
                 }
             }
             var winner: Pair<String, String>? = null
-            var received = 0
-            val deadline = SystemClock.elapsedRealtime() + 5000L
-            while (received < candidates.size) {
-                val rem = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-                if (rem <= 0L) break
-                val item = withTimeoutOrNull(rem) { ch.receive() } ?: break
-                received++
-                if (item != null) {
-                    winner = item
-                    break
+            try {
+                var received = 0
+                val deadline = SystemClock.elapsedRealtime() + 5000L
+                while (received < candidates.size) {
+                    val rem = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                    if (rem <= 0L) break
+                    val item = withTimeoutOrNull(rem) { ch.receive() } ?: break
+                    received++
+                    if (item != null) {
+                        winner = item
+                        break
+                    }
                 }
+            } finally {
+                activeCalls.forEach { runCatching { it.cancel() } }
+                jobs.forEach { it.cancel() }
+                ch.close()
             }
-            activeCalls.forEach { runCatching { it.cancel() } }
-            jobs.forEach { it.cancel() }
-            ch.close()
             winner
         }
     }
@@ -365,44 +380,49 @@ object UpdateManager {
             val outcome = coroutineScope {
                 val totalSources = 1 + mirrorPrefixes.size
                 val channel = Channel<CheckOutcome>(totalSources)
+                val activeCalls = CopyOnWriteArrayList<Call>()
                 val jobs = mutableListOf<kotlinx.coroutines.Job>()
 
                 jobs += launch {
-                    channel.trySend(CheckOutcome(fromApi = true, result = fetchReleaseFromGithubApi(context, cleanRepo)))
+                    channel.trySend(CheckOutcome(fromApi = true, result = fetchReleaseFromGithubApi(context, cleanRepo, activeCalls)))
                 }
                 mirrorPrefixes.forEach { prefix ->
                     jobs += launch {
-                        channel.trySend(CheckOutcome(fromApi = false, result = fetchReleaseFromGradleMirror(context, cleanRepo, prefix)))
+                        channel.trySend(CheckOutcome(fromApi = false, result = fetchReleaseFromGradleMirror(context, cleanRepo, prefix, activeCalls)))
                     }
                 }
 
                 var bestSuccess: Result<ReleaseInfo?>? = null
                 var lastFailure: Throwable? = null
-                var received = 0
-                val overallDeadline = SystemClock.elapsedRealtime() + 6500L
-                var graceDeadline = Long.MAX_VALUE
+                try {
+                    var received = 0
+                    val overallDeadline = SystemClock.elapsedRealtime() + 6500L
+                    var graceDeadline = Long.MAX_VALUE
 
-                while (received < totalSources) {
-                    val rem = (minOf(overallDeadline, graceDeadline) - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-                    if (rem <= 0L) break
-                    val item = withTimeoutOrNull(rem) { channel.receive() } ?: break
-                    received++
-                    if (item.result.isSuccess) {
-                        if (item.fromApi) {
-                            bestSuccess = item.result
-                            break
+                    while (received < totalSources) {
+                        val rem = (minOf(overallDeadline, graceDeadline) - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                        if (rem <= 0L) break
+                        val item = withTimeoutOrNull(rem) { channel.receive() } ?: break
+                        received++
+                        if (item.result.isSuccess) {
+                            if (item.fromApi) {
+                                bestSuccess = item.result
+                                break
+                            }
+                            if (bestSuccess == null) {
+                                bestSuccess = item.result
+                                // Give GitHub API up to 350ms to deliver richer release notes, then return immediately
+                                graceDeadline = SystemClock.elapsedRealtime() + 350L
+                            }
+                        } else {
+                            lastFailure = item.result.exceptionOrNull()
                         }
-                        if (bestSuccess == null) {
-                            bestSuccess = item.result
-                            // Give GitHub API up to 350ms to deliver richer release notes, then return immediately
-                            graceDeadline = SystemClock.elapsedRealtime() + 350L
-                        }
-                    } else {
-                        lastFailure = item.result.exceptionOrNull()
                     }
+                } finally {
+                    activeCalls.forEach { runCatching { it.cancel() } }
+                    jobs.forEach { it.cancel() }
+                    channel.close()
                 }
-                jobs.forEach { it.cancel() }
-                channel.close()
                 bestSuccess ?: Result.failure(lastFailure ?: SocketTimeoutException("检查更新超时"))
             }
 

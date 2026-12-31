@@ -154,13 +154,18 @@ class LiveAntiSpamFilter {
         val windowMs = if (mode >= 2) STRICT_WINDOW_MS else STANDARD_WINDOW_MS
         val dedupKey = norm.ifEmpty { trimmed.lowercase() }
         val lastSeen = recentByKey[dedupKey]
-        if (lastSeen != null && (nowMs - lastSeen) < windowMs) {
+        if (lastSeen != null && nowMs >= lastSeen && (nowMs - lastSeen) < windowMs) {
             return false
         }
 
         if (mode >= 2) {
-            while (recentAcceptTimestamps.isNotEmpty() && (nowMs - recentAcceptTimestamps.first()) >= 1_000L) {
-                recentAcceptTimestamps.removeFirst()
+            while (recentAcceptTimestamps.isNotEmpty()) {
+                val delta = nowMs - recentAcceptTimestamps.first()
+                if (delta >= 1_000L || delta < 0L) {
+                    recentAcceptTimestamps.removeFirst()
+                } else {
+                    break
+                }
             }
             if (recentAcceptTimestamps.size >= STRICT_MAX_PER_SEC) {
                 return false

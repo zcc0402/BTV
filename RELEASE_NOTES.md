@@ -1,3 +1,7 @@
+## v5.97.0 (versionCode 146)
+- **检查更新多源竞速慢连接强制取消修复**（`UpdateManager`）：为 `fetchReleaseFromGithubApi` 与 `fetchReleaseFromGradleMirror` 登记在途 OkHttp `Call`，并在 `checkLatestReleaseResult` 与 `probeBestDownloadRoute` 的 `finally` 块中统一 `call.cancel()`，避免镜像已快速返回后仍被慢速直连 GitHub 阻塞 5–10 秒。
+- **直播防刷屏过滤器系统时钟回拨兜底**（`DanmakuFilter`）：在 `LiveAntiSpamFilter.shouldAllow` 的去重窗口与每秒频控清理中补齐负时间差保护，避免 Android TV 开机 NTP 校时回拨导致正常直播弹幕被误屏蔽。
+
 ## v5.96.0 (versionCode 145)
 - **专栏/动态 HTML 实体双重反转义与 Emoji 增补字符解码修复**（`BiliHtmlParser`）：调整 `&amp;` 至命名及数字实体解码之后替换，避免 `&amp;lt;` / `&amp;#39;` 被二次反转义；数字与十六进制实体改用 `Character.isValidCodePoint` + `Character.toChars` 解码，修复 Emoji 等 `> 0xFFFF` 增补字符被截断为乱码的问题。
 - **播放器字幕与章节元数据 WBI 签名异常兜底**（`BiliVideoApi`）：将 `fetchPlayerMeta` 中的 `wbiSigner.signParams` 纳入 `runCatching` 保护，避免弱网或冷启动 `/nav` 抖动时抛出未捕获异常。

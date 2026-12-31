@@ -607,4 +607,14 @@ class BtvCoreUnitTest {
         assertEquals("\uD83D\uDE02 \uD83D\uDE02", BiliHtmlParser.unescapeHtml("&#128514; &#x1F602;"))
         assertEquals("&#99999999;", BiliHtmlParser.unescapeHtml("&#99999999;"))
     }
+
+    @Test
+    fun liveAntiSpamFilter_recoversGracefullyOnBackwardClockJump() {
+        val filter = com.bililitetv.util.LiveAntiSpamFilter()
+        assertTrue(filter.shouldAllow("主播打得太好了", mode = 2, nowMs = 100_000L))
+        assertFalse(filter.shouldAllow("主播打得太好了", mode = 2, nowMs = 102_000L))
+        // Simulate NTP backward clock jump
+        assertTrue(filter.shouldAllow("主播打得太好了", mode = 2, nowMs = 50_000L))
+        assertTrue(filter.shouldAllow("下一把必赢", mode = 2, nowMs = 50_100L))
+    }
 }
