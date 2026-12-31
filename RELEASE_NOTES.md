@@ -1,3 +1,8 @@
+## v5.90.0 (versionCode 139)
+- **直播弹幕 WebSocket 重连/心跳代际隔离**：为 `LiveDanmakuClient` 引入单调递增 `sessionGen`，在重连定时回调与心跳任务中校验当前连接代际与活跃实例，避免切换直播间时旧重连任务在释放锁后误建重复 WebSocket 连接。
+- **「随心看」换台队列跨会话写入防护**：为 `TvChannelFeed` 引入 `seedGen` 会话代数，在 `ensureBufferAndPrefetch` 追加推荐列表与写入预取流缓存前校验代数一致，防止重新进入换台模式后旧会话在途请求污染新队列与流缓存。
+- **点播分段弹幕首段应用判定竞态修复**：将 `PlayerDanmakuCoordinator` 的首段判定由锁外 `loadedSegs.size <= 1` 改为互斥锁内的 `hasAppliedFirstSegment` 状态标记，避免跨 6 分钟分段边界并发加载两段弹幕时漏调首次 `setDanmakuList` 初始化。
+
 ## v5.89.0 (versionCode 138)
 - **播放器发弹幕跨集隔离与章节/字幕越界防护**：为 `PlayerMenus.sendDanmakuNow` 补齐 `partSessionGen` 校验，避免切集瞬间旧视频弹幕误投屏到新分集；为 `showChapterPicker` 引入章节快照并用 `getOrNull` 替代下标直取（同步加固 `showSubtitlePicker`），杜绝切集清空章节期间点击越界崩溃。
 - **搜索结果首焦延迟回调防抢焦**：为 `SearchActivity` 结果列表首焦 `post` 补齐 `searchSeq`、退出态及分类/排序栏焦点二次校验，避免快速发起新搜索或焦点已移至分类栏时被上一帧延迟回调拉回结果首卡。

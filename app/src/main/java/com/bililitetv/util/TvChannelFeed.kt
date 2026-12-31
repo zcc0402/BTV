@@ -29,6 +29,9 @@ class TvChannelFeed {
     private val fetchMutex = Mutex()
 
     @Volatile
+    private var seedGen: Long = 0L
+
+    @Volatile
     var currentIndex: Int = 0
         private set
 
@@ -42,6 +45,7 @@ class TvChannelFeed {
 
     @Synchronized
     fun seed(initialItems: List<VideoItem>, startIndex: Int = 0, shuffleAll: Boolean = false) {
+        seedGen += 1L
         queue.clear()
         seenBvids.clear()
         prefetchedStreams.clear()
@@ -142,6 +146,7 @@ class TvChannelFeed {
     }
 
     suspend fun ensureBufferAndPrefetch(biliApi: BiliApi, preferredQn: Int) = withContext(Dispatchers.IO) {
+        val mySeedGen = seedGen
         if (remainingCount() < 4) {
             fetchMutex.withLock {
                 if (remainingCount() < 4) {
@@ -161,6 +166,7 @@ class TvChannelFeed {
                         emptyList()
                     }
                     synchronized(this@TvChannelFeed) {
+                        if (mySeedGen != seedGen) return@withLock
                         for (item in more) {
                             if (isPlayableVideo(item) && seenBvids.add(item.bvid)) {
                                 queue.add(item)
@@ -178,6 +184,7 @@ class TvChannelFeed {
                 }
             }
         }
+        if (mySeedGen != seedGen) return@withContext
         val next = peekNext() ?: return@withContext
         val existing = prefetchedStreams[next.bvid]
         if (existing != null && System.currentTimeMillis() - existing.fetchedAtMs <= PREFETCH_TTL_MS) {
@@ -188,12 +195,14 @@ class TvChannelFeed {
             if (cid <= 0L) {
                 cid = biliApi.fetchVideoDetail(next.bvid).cid
             }
-            if (cid > 0L) {
+            if (cid > 0L && mySeedGen == seedGen) {
                 if (prefetchedCids.size > 6) prefetchedCids.clear()
                 if (prefetchedStreams.size > 4) prefetchedStreams.clear()
                 prefetchedCids[next.bvid] = cid
                 val info = biliApi.fetchPlayStream(next.bvid, cid, preferredQn)
-                prefetchedStreams[next.bvid] = PrefetchedStream(info, System.currentTimeMillis())
+                if (mySeedGen == seedGen) {
+                    prefetchedStreams[next.bvid] = PrefetchedStream(info, System.currentTimeMillis())
+                }
             }
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce

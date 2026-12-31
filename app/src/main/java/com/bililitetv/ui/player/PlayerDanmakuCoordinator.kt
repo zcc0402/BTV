@@ -31,9 +31,11 @@ class PlayerDanmakuCoordinator(
     private val activeJobs = CopyOnWriteArraySet<Job>()
     private val mergeMutex = Mutex()
     private var currentGen: Long = 0L
+    private var hasAppliedFirstSegment: Boolean = false
 
     fun reset(newGen: Long) {
         currentGen = newGen
+        hasAppliedFirstSegment = false
         activeJobs.forEach { it.cancel() }
         activeJobs.clear()
         loadedSegs.clear()
@@ -103,7 +105,9 @@ class PlayerDanmakuCoordinator(
                     if (sessionGen != currentGen) return@withLock
                     allLoaded.clear()
                     allLoaded.addAll(mergedSorted)
-                    onApplied(mergedSorted, loadedSegs.size <= 1, currentPosSecProvider())
+                    val isFirst = !hasAppliedFirstSegment
+                    hasAppliedFirstSegment = true
+                    onApplied(mergedSorted, isFirst, currentPosSecProvider())
                 }
             } finally {
                 if (sessionGen == currentGen) {

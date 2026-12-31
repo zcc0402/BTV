@@ -47,6 +47,7 @@ class LiveDanmakuClient(
             Thread(r, "LiveDmScheduler").apply { isDaemon = true }
         }.also { scheduler = it }
     }
+    private var sessionGen: Long = 0L
     private var heartbeatFuture: ScheduledFuture<*>? = null
     private var reconnectFuture: ScheduledFuture<*>? = null
     private var reconnectCount = 0
@@ -76,6 +77,7 @@ class LiveDanmakuClient(
 
     private fun disconnectLocked() {
         closed = true
+        sessionGen += 1L
         heartbeatFuture?.cancel(false)
         heartbeatFuture = null
         reconnectFuture?.cancel(false)
@@ -138,11 +140,12 @@ class LiveDanmakuClient(
             if (reconnectCount >= MAX_RECONNECT_ATTEMPTS) return
             val info = lastInfo ?: return
             reconnectCount += 1
+            val expectedGen = sessionGen
             val delayMs = ((1L shl reconnectCount.coerceAtMost(4)) * 1500L).coerceAtMost(30_000L)
             reconnectFuture?.cancel(false)
             reconnectFuture = ensureSchedulerLocked().schedule({
                 synchronized(stateLock) {
-                    if (!closed) {
+                    if (!closed && sessionGen == expectedGen) {
                         openSocketLocked(lastRoomId, lastUid, info)
                     }
                 }
@@ -151,9 +154,11 @@ class LiveDanmakuClient(
     }
 
     private fun startHeartbeatLocked(ws: WebSocket) {
+        val expectedGen = sessionGen
         heartbeatFuture?.cancel(false)
         heartbeatFuture = ensureSchedulerLocked().scheduleAtFixedRate({
-            if (closed) return@scheduleAtFixedRate
+            val active = synchronized(stateLock) { !closed && sessionGen == expectedGen && webSocket === ws }
+            if (!active) return@scheduleAtFixedRate
             val sent = runCatching {
                 ws.send(packPacket(op = 2, body = "[object Object]".toByteArray()).toByteString())
             }.getOrDefault(false)
