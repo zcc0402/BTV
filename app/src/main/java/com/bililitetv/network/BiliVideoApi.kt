@@ -115,7 +115,7 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                 }
                 out.toList()
             }
-        }.getOrDefault(emptyList())
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
     }
 
     suspend fun fetchRelatedVideos(bvid: String): List<VideoItem> = withContext(Dispatchers.IO) {
@@ -145,7 +145,7 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                 }
                 out
             }
-        }.getOrDefault(emptyList())
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
     }
 
     suspend fun likeVideo(aid: Long, like: Boolean = true): Boolean = withContext(Dispatchers.IO) {
@@ -158,7 +158,7 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                 val code = JSONObject(resp.body?.string().orEmpty()).optInt("code", -1)
                 code == 0 || (like && code == 65006)
             }
-        }.getOrDefault(false)
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
     }
 
     suspend fun fetchVideoInteractState(aid: Long, upMid: Long): VideoInteractState = withContext(Dispatchers.IO) {
@@ -201,7 +201,7 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                 val code = JSONObject(resp.body?.string().orEmpty()).optInt("code", -1)
                 code == 0 || code == 34005
             }
-        }.getOrDefault(false)
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
     }
 
     suspend fun tripleVideo(aid: Long): Boolean = withContext(Dispatchers.IO) {
@@ -213,7 +213,7 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
             ).use { resp ->
                 JSONObject(resp.body?.string().orEmpty()).optInt("code", -1) == 0
             }
-        }.getOrDefault(false)
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
     }
 
     suspend fun reportHeartbeat(aid: Long, cid: Long, playedSec: Long) = withContext(Dispatchers.IO) {
@@ -228,7 +228,7 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                     "csrf" to core.authStorage.biliJct
                 )
             ).close()
-        }
+        }.onFailure { if (it is CancellationException) throw it }
     }
 
     suspend fun fetchPlayStream(
@@ -496,7 +496,7 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                 val xmlText = decompressDanmakuBytes(rawBytes)
                 parseDanmakuXml(xmlText)
             }
-        }.getOrDefault(emptyList())
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
     }
 
     private fun decompressDanmakuBytes(bytes: ByteArray): String {
@@ -583,7 +583,7 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                 ).use { resp ->
                     JSONObject(resp.body?.string().orEmpty()).optInt("code", -1) == 0
                 }
-            }.getOrDefault(false)
+            }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
         }
 
     suspend fun fetchVideoshot(bvid: String): VideoshotMeta? = withContext(Dispatchers.IO) {
@@ -608,7 +608,7 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                     timestampsSec = ts
                 )
             }
-        }.getOrNull()
+        }.onFailure { if (it is CancellationException) throw it }.getOrNull()
     }
 
     suspend fun fetchPlayerMeta(bvid: String, cid: Long): PlayerMeta = withContext(Dispatchers.IO) {
@@ -663,7 +663,7 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                     lastPlayCid = data.optLong("last_play_cid", 0L)
                 )
             }
-        }.getOrDefault(PlayerMeta(emptyList(), emptyList()))
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(PlayerMeta(emptyList(), emptyList()))
     }
 
     suspend fun fetchOnlineTotal(bvid: String, cid: Long): String = withContext(Dispatchers.IO) {
@@ -674,7 +674,7 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                 if (!resp.isSuccessful) return@use ""
                 JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")?.optString("total").orEmpty()
             }
-        }.getOrDefault("")
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault("")
     }
 
     suspend fun fetchCloudDanmakuFilters(): List<String> = withContext(Dispatchers.IO) {
@@ -696,6 +696,6 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                 }
                 out
             }
-        }.getOrDefault(emptyList())
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
     }
 }

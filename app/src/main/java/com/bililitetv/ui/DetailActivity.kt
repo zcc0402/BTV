@@ -388,6 +388,7 @@ class DetailActivity : AppCompatActivity() {
         lifecycleScope.launch {
             runCatching { biliApi.fetchVideoDetail(bvid) }
                 .onSuccess { d ->
+                    if (isFinishing || isDestroyed) return@onSuccess
                     detail = d
                     binding.tvDetailTitle.text = d.title
                     binding.btnUpSpace.text = d.author
@@ -429,7 +430,10 @@ class DetailActivity : AppCompatActivity() {
                         prefetchRelatedCovers(firstBatch)
                     }
                     launch {
-                        val tags = runCatching { biliApi.fetchVideoTags(d.bvid) }.getOrDefault(emptyList())
+                        val tags = runCatching { biliApi.fetchVideoTags(d.bvid) }
+                            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                            .getOrDefault(emptyList())
+                        if (isFinishing || isDestroyed) return@launch
                         videoTags = tags
                         if (tags.isNotEmpty()) {
                             tagAdapter.submit(tags.map { "#$it" }, -1)
@@ -439,8 +443,11 @@ class DetailActivity : AppCompatActivity() {
                         }
                     }
                     launch {
-                        interactState = runCatching { biliApi.fetchVideoInteractState(d.aid, d.upMid) }
+                        val fetched = runCatching { biliApi.fetchVideoInteractState(d.aid, d.upMid) }
+                            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                             .getOrDefault(com.bililitetv.model.VideoInteractState())
+                        if (isFinishing || isDestroyed) return@launch
+                        interactState = fetched.copy(inToView = interactState.inToView)
                         updateInteractButtonsUi()
                     }
                     loadCommentsPage(d.aid, reset = true)
@@ -634,6 +641,7 @@ class DetailActivity : AppCompatActivity() {
     }
 
     private fun showCommentsPopupModal() {
+        if (isFinishing || isDestroyed) return
         val aid = detail?.aid ?: return
         val density = resources.displayMetrics.density
         fun dp(v: Int) = (v * density).toInt()
@@ -824,7 +832,10 @@ class DetailActivity : AppCompatActivity() {
             win.attributes = params
         }
         val shown = runCatching { dialog.show(); true }.getOrDefault(false)
-        if (!shown) return
+        if (!shown) {
+            if (commentsPopupDialog === dialog) commentsPopupDialog = null
+            return
+        }
         TvToast.setOverlayWindow(dialog.window)
 
         val cached = commentAdapter.currentItems()
@@ -843,7 +854,9 @@ class DetailActivity : AppCompatActivity() {
 
     private fun showFavFolderPicker() {
         val aid = detail?.aid ?: return
+        if (!inFlightInteractActions.add("fav_picker")) return
         lifecycleScope.launch {
+            try {
             runCatching { biliApi.fetchFavFolders(rid = aid) }
                 .onSuccess { folders ->
                     if (isFinishing || isDestroyed) return@onSuccess
@@ -906,6 +919,9 @@ class DetailActivity : AppCompatActivity() {
                         TvToast.show(this@DetailActivity, err.message ?: "请先登录")
                     }
                 }
+            } finally {
+                inFlightInteractActions.remove("fav_picker")
+            }
         }
     }
 
@@ -1118,9 +1134,12 @@ class DetailActivity : AppCompatActivity() {
         if (hasLaunchedPlayer && cur != null && cur.aid > 0L) {
             hasLaunchedPlayer = false
             lifecycleScope.launch {
-                val st = runCatching { biliApi.fetchVideoInteractState(cur.aid, cur.upMid) }.getOrNull()
+                val st = runCatching { biliApi.fetchVideoInteractState(cur.aid, cur.upMid) }
+                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                    .getOrNull()
+                if (isFinishing || isDestroyed) return@launch
                 if (st != null) {
-                    interactState = st
+                    interactState = st.copy(inToView = interactState.inToView)
                     updateInteractButtonsUi()
                 }
             }
