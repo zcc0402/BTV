@@ -406,9 +406,12 @@ object UpdateManager {
             }
 
             if (outcome.isSuccess) return@withContext outcome
+            kotlinx.coroutines.ensureActive()
 
             // Final fallback: direct GitHub redirect
-            val redirectFallback = runCatching { checkLatestReleaseViaWebRedirect(context, cleanRepo) }.getOrNull()
+            val redirectFallback = runCatching { checkLatestReleaseViaWebRedirect(context, cleanRepo) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
             if (redirectFallback != null) {
                 return@withContext Result.success(redirectFallback)
             }

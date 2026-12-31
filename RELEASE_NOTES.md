@@ -1,3 +1,7 @@
+## v5.80.0 (versionCode 129)
+- **首页卡片悬停预览取消与退出态护栏**：为 `MainActivity.loadHoverPreviewFrames` 补充 `ensureActive()`、`CancellationException` 透传及 `isFinishing || isDestroyed` 校验，避免方向键快速切卡时继续解码雪碧图或在页面销毁后回调 UI / 写入预览缓存。
+- **更新检查与空降助手协程取消收敛**：为 `UpdateManager.checkLatestReleaseResult` 在兜底重定向前补齐 `ensureActive()` 与取消透传，并为 `SettingsActivity` 手动检查更新与 `SponsorBlockApi.fetchSkipSegments` 补充 `CancellationException` 透传，退出页面或切集时立即中断冗余请求。
+
 ## v5.79.0 (versionCode 128)
 - **播放器快捷互动弹窗防重入与跨集隔离**：为 `PlayerMenus.showInteractModal` 增加 `interactModalJob` 取消去重（切集时自动取消），避免弱网连按叠出多层互动面板；收藏夹拉取校验 `partSessionGen` 防止切集后弹出旧视频收藏夹，并为点赞/投币/三连/收藏/稍后再看/关注补齐异常兜底、协程取消透传与生命周期护栏。
 - **播放器底部抽屉并发去重与取消传播**：为 `PlayerActivity` 的「UP主作品」抽屉 Tab 补充 `upVideosLoadJob` 防抖取消，避免焦点快速滑过重复请求；同时为相关推荐加载与分页补齐 `CancellationException` 透传与退出态校验。

@@ -1753,6 +1753,7 @@ class MainActivity : AppCompatActivity() {
                     val bytes = BiliApp.httpClient.okHttpClient.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) null else resp.body?.bytes()
                     } ?: return@runCatching emptyList<Bitmap>()
+                    kotlinx.coroutines.ensureActive()
                     if (bytes.isEmpty() || bytes.size > 4 * 1024 * 1024) return@runCatching emptyList<Bitmap>()
                     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -1783,8 +1784,10 @@ class MainActivity : AppCompatActivity() {
                     } finally {
                         sheet.recycle()
                     }
-                }.getOrDefault(emptyList())
+                }.onFailure { if (it is CancellationException) throw it }
+                    .getOrDefault(emptyList())
             }
+            if (isFinishing || isDestroyed) return@launch
             if (frames.isNotEmpty()) {
                 hoverPreviewCache.put(bvid, frames)
                 onReady(frames)

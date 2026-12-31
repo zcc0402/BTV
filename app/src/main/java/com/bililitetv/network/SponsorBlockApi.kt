@@ -61,7 +61,7 @@ class SponsorBlockApi(baseClient: OkHttpClient = OkHttpClient()) {
                 }
                 list.sortedBy { it.startSec }
             }
-        }.getOrNull()
+        }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
 
         if (fetched != null) {
             synchronized(cacheLock) {

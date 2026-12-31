@@ -904,6 +904,7 @@ class SettingsActivity : AppCompatActivity() {
                     UpdateProgressDialog.show(this@SettingsActivity, info, isAutoPrompt = false)
                 }
             }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
                 val msg = if (err is java.net.SocketTimeoutException) {
                     "检查更新超时，请检查电视网络连接"
                 } else {
