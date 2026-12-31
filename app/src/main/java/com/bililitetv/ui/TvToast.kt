@@ -100,6 +100,10 @@ object TvToast {
                 }
             } ?: activity.window ?: return@runOnUiThread
             val decor = targetWindow.decorView as? FrameLayout ?: return@runOnUiThread
+            if (!decor.isAttachedToWindow) return@runOnUiThread
+            if (holders[targetWindow]?.pill?.parent == null) {
+                holders.remove(targetWindow)
+            }
 
             val holder = holders.getOrPut(targetWindow) {
                 val winRef = java.lang.ref.WeakReference(targetWindow)

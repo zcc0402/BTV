@@ -207,6 +207,7 @@ class SpaceActivity : AppCompatActivity() {
                 if (pos >= span) {
                     binding.rvUpVideos.scrollToPosition(0)
                     binding.rvUpVideos.post {
+                        if (isFinishing || isDestroyed) return@post
                         binding.rvUpVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
                             ?: binding.btnFollowUp.requestFocus()
                     }

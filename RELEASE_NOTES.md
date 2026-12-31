@@ -1,3 +1,8 @@
+## v5.92.0 (versionCode 141)
+- **评论表情异步加载防内存泄漏与离屏写回防护**（`CommentEmoteRenderer`）：改用 `applicationContext` 发起 Coil 表情请求，并在回调中通过 `WeakReference<TextView>` 与 `isAttachedToWindow` 校验，避免弱网下载表情期间强引用滞留页面视图或向已离屏文本写入 Span。
+- **全局浮层 Toast 窗口附着校验与过期节点自愈**（`TvToast`）：展示前校验 `decor.isAttachedToWindow`，并在缓存胶囊视图已脱离父容器时自动清理重建，避免窗口重建边界下提示条静默丢失。
+- **UP 主空间返回顶部聚焦退出态护栏**（`SpaceActivity`）：为按返回键滚回顶部后的 `rvUpVideos.post` 补齐 `isFinishing || isDestroyed` 校验，防止快速连按返回退出时触发已销毁视图抢焦。
+
 ## v5.91.0 (versionCode 140)
 - **播放器底部相关推荐卡片离屏动画清理与长视频时长格式修正**（`MiniRelatedAdapter`）：补齐 `onViewDetachedFromWindow` 取消在途缩放动画，并将超过 1 小时的视频时长由 `MM:SS`（如 `65:30`）修正为标准 `H:MM:SS`（如 `1:05:30`）。
 - **全屏看图弹窗失败按确定键一键重试与宿主退出护栏**（`ImagePreviewDialog`）：图片加载失败时在底部提示条明确提示「按确定键重试」，按遥控器确定键直接重新拉取当前图片而非空切缩放态；并在 Coil 成功/失败回调中补齐宿主 `isFinishing || isDestroyed` 校验，避免退出后继续预取大图。
