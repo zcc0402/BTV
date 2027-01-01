@@ -863,4 +863,37 @@ class BtvCoreUnitTest {
             cache.clear()
         }
     }
+
+    @Test
+    fun searchResultCache_lruTtlAndSuggestionsHit() {
+        val sc = com.bililitetv.util.SearchResultCache
+        sc.clear()
+        try {
+            val item = com.bililitetv.model.VideoItem(
+                bvid = "BV1search001",
+                aid = 1L,
+                cid = 2L,
+                title = "黑神话悟空",
+                author = "UP",
+                coverUrl = "",
+                durationText = "10:00",
+                playCountText = "10万"
+            )
+            // Case-insensitive & trimmed key lookup + TTL expiry
+            sc.putResults("  BlackMyth ", "video", "totalrank", listOf(item), hasMore = true, nowMs = 1_000L)
+            val hit = sc.getResults("blackmyth", "video", "totalrank", nowMs = 60_000L)
+            assertNotNull(hit)
+            assertEquals(1, hit!!.items.size)
+            assertTrue(hit.hasMore)
+            assertNull(sc.getResults("blackmyth", "media_bangumi", "totalrank", nowMs = 60_000L))
+            assertNull(sc.getResults("blackmyth", "video", "totalrank", nowMs = 1_000L + sc.DEFAULT_TTL_MS + 1L))
+
+            // Suggestions cache hit + TTL
+            sc.putSuggestions("HSH", listOf("黑神话", "黑神话悟空"), nowMs = 2_000L)
+            assertEquals(listOf("黑神话", "黑神话悟空"), sc.getSuggestions("hsh", nowMs = 30_000L))
+            assertNull(sc.getSuggestions("hsh", nowMs = 2_000L + sc.DEFAULT_TTL_MS + 1L))
+        } finally {
+            sc.clear()
+        }
+    }
 }

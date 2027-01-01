@@ -5,6 +5,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Bundle
+import android.os.SystemClock
+import android.util.Log
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.KeyEvent
@@ -211,11 +213,13 @@ class SearchActivity : AppCompatActivity() {
             }
         }
         binding.btnDoSearch.setOnClickListener {
-            doSearch(binding.etSearch.text.toString().trim(), reset = true, autoFocusResults = true)
+            val kw = binding.etSearch.text.toString().trim()
+            val explicitRefresh = kw == lastKeyword && binding.layoutSearchResults.visibility == View.VISIBLE
+            doSearch(kw, reset = true, autoFocusResults = true, bypassCache = explicitRefresh)
         }
         binding.layoutQrSearchCard.setOnClickListener { openPhoneQrModal() }
         binding.btnSearchRetry.setOnClickListener {
-            if (lastKeyword.isNotBlank()) doSearch(lastKeyword, reset = true, autoFocusResults = true)
+            if (lastKeyword.isNotBlank()) doSearch(lastKeyword, reset = true, autoFocusResults = true, bypassCache = true)
         }
         binding.btnSearchSort.setOnClickListener {
             val opts = currentSortOptions()
@@ -259,8 +263,18 @@ class SearchActivity : AppCompatActivity() {
                     if (lastKeyword.isBlank()) showDiscoveryPane()
                     return
                 }
+                val cachedSuggestions = com.bililitetv.util.SearchResultCache.getSuggestions(term)
+                if (cachedSuggestions != null) {
+                    if (cachedSuggestions.isNotEmpty()) {
+                        binding.rvSuggestions.visibility = View.VISIBLE
+                        suggestionAdapter.submit(cachedSuggestions)
+                    } else {
+                        binding.rvSuggestions.visibility = View.GONE
+                    }
+                    return
+                }
                 suggestJob = lifecycleScope.launch {
-                    delay(220L)
+                    delay(120L)
                     val suggestions = try {
                         biliApi.fetchSearchSuggest(term)
                     } catch (ce: kotlinx.coroutines.CancellationException) {
@@ -269,6 +283,7 @@ class SearchActivity : AppCompatActivity() {
                         emptyList()
                     }
                     if (isFinishing || isDestroyed || term != binding.etSearch.text?.toString()?.trim().orEmpty()) return@launch
+                    com.bililitetv.util.SearchResultCache.putSuggestions(term, suggestions)
                     if (suggestions.isNotEmpty()) {
                         binding.rvSuggestions.visibility = View.VISIBLE
                         suggestionAdapter.submit(suggestions)
@@ -744,7 +759,7 @@ class SearchActivity : AppCompatActivity() {
         }
     }
 
-    private fun doSearch(keyword: String, reset: Boolean, autoFocusResults: Boolean = true) {
+    private fun doSearch(keyword: String, reset: Boolean, autoFocusResults: Boolean = true, bypassCache: Boolean = false) {
         if (keyword.isBlank()) return
         if (!reset && (isSearching || !hasMoreResults)) return
 
@@ -816,6 +831,54 @@ class SearchActivity : AppCompatActivity() {
         val orderLabel = currentSortOptions().getOrNull(sortIndex)?.second
         val suffix = if (orderLabel != null) " · $orderLabel" else ""
 
+        val targetPage = searchPage
+        val requestKey = "$keyword|$reqType|$orderParam|$targetPage"
+        activeSearchRequestKey = requestKey
+        val mySearchSeq = ++searchSeq
+
+        fun applyResetResults(list: List<VideoItem>, hasMore: Boolean) {
+            totalLoaded = list.size
+            hasMoreResults = hasMore
+            binding.tvSearchStatus.text = if (list.isEmpty()) {
+                "未找到与“$keyword”相关的${typeLabel}，可换词或切换分类"
+            } else {
+                "已加载 $totalLoaded 条${typeLabel}结果$suffix" + if (!hasMoreResults) "（已到底）" else ""
+            }
+            resultAdapter.submitNewList(list)
+            binding.rvSearchResults.scrollToPosition(0)
+            prefetchResultCovers(list)
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(binding.etSearch.windowToken, 0)
+            val focusOnTabBar = currentFocus?.let {
+                isDescendantOf(it, binding.rvSearchTypes) || it === binding.btnSearchSort
+            } == true
+            if (autoFocusResults && !focusOnTabBar) {
+                if (list.isNotEmpty()) {
+                    binding.rvSearchResults.post {
+                        if (isFinishing || isDestroyed || mySearchSeq != searchSeq) return@post
+                        val stillOnTabBar = currentFocus?.let {
+                            isDescendantOf(it, binding.rvSearchTypes) || it === binding.btnSearchSort
+                        } == true
+                        if (!stillOnTabBar) {
+                            binding.rvSearchResults.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                        }
+                    }
+                } else {
+                    binding.btnDoSearch.requestFocus()
+                }
+            }
+        }
+
+        if (reset && !bypassCache) {
+            val cached = com.bililitetv.util.SearchResultCache.getResults(keyword, reqType, orderParam)
+            if (cached != null) {
+                isSearching = false
+                Log.i("BTV_PERF", "search_ms=0 type=$reqType cached=true count=${cached.items.size}")
+                applyResetResults(cached.items, cached.hasMore)
+                return
+            }
+        }
+
         isSearching = true
         binding.tvSearchStatus.text = if (reset) {
             "正在搜索 $typeLabel “$keyword”…"
@@ -823,46 +886,20 @@ class SearchActivity : AppCompatActivity() {
             "已加载 $totalLoaded 条$typeLabel$suffix · 正在加载第 $searchPage 页…"
         }
 
-        val targetPage = searchPage
-        val requestKey = "$keyword|$reqType|$orderParam|$targetPage"
-        activeSearchRequestKey = requestKey
-        val mySearchSeq = ++searchSeq
+        val searchStartedAtMs = SystemClock.elapsedRealtime()
         searchJob = lifecycleScope.launch {
             runCatching { biliApi.searchByType(keyword, reqType, page = targetPage, order = orderParam) }
                 .onSuccess { list ->
                     if (isFinishing || isDestroyed || mySearchSeq != searchSeq || requestKey != activeSearchRequestKey) return@onSuccess
                     isSearching = false
                     if (reset) {
-                        totalLoaded = list.size
-                        hasMoreResults = list.size >= 15
-                        binding.tvSearchStatus.text = if (list.isEmpty()) {
-                            "未找到与“$keyword”相关的${typeLabel}，可换词或切换分类"
-                        } else {
-                            "已加载 $totalLoaded 条${typeLabel}结果$suffix" + if (!hasMoreResults) "（已到底）" else ""
+                        val elapsedMs = SystemClock.elapsedRealtime() - searchStartedAtMs
+                        val hasMore = list.size >= 15
+                        Log.i("BTV_PERF", "search_ms=$elapsedMs type=$reqType cached=false count=${list.size}")
+                        if (list.isNotEmpty()) {
+                            com.bililitetv.util.SearchResultCache.putResults(keyword, reqType, orderParam, list, hasMore)
                         }
-                        resultAdapter.submitNewList(list)
-                        binding.rvSearchResults.scrollToPosition(0)
-                        prefetchResultCovers(list)
-                        val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
-                        imm?.hideSoftInputFromWindow(binding.etSearch.windowToken, 0)
-                        val focusOnTabBar = currentFocus?.let {
-                            isDescendantOf(it, binding.rvSearchTypes) || it === binding.btnSearchSort
-                        } == true
-                        if (autoFocusResults && !focusOnTabBar) {
-                            if (list.isNotEmpty()) {
-                                binding.rvSearchResults.post {
-                                    if (isFinishing || isDestroyed || mySearchSeq != searchSeq) return@post
-                                    val stillOnTabBar = currentFocus?.let {
-                                        isDescendantOf(it, binding.rvSearchTypes) || it === binding.btnSearchSort
-                                    } == true
-                                    if (!stillOnTabBar) {
-                                        binding.rvSearchResults.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
-                                    }
-                                }
-                            } else {
-                                binding.btnDoSearch.requestFocus()
-                            }
-                        }
+                        applyResetResults(list, hasMore)
                     } else {
                         if (list.isEmpty()) {
                             hasMoreResults = false

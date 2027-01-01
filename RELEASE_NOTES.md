@@ -1,3 +1,9 @@
+## v5.109.0 (2027-01-01)
+- **搜索响应秒出与遥控键盘联想提速**（`SearchResultCache`、`SearchActivity`）：
+  - 新增 3 分钟 TTL 内存 LRU 搜索结果缓存（按「关键词 + 分类 + 排序」隔离，上限 16 组），遥控器左右横扫「视频 / 专栏 / 影视 / 番剧 / UP 主 / 直播」或切换排序再回看时 `0ms` 秒出结果，消除重复网络等待与加载闪烁；再次点击「搜索」或「重试」自动绕过缓存强制刷新，并补充 `BTV_PERF search_ms` 打点。
+  - 搜索联想词防抖由 `220ms` 缩短至 `120ms`（响应延迟降低 45%），并接入 32 组联想词缓存，遥控器按退格键或回退前缀时 `0ms` 秒显联想词条。
+- **单元测试补充**：新增 `SearchResultCache` 大小写归一化、分类隔离、TTL 过期与联想词缓存单元测试。
+
 ## v5.108.0 (2027-01-01)
 - **播放器全链路切换 OkHttpDataSource（HTTP/2 音视频复用 + 温连接池 + DNS 偏好生效）**：
   - 引入 `media3-datasource-okhttp`，点播（`PlayerActivity`）与直播（`LivePlayerActivity`）全面替换原有 `HttpURLConnection`（`DefaultHttpDataSource`），DASH 音视频双轨在同一 CDN 节点共享单条 HTTP/2 TLS 连接并复用温连接池，显著减少起播、切集、快进与换台的重复握手延迟。
