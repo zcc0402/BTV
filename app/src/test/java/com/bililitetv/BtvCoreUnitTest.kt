@@ -874,10 +874,10 @@ class BtvCoreUnitTest {
                 aid = 1L,
                 cid = 2L,
                 title = "黑神话悟空",
-                author = "UP",
                 coverUrl = "",
-                durationText = "10:00",
-                playCountText = "10万"
+                author = "UP",
+                durationSec = 600,
+                viewCount = 100_000L
             )
             // Case-insensitive & trimmed key lookup + TTL expiry
             sc.putResults("  BlackMyth ", "video", "totalrank", listOf(item), hasMore = true, nowMs = 1_000L)
