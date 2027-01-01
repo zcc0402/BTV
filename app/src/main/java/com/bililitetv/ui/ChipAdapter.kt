@@ -9,6 +9,7 @@ import com.bililitetv.databinding.ItemChipBinding
 
 class ChipAdapter(
     private val selectOnFocus: Boolean = false,
+    private val onItemFocused: ((Int) -> Unit)? = null,
     private val onClick: (Int, String) -> Unit
 ) : RecyclerView.Adapter<ChipAdapter.ChipHolder>() {
 
@@ -112,6 +113,7 @@ class ChipAdapter(
             if (selectOnFocus) {
                 binding.tvChip.setOnFocusChangeListener { v, hasFocus ->
                     if (hasFocus) {
+                        onItemFocused?.invoke(pos)
                         cancelPendingFocusSwitch()
                         if (pos != selectedPos) {
                             val runnable = Runnable {
@@ -128,6 +130,10 @@ class ChipAdapter(
                     } else {
                         cancelPendingFocusSwitch()
                     }
+                }
+            } else if (onItemFocused != null) {
+                binding.tvChip.setOnFocusChangeListener { _, hasFocus ->
+                    if (hasFocus) onItemFocused.invoke(pos)
                 }
             } else {
                 binding.tvChip.onFocusChangeListener = null

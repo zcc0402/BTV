@@ -120,7 +120,9 @@ class DetailActivity : AppCompatActivity() {
         binding.rvDetailTags.adapter = tagAdapter
         (binding.rvDetailTags.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
 
-        pageAdapter = ChipAdapter { idx, _ ->
+        pageAdapter = ChipAdapter(
+            onItemFocused = { idx -> schedulePartFocusStreamPrefetch(idx) }
+        ) { idx, _ ->
             selectedPartIndex = idx
             pageAdapter.setSelected(idx)
             launchPlayer(idx, startSec = 0)
@@ -441,6 +443,42 @@ class DetailActivity : AppCompatActivity() {
     }
 
     private var detailStreamPrefetchJob: kotlinx.coroutines.Job? = null
+    private var partFocusPrefetchJob: kotlinx.coroutines.Job? = null
+
+    private fun schedulePartFocusStreamPrefetch(idx: Int) {
+        partFocusPrefetchJob?.cancel()
+        val d = detail ?: return
+        val (targetBvid, initialCid) = when {
+            d.pages.size > 1 -> {
+                val p = d.pages.getOrNull(idx) ?: return
+                d.bvid to p.cid
+            }
+            d.seasonEpisodes.size > 1 -> {
+                val ep = d.seasonEpisodes.getOrNull(idx) ?: return
+                ep.bvid to ep.cid
+            }
+            else -> return
+        }
+        if (!targetBvid.startsWith("BV", ignoreCase = true)) return
+        val qn = BiliApp.authStorage.preferredQn
+        if (initialCid > 0L && com.bililitetv.util.StreamPrefetchCache.containsFresh(targetBvid, initialCid, qn)) return
+        if (initialCid <= 0L && com.bililitetv.util.StreamPrefetchCache.containsFreshForBvid(targetBvid, qn)) return
+        partFocusPrefetchJob = lifecycleScope.launch {
+            delay(300L)
+            if (isFinishing || isDestroyed) return@launch
+            runCatching {
+                val resolvedCid = if (initialCid > 0L) initialCid else biliApi.fetchVideoDetail(targetBvid).cid
+                if (resolvedCid <= 0L || isFinishing || isDestroyed) return@runCatching
+                if (com.bililitetv.util.StreamPrefetchCache.containsFresh(targetBvid, resolvedCid, qn)) return@runCatching
+                val info = biliApi.fetchPlayStream(targetBvid, resolvedCid, qn)
+                if (!isFinishing && !isDestroyed) {
+                    com.bililitetv.util.StreamPrefetchCache.put(targetBvid, resolvedCid, qn, info)
+                }
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+            }
+        }
+    }
 
     private fun prefetchDetailStream(targetBvid: String, targetCid: Long) {
         if (!targetBvid.startsWith("BV", ignoreCase = true) || targetCid <= 0L) return
@@ -1056,6 +1094,10 @@ class DetailActivity : AppCompatActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
+            if (event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY || event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+                launchPlayer(selectedPartIndex, startSec = initialProgressSec)
+                return true
+            }
             val focused = currentFocus
             val actionBtns = listOf(
                 binding.btnPlayNow, binding.btnLike, binding.btnCoin, binding.btnFav,

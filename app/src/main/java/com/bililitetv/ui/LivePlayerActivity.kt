@@ -61,6 +61,11 @@ class LivePlayerActivity : AppCompatActivity() {
         internal fun shouldReloadOnOkKey(isRoomOffline: Boolean, hasStreamUrls: Boolean): Boolean =
             isRoomOffline || !hasStreamUrls
 
+        internal fun nextLiveLineIndex(currentIndex: Int, totalLines: Int): Int {
+            if (totalLines <= 1) return -1
+            return (currentIndex.mod(totalLines) + 1) % totalLines
+        }
+
         internal fun adjacentRoomIndices(currentIndex: Int, queueSize: Int): List<Int> {
             if (queueSize <= 1) return emptyList()
             val cur = currentIndex.mod(queueSize)
@@ -461,8 +466,9 @@ class LivePlayerActivity : AppCompatActivity() {
     }
 
     private fun playStreamUrl(streamUrl: String) {
-        val lineHint = if (liveStreamUrls.size > 1) "  ·  线路 ${activeLineIndex + 1}/${liveStreamUrls.size}" else ""
-        binding.tvLiveMeta.text = "直播 · ${liveQnLabel(currentLiveQn)}$lineHint"
+        val lineHint = if (liveStreamUrls.size > 1) "  ·  线路 ${activeLineIndex + 1}/${liveStreamUrls.size}  ·  左键切线" else ""
+        val queueHint = if (roomQueueIds.size > 1) "  ·  右键选台" else ""
+        binding.tvLiveMeta.text = "直播 · ${liveQnLabel(currentLiveQn)}$lineHint$queueHint"
         val dataSourceFactory = BiliApp.httpClient.createMediaDataSourceFactory(BiliHttpClient.LIVE_REFERER)
         val mediaItem = MediaItem.fromUri(streamUrl)
         val source = if (streamUrl.contains(".m3u8")) {
@@ -1159,6 +1165,23 @@ class LivePlayerActivity : AppCompatActivity() {
         loadLiveStream(currentLiveQn)
     }
 
+    private fun switchNextLiveLine() {
+        binding.layoutLiveHud.visibility = View.VISIBLE
+        scheduleHideHud()
+        liveRetryCount = 0
+        liveDecodeFallbackCount = 0
+        liveRetryJob?.cancel()
+        val nextIdx = nextLiveLineIndex(activeLineIndex, liveStreamUrls.size)
+        if (nextIdx >= 0) {
+            activeLineIndex = nextIdx
+            playStreamUrl(liveStreamUrls[activeLineIndex])
+            TvToast.show(this, "已切换至线路 ${activeLineIndex + 1}/${liveStreamUrls.size}")
+        } else {
+            TvToast.show(this, "当前仅 1 条线路，正在刷新直播流…")
+            loadLiveStream(currentLiveQn)
+        }
+    }
+
     private fun zapLiveRoom(delta: Int) {
         if (roomQueueIds.size <= 1) {
             TvToast.show(this, "当前列表暂无其他直播间可切换")
@@ -1174,6 +1197,10 @@ class LivePlayerActivity : AppCompatActivity() {
         }
         if (keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN || keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS) {
             zapLiveRoom(-1)
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+            switchNextLiveLine()
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {

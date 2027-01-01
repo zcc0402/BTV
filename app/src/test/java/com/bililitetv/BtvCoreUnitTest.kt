@@ -1027,4 +1027,13 @@ class BtvCoreUnitTest {
         // Refreshing / updating same tab with shared item -> run DiffUtil
         assertFalse(com.bililitetv.ui.MiniRelatedAdapter.isDisjointSwap(listOf("BV1a:1", "BV1b:2"), listOf("BV1b:2", "BV1c:3")))
     }
+
+    @Test
+    fun livePlayer_nextLiveLineIndexWrapsAndHandlesSingleLine() {
+        assertEquals(-1, com.bililitetv.ui.LivePlayerActivity.nextLiveLineIndex(0, 0))
+        assertEquals(-1, com.bililitetv.ui.LivePlayerActivity.nextLiveLineIndex(0, 1))
+        assertEquals(1, com.bililitetv.ui.LivePlayerActivity.nextLiveLineIndex(0, 3))
+        assertEquals(2, com.bililitetv.ui.LivePlayerActivity.nextLiveLineIndex(1, 3))
+        assertEquals(0, com.bililitetv.ui.LivePlayerActivity.nextLiveLineIndex(2, 3))
+    }
 }
