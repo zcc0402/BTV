@@ -286,7 +286,9 @@ class SearchActivity : AppCompatActivity() {
         } else {
             showDiscoveryPane()
             binding.rvKeypad.post {
-                binding.rvKeypad.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                if (!isFinishing && !isDestroyed) {
+                    binding.rvKeypad.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                }
             }
         }
 

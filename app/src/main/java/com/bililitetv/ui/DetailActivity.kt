@@ -206,6 +206,7 @@ class DetailActivity : AppCompatActivity() {
                     binding.tvDetailActionHint.visibility = View.VISIBLE
                 } else {
                     binding.tvDetailActionHint.post {
+                        if (isFinishing || isDestroyed) return@post
                         val anyFocused = actionHintPairs.any { it.first.hasFocus() }
                         if (!anyFocused) binding.tvDetailActionHint.visibility = View.INVISIBLE
                     }

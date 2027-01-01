@@ -36,12 +36,12 @@ class LanSearchServer(
         val ip = findLanIpv4() ?: return null
         return runCatching {
             val sock = ServerSocket(0)
+            serverSocket = sock
             val tokenBytes = ByteArray(6).also { SecureRandom().nextBytes(it) }
             sessionToken = tokenBytes.joinToString("") { "%02x".format(it) }
             val pool = Executors.newFixedThreadPool(4) { r ->
                 Thread(r, "BtvLanSearchWorker").apply { isDaemon = true }
             }
-            serverSocket = sock
             workerPool = pool
             running = true
             thread(name = "BtvLanSearch", isDaemon = true) {
@@ -55,6 +55,8 @@ class LanSearchServer(
                 }
             }
             "http://$ip:${sock.localPort}/$sessionToken/"
+        }.onFailure {
+            stop()
         }.getOrNull()
     }
 

@@ -1,3 +1,8 @@
+## v5.101.0 (2027-01-01)
+- 修复 `TvToast.show` 在非 Activity 上下文（如 `applicationContext`）从后台线程调用时直接触发 `Toast.makeText` 导致 `Can't toast on a thread that has not called Looper.prepare()` 的潜在崩溃，改为自动派发至主线程执行。
+- 修复局域网服务资源泄漏与 HTTP 规范问题：`LanSearchServer.start()` 与 `LanLogServer.start()` 在初始化中途异常时通过 `.onFailure { stop() }` 及时释放已绑定的 `ServerSocket` 与线程池；同时修复 `LanLogServer` 对 `HEAD` 请求仍输出响应体的问题。
+- 补全 `DetailActivity`（操作提示条失焦回调 `tvDetailActionHint.post`）与 `SearchActivity`（软键盘首焦回调 `rvKeypad.post`）的 `isFinishing || isDestroyed` 退出态护栏。
+
 ## v5.100.0 (2027-01-01)
 - 修复 CI 模拟器冒烟脚本误报：将 `scripts/emulator_smoke.sh` 中 `FATAL EXCEPTION` / `JNI DETECTED ERROR` / `Fatal signal` 崩溃检测精确收紧至 `com.bililitetv` 包名及实测进程号（`PID1`/`PID2`），避免 Android TV 模拟器无关系统服务启动期异常造成误伤，同时完整保留对 BTV Java/Native/JNI 崩溃与 ANR 的拦截。
 - 修复播放器退出态清理遗漏：`PlayerActivity.onDestroy()` 补齐 `tvSponsorNotice.animate().cancel()` 与 `commitSeekRunnable` 移除，并为 `tvCtrlFocusHint.post` 和 `layoutCtrlQuickBar.post` 补齐退出态与挂载态护栏。

@@ -78,7 +78,14 @@ object TvToast {
         if (message.isBlank()) return
         val activity = resolveActivity(context)
         if (activity == null) {
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            val appCtx = context.applicationContext ?: context
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                Toast.makeText(appCtx, message, Toast.LENGTH_SHORT).show()
+            } else {
+                mainHandler.post {
+                    Toast.makeText(appCtx, message, Toast.LENGTH_SHORT).show()
+                }
+            }
             return
         }
         if (activity.isFinishing || activity.isDestroyed) return

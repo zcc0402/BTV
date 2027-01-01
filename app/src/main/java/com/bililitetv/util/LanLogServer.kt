@@ -40,12 +40,12 @@ class LanLogServer {
             } catch (_: Exception) {
                 ServerSocket(0)
             }
+            serverSocket = ss
             val tokenBytes = ByteArray(8).also { SecureRandom().nextBytes(it) }
             sessionToken = tokenBytes.joinToString("") { "%02x".format(it) }
             val pool = Executors.newFixedThreadPool(4) { r ->
                 Thread(r, "LanLogWorker").apply { isDaemon = true }
             }
-            serverSocket = ss
             workerPool = pool
             running = true
             val port = ss.localPort
@@ -60,6 +60,8 @@ class LanLogServer {
                 }
             }
             "http://$ip:$port/$sessionToken/log"
+        }.onFailure {
+            stop()
         }.getOrNull()
     }
 
@@ -86,11 +88,11 @@ class LanLogServer {
                 when {
                     path == "$base/log" && (method == "GET" || method == "HEAD") -> {
                         val html = buildHtmlPage(base)
-                        writeResponse(out, "200 OK", "text/html; charset=utf-8", html.toByteArray(Charsets.UTF_8))
+                        writeResponse(out, "200 OK", "text/html; charset=utf-8", html.toByteArray(Charsets.UTF_8), includeBody = method != "HEAD")
                     }
                     path == "$base/raw" && (method == "GET" || method == "HEAD") -> {
                         val body = CrashLogger.readRecent(250_000).toByteArray(Charsets.UTF_8)
-                        writeResponse(out, "200 OK", "text/plain; charset=utf-8", body)
+                        writeResponse(out, "200 OK", "text/plain; charset=utf-8", body, includeBody = method != "HEAD")
                     }
                     path == "$base/download" && method == "GET" -> {
                         val body = CrashLogger.readRecent(250_000).toByteArray(Charsets.UTF_8)
@@ -117,7 +119,8 @@ class LanLogServer {
         status: String,
         contentType: String,
         body: ByteArray,
-        extraHeaders: String = ""
+        extraHeaders: String = "",
+        includeBody: Boolean = true
     ) {
         val header = buildString {
             append("HTTP/1.1 $status\r\n")
@@ -128,7 +131,7 @@ class LanLogServer {
             append("Connection: close\r\n\r\n")
         }.toByteArray(Charsets.UTF_8)
         out.write(header)
-        out.write(body)
+        if (includeBody) out.write(body)
         out.flush()
     }
 
