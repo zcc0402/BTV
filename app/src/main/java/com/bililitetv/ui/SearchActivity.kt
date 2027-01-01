@@ -172,8 +172,9 @@ class SearchActivity : AppCompatActivity() {
                     doSearch(lastKeyword, reset = false, autoFocusResults = false)
                 }
             },
-            onItemFocusedAt = { _, pos ->
+            onItemFocusedAt = { item, pos ->
                 prefetchResultCoversAhead(pos)
+                scheduleFocusStreamPrefetch(item)
             }
         )
         val gridLm = TvGridLayoutManager(this, if (authStorage.largeFontModeEnabled) 2 else 3, trapHorizontalEdges = false)
@@ -433,6 +434,31 @@ class SearchActivity : AppCompatActivity() {
     }
 
     private val prefetchedSearchCovers = LinkedHashSet<String>()
+    private var focusStreamPrefetchJob: Job? = null
+
+    private fun scheduleFocusStreamPrefetch(item: VideoItem) {
+        focusStreamPrefetchJob?.cancel()
+        if (item.roomId > 0L || item.seasonId > 0L) return
+        if (!item.bvid.startsWith("BV", ignoreCase = true)) return
+        val qn = authStorage.preferredQn
+        if (item.cid > 0L && com.bililitetv.util.StreamPrefetchCache.containsFresh(item.bvid, item.cid, qn)) return
+        if (item.cid <= 0L && com.bililitetv.util.StreamPrefetchCache.containsFreshForBvid(item.bvid, qn)) return
+        focusStreamPrefetchJob = lifecycleScope.launch {
+            delay(450L)
+            if (isFinishing || isDestroyed) return@launch
+            runCatching {
+                val cid = if (item.cid > 0L) item.cid else biliApi.fetchVideoDetail(item.bvid).cid
+                if (cid <= 0L || isFinishing || isDestroyed) return@runCatching
+                if (com.bililitetv.util.StreamPrefetchCache.containsFresh(item.bvid, cid, qn)) return@runCatching
+                val info = biliApi.fetchPlayStream(item.bvid, cid, qn)
+                if (!isFinishing && !isDestroyed) {
+                    com.bililitetv.util.StreamPrefetchCache.put(item.bvid, cid, qn, info)
+                }
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+            }
+        }
+    }
 
     private fun enqueueSearchCoverPrefetch(rawUrl: String) {
         val url = ImageUrlOptimizer.forCardCover(rawUrl)

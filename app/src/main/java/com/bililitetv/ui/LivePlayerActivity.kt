@@ -4,6 +4,8 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.widget.Toast
@@ -80,6 +82,8 @@ class LivePlayerActivity : AppCompatActivity() {
     private var isRoomOffline = false
     private var liveLoadJob: Job? = null
     private var liveLoadSeq: Long = 0L
+    private var livePrefetchJob: Job? = null
+    private val prefetchedLiveStreams = LinkedHashMap<String, Pair<Long, com.bililitetv.model.LiveStreamInfo>>()
     private var cloudFilters: List<String> = emptyList()
     private val liveAntiSpamFilter = com.bililitetv.util.LiveAntiSpamFilter()
     private val recentDanmakuLock = Any()
@@ -129,7 +133,7 @@ class LivePlayerActivity : AppCompatActivity() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
         val liveLoadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
-            .setBufferDurationsMs(2_000, 8_000, 1_000, 1_500)
+            .setBufferDurationsMs(2_000, 8_000, 600, 1_200)
             .build()
         val exo = ExoPlayer.Builder(this, renderers)
             .setLoadControl(liveLoadControl)
@@ -148,6 +152,7 @@ class LivePlayerActivity : AppCompatActivity() {
                     binding.pbLiveLoading.visibility = View.GONE
                     if (playbackState == Player.STATE_READY) {
                         scheduleHideHud()
+                        scheduleNextLiveRoomPrefetch()
                     }
                 }
             }
@@ -326,15 +331,63 @@ class LivePlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun takePrefetchedLiveStream(targetRoomId: Long, targetQn: Int): com.bililitetv.model.LiveStreamInfo? {
+        val key = "$targetRoomId:$targetQn"
+        val entry = prefetchedLiveStreams.remove(key) ?: return null
+        return if (System.currentTimeMillis() - entry.first <= 90_000L) entry.second else null
+    }
+
+    private fun scheduleNextLiveRoomPrefetch() {
+        if (roomQueueIds.size <= 1) return
+        val nextIdx = (roomQueueIndex + 1) % roomQueueIds.size
+        val nextRoomId = roomQueueIds.getOrNull(nextIdx) ?: return
+        if (nextRoomId <= 0L || nextRoomId == roomId) return
+        val qn = currentLiveQn
+        val key = "$nextRoomId:$qn"
+        val existing = prefetchedLiveStreams[key]
+        if (existing != null && System.currentTimeMillis() - existing.first <= 90_000L) return
+
+        livePrefetchJob?.cancel()
+        livePrefetchJob = lifecycleScope.launch {
+            delay(3_000L)
+            if (isFinishing || isDestroyed) return@launch
+            runCatching {
+                val info = biliApi.fetchLiveStreamInfo(nextRoomId, qn)
+                if (!isFinishing && !isDestroyed && info.liveStatus != 0) {
+                    if (prefetchedLiveStreams.size >= 4) {
+                        val oldest = prefetchedLiveStreams.keys.firstOrNull()
+                        if (oldest != null) prefetchedLiveStreams.remove(oldest)
+                    }
+                    prefetchedLiveStreams[key] = System.currentTimeMillis() to info
+                }
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+            }
+        }
+    }
+
     private fun loadLiveStream(targetQn: Int) {
         liveLoadJob?.cancel()
+        livePrefetchJob?.cancel()
         val targetRoomId = roomId
         val myLiveSeq = ++liveLoadSeq
+        val startedAtMs = SystemClock.elapsedRealtime()
         binding.pbLiveLoading.visibility = View.VISIBLE
         liveLoadJob = lifecycleScope.launch {
-            runCatching { biliApi.fetchLiveStreamInfo(targetRoomId, targetQn) }
+            var usedPrefetch = false
+            runCatching {
+                val cached = takePrefetchedLiveStream(targetRoomId, targetQn)
+                if (cached != null) {
+                    usedPrefetch = true
+                    cached
+                } else {
+                    biliApi.fetchLiveStreamInfo(targetRoomId, targetQn)
+                }
+            }
                 .onSuccess { info ->
                     if (myLiveSeq != liveLoadSeq || targetRoomId != roomId || isFinishing || isDestroyed) return@onSuccess
+                    val resolveMs = SystemClock.elapsedRealtime() - startedAtMs
+                    Log.i("BTV_PERF", "live_resolve_ms=$resolveMs roomId=$targetRoomId qn=${info.currentQn} cached=$usedPrefetch")
                     currentLiveQn = info.currentQn
                     availableLiveQns = filterSupportedLiveQns(info.availableQns)
                     if (info.uid > 0L) {

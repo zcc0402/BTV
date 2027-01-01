@@ -29,6 +29,60 @@ class SpaceActivity : AppCompatActivity() {
         const val EXTRA_NAME = "extra_name"
     }
 
+    private val prefetchedSpaceCovers = LinkedHashSet<String>()
+    private var focusStreamPrefetchJob: kotlinx.coroutines.Job? = null
+
+    private fun prefetchSpaceCoversAhead(focusedPos: Int) {
+        if (isFinishing || isDestroyed || focusedPos < 0) return
+        val items = adapter.currentItems()
+        if (items.isEmpty()) return
+        val span = (binding.rvUpVideos.layoutManager as? GridLayoutManager)?.spanCount ?: 4
+        val start = focusedPos + 1
+        val end = (start + span * 2).coerceAtMost(items.size)
+        val loader = applicationContext.imageLoader
+        for (i in start until end) {
+            val cover = ImageUrlOptimizer.forCardCover(items[i].coverUrl)
+            if (cover.isBlank() || !prefetchedSpaceCovers.add(cover)) continue
+            if (prefetchedSpaceCovers.size > 192) {
+                val iter = prefetchedSpaceCovers.iterator()
+                repeat(48) { if (iter.hasNext()) { iter.next(); iter.remove() } }
+            }
+            loader.enqueue(
+                ImageRequest.Builder(applicationContext)
+                    .data(cover)
+                    .size(VideoCardAdapter.COVER_WIDTH, VideoCardAdapter.COVER_HEIGHT)
+                    .allowRgb565(true)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .build()
+            )
+        }
+    }
+
+    private fun scheduleFocusStreamPrefetch(item: VideoItem) {
+        focusStreamPrefetchJob?.cancel()
+        if (item.roomId > 0L || item.seasonId > 0L) return
+        if (!item.bvid.startsWith("BV", ignoreCase = true)) return
+        val qn = BiliApp.authStorage.preferredQn
+        if (item.cid > 0L && com.bililitetv.util.StreamPrefetchCache.containsFresh(item.bvid, item.cid, qn)) return
+        if (item.cid <= 0L && com.bililitetv.util.StreamPrefetchCache.containsFreshForBvid(item.bvid, qn)) return
+        focusStreamPrefetchJob = lifecycleScope.launch {
+            kotlinx.coroutines.delay(450L)
+            if (isFinishing || isDestroyed) return@launch
+            runCatching {
+                val cid = if (item.cid > 0L) item.cid else biliApi.fetchVideoDetail(item.bvid).cid
+                if (cid <= 0L || isFinishing || isDestroyed) return@runCatching
+                if (com.bililitetv.util.StreamPrefetchCache.containsFresh(item.bvid, cid, qn)) return@runCatching
+                val info = biliApi.fetchPlayStream(item.bvid, cid, qn)
+                if (!isFinishing && !isDestroyed) {
+                    com.bililitetv.util.StreamPrefetchCache.put(item.bvid, cid, qn, info)
+                }
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+            }
+        }
+    }
+
     private enum class SpaceTab(val label: String) {
         VIDEOS("投稿视频"),
         DYNAMICS("动态"),
@@ -103,7 +157,11 @@ class SpaceActivity : AppCompatActivity() {
         adapter = VideoCardAdapter(
             onClick = { item -> handleItemClick(item, authStorage.directPlayOnClick) },
             onLongClick = { item -> handleItemClick(item, directPlay = false) },
-            onNearEnd = { loadPage(reset = false) }
+            onNearEnd = { loadPage(reset = false) },
+            onItemFocusedAt = { item, pos ->
+                prefetchSpaceCoversAhead(pos)
+                scheduleFocusStreamPrefetch(item)
+            }
         )
         val gridLm = TvGridLayoutManager(this, if (authStorage.largeFontModeEnabled) 3 else 4, trapHorizontalEdges = true).apply {
             initialPrefetchItemCount = 8

@@ -1,3 +1,8 @@
+## v5.105.0 (2027-01-01)
+- **搜索页与 UP 主空间页焦点预热秒播**：扩展 `StreamPrefetchCache` 支持按 `bvid` 直接反查已预热的 `cid` 与播放流（`takeByBvid`），为 `SearchActivity` 与 `SpaceActivity` 接入 450ms 焦点悬停流预热（后台自动补齐 `cid` 并缓存流地址），`PlayerActivity` 在无 `cid` 直开时优先命中缓存，省去 `fetchVideoDetail` + `fetchPlayStream` 双次串行网络往返；同步为 `SpaceActivity` 接入 2 行前瞻封面预取。
+- **多集/番剧提前预热下一集 & 直播换台提速**：点播多集/番剧在起播 `STATE_READY` 稳定 3 秒后即后台预热下一集流地址（并补齐番剧 `epId` 透传），无需等到 65% 进度，手动切下一集也能秒切；直播播放器 `LivePlayerActivity` 调优起播缓冲阈值（`1000ms → 600ms`）并在稳定播放 3 秒后预热相邻下一频道流地址，同时增加 `BTV_PERF live_resolve_ms` 性能打点。
+- **单元测试补充**：新增 `StreamPrefetchCache.takeByBvid` / `containsFreshForBvid` 单元测试。
+
 ## v5.104.0 (2027-01-01)
 - **冷启动首页秒开（推荐流磁盘快照）**：新增轻量级 `HomeFeedDiskCache`（按账号隔离、24 小时 TTL、原子异步落盘），进程重启后再次打开 BTV 时直接从本地快照渲染首页推荐卡片并复用 Coil 本地封面缓存，无需等待网络往返即可秒出首屏与首焦；快照超过 5 分钟时仅在用户未离开首行时后台静默刷新，不打断浏览。
 - **长列表翻页前瞻预取与卡片绑定减负**：首页与搜索结果页在遥控器焦点移动时自动前瞻预取后续 2 行封面并去重；移除 `VideoCardAdapter` 中每次焦点切换都触发的冗余标题排版重算与重复图片/头像绑定，消除 `MainActivity` 焦点切换时的线性索引扫描，提升连续方向键翻页流畅度。

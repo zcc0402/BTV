@@ -737,6 +737,9 @@ class PlayerActivity : AppCompatActivity() {
                     binding.layoutPlayerLoading.visibility = View.GONE
                     hideChannelBackdrop()
                     hideTopHudDelayed()
+                    if (currentPartIndex + 1 < cids.size && prefetchNextJob == null) {
+                        scheduleNextStreamPrefetch(delayMs = 3_000L)
+                    }
                     if (pendingCloudResumeMs > 0L) {
                         val targetMs = pendingCloudResumeMs
                         pendingCloudResumeMs = 0L
@@ -957,42 +960,51 @@ class PlayerActivity : AppCompatActivity() {
                 val epId = epIds.getOrNull(partIdx) ?: 0L
 
                 var cid = cids.getOrNull(partIdx) ?: 0L
-                if (cid <= 0L) {
-                    val d = biliApi.fetchVideoDetail(bvid)
-                    aid = d.aid
-                    upMid = d.upMid
-                    if (binding.tvPlayerTitle.text.isNullOrBlank()) binding.tvPlayerTitle.text = d.title
-                    if (currentCoverUrl.isBlank() && d.coverUrl.isNotBlank()) currentCoverUrl = d.coverUrl
-                    if (authorName.isBlank()) authorName = d.author
-                    if (d.pubDateSec > 0L) pubDateSec = d.pubDateSec
-                    if (d.pages.size > 1) {
-                        cids = d.pages.map { it.cid }.toLongArray()
-                        partTitles = d.pages.map { "P${it.page} ${it.partTitle}" }.toTypedArray()
-                        partCovers = emptyArray()
-                        cid = cids.getOrNull(partIdx) ?: d.cid
-                    } else if (d.seasonEpisodes.size > 1 && !isTvChannelMode) {
-                        bvids = d.seasonEpisodes.map { it.bvid }.toTypedArray()
-                        aids = d.seasonEpisodes.map { it.aid }.toLongArray()
-                        cids = d.seasonEpisodes.map { it.cid }.toLongArray()
-                        partTitles = d.seasonEpisodes.mapIndexed { i, ep -> "${i + 1}. ${ep.title}" }.toTypedArray()
-                        partCovers = d.seasonEpisodes.map { it.coverUrl }.toTypedArray()
-                        currentPartIndex = bvids.indexOf(bvid).coerceAtLeast(0)
-                        cid = cids.getOrNull(currentPartIndex) ?: d.cid
-                    } else {
-                        cids = d.pages.map { it.cid }.toLongArray()
-                        partTitles = d.pages.map { "P${it.page} ${it.partTitle}" }.toTypedArray()
-                        cid = cids.getOrNull(partIdx) ?: d.cid
+                val bvidCached = if (cid <= 0L && failedCodecIdsForCurrent.isEmpty()) {
+                    com.bililitetv.util.StreamPrefetchCache.takeByBvid(bvid, currentQn)
+                } else null
+                if (bvidCached != null) {
+                    cid = bvidCached.cid
+                    resolvedCid = cid
+                    usedPrefetch = true
+                    bvidCached.info
+                } else {
+                    if (cid <= 0L) {
+                        val d = biliApi.fetchVideoDetail(bvid)
+                        aid = d.aid
+                        upMid = d.upMid
+                        if (binding.tvPlayerTitle.text.isNullOrBlank()) binding.tvPlayerTitle.text = d.title
+                        if (currentCoverUrl.isBlank() && d.coverUrl.isNotBlank()) currentCoverUrl = d.coverUrl
+                        if (authorName.isBlank()) authorName = d.author
+                        if (d.pubDateSec > 0L) pubDateSec = d.pubDateSec
+                        if (d.pages.size > 1) {
+                            cids = d.pages.map { it.cid }.toLongArray()
+                            partTitles = d.pages.map { "P${it.page} ${it.partTitle}" }.toTypedArray()
+                            partCovers = emptyArray()
+                            cid = cids.getOrNull(partIdx) ?: d.cid
+                        } else if (d.seasonEpisodes.size > 1 && !isTvChannelMode) {
+                            bvids = d.seasonEpisodes.map { it.bvid }.toTypedArray()
+                            aids = d.seasonEpisodes.map { it.aid }.toLongArray()
+                            cids = d.seasonEpisodes.map { it.cid }.toLongArray()
+                            partTitles = d.seasonEpisodes.mapIndexed { i, ep -> "${i + 1}. ${ep.title}" }.toTypedArray()
+                            partCovers = d.seasonEpisodes.map { it.coverUrl }.toTypedArray()
+                            currentPartIndex = bvids.indexOf(bvid).coerceAtLeast(0)
+                            cid = cids.getOrNull(currentPartIndex) ?: d.cid
+                        } else {
+                            cids = d.pages.map { it.cid }.toLongArray()
+                            partTitles = d.pages.map { "P${it.page} ${it.partTitle}" }.toTypedArray()
+                            cid = cids.getOrNull(partIdx) ?: d.cid
+                        }
                     }
-                }
-                resolvedCid = cid
-                // Critical path first: resolve play stream exclusively before launching secondary requests.
-                val prefetchKey = "$bvid:$cid:$currentQn"
-                val cachedPrefetch = takePrefetchedStream(prefetchKey)
-                when {
-                    cachedPrefetch != null && failedCodecIdsForCurrent.isEmpty() -> {
-                        usedPrefetch = true
-                        cachedPrefetch
-                    }
+                    resolvedCid = cid
+                    // Critical path first: resolve play stream exclusively before launching secondary requests.
+                    val prefetchKey = "$bvid:$cid:$currentQn"
+                    val cachedPrefetch = takePrefetchedStream(prefetchKey)
+                    when {
+                        cachedPrefetch != null && failedCodecIdsForCurrent.isEmpty() -> {
+                            usedPrefetch = true
+                            cachedPrefetch
+                        }
                     isTvChannelMode && currentQn == authStorage.preferredQn && failedCodecIdsForCurrent.isEmpty() -> {
                         val tvCached = BiliApp.tvChannelFeed.takePrefetchedStream(bvid)
                         if (tvCached != null) {
@@ -1002,7 +1014,8 @@ class PlayerActivity : AppCompatActivity() {
                             biliApi.fetchPlayStream(bvid, cid, currentQn, epId = epId, excludeCodecIds = failedCodecIdsForCurrent.toSet())
                         }
                     }
-                    else -> biliApi.fetchPlayStream(bvid, cid, currentQn, epId = epId, excludeCodecIds = failedCodecIdsForCurrent.toSet())
+                        else -> biliApi.fetchPlayStream(bvid, cid, currentQn, epId = epId, excludeCodecIds = failedCodecIdsForCurrent.toSet())
+                    }
                 }
             }.onSuccess { streamInfo ->
                 if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@onSuccess
@@ -2262,16 +2275,19 @@ class PlayerActivity : AppCompatActivity() {
         return com.bililitetv.util.StreamPrefetchCache.takeByKey(key)
     }
 
-    private fun scheduleNextStreamPrefetch() {
+    private fun scheduleNextStreamPrefetch(delayMs: Long = 0L) {
         val nextBvid: String
         val nextCid: Long
+        val nextEpId: Long
         if (currentPartIndex + 1 < cids.size) {
             nextBvid = bvids.getOrNull(currentPartIndex + 1)?.takeIf { it.isNotBlank() } ?: bvid
             nextCid = cids[currentPartIndex + 1]
+            nextEpId = epIds.getOrNull(currentPartIndex + 1) ?: 0L
         } else if (!isTvChannelMode && relatedVideos.isNotEmpty()) {
             val firstRel = relatedVideos.first()
             nextBvid = firstRel.bvid
             nextCid = firstRel.cid
+            nextEpId = 0L
         } else {
             return
         }
@@ -2282,12 +2298,14 @@ class PlayerActivity : AppCompatActivity() {
 
         prefetchNextJob?.cancel()
         prefetchNextJob = lifecycleScope.launch {
+            if (delayMs > 0L) delay(delayMs)
+            if (isFinishing || isDestroyed) return@launch
             runCatching {
                 val resolvedCid = if (nextCid > 0L) nextCid else biliApi.fetchVideoDetail(nextBvid).cid
                 if (resolvedCid <= 0L || isFinishing || isDestroyed) return@runCatching
                 val resolvedKey = "$nextBvid:$resolvedCid:$qn"
                 if (prefetchedStreams.containsKey(resolvedKey)) return@runCatching
-                val info = biliApi.fetchPlayStream(nextBvid, resolvedCid, qn)
+                val info = biliApi.fetchPlayStream(nextBvid, resolvedCid, qn, epId = nextEpId)
                 if (isFinishing || isDestroyed) return@runCatching
                 if (prefetchedStreams.size >= 4) {
                     val oldest = prefetchedStreams.keys.firstOrNull()

@@ -702,4 +702,34 @@ class BtvCoreUnitTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun streamPrefetchCache_takeByBvidResolvesCidAndRespectsTtl() {
+        val cache = com.bililitetv.util.StreamPrefetchCache
+        cache.clear()
+        val info = com.bililitetv.model.PlayStreamInfo(
+            videoUrls = listOf("https://example.com/v80.m4s"),
+            audioUrls = listOf("https://example.com/a80.m4s"),
+            qualityLabel = "1080P",
+            actualQn = 80,
+            availableQns = listOf(80),
+            isDash = true
+        )
+        cache.put("BV1search0001", 888999L, 80, info, nowMs = 1_000L)
+        assertTrue(cache.containsFreshForBvid("BV1search0001", 80, nowMs = 5_000L))
+        assertFalse(cache.containsFreshForBvid("BV1search0001", 112, nowMs = 5_000L))
+
+        val resolved = cache.takeByBvid("BV1search0001", 80, nowMs = 5_000L)
+        assertNotNull(resolved)
+        assertEquals(888999L, resolved!!.cid)
+        assertEquals(80, resolved.info.actualQn)
+        // Consumed once
+        assertNull(cache.takeByBvid("BV1search0001", 80, nowMs = 5_001L))
+
+        // Expired entry is evicted and returns null
+        cache.put("BV1search0002", 777666L, 80, info, nowMs = 1_000L)
+        assertFalse(cache.containsFreshForBvid("BV1search0002", 80, nowMs = 300_000L))
+        assertNull(cache.takeByBvid("BV1search0002", 80, nowMs = 300_000L))
+        cache.clear()
+    }
 }
