@@ -1236,4 +1236,14 @@ assertEquals(1, feed.peekPrefetchTargets(2).size)
 feed.step(+1)
 assertTrue(feed.peekPrefetchTargets(2).isEmpty())
 }
+
+    @Test
+    fun ambientBackdropColorDeltaThreshold() {
+        assertEquals(128, com.bililitetv.util.AmbientBackdropHelper.MAX_COLOR_CACHE_SIZE)
+        assertFalse(com.bililitetv.util.AmbientBackdropHelper.shouldAnimateGlow(0xFF121214.toInt(), 0xFF121214.toInt()))
+        assertFalse(com.bililitetv.util.AmbientBackdropHelper.shouldAnimateGlow(0xFF121214.toInt(), 0xFF151618.toInt()))
+        assertTrue(com.bililitetv.util.AmbientBackdropHelper.shouldAnimateGlow(0xFF121214.toInt(), 0xFF181214.toInt()))
+        assertTrue(com.bililitetv.util.AmbientBackdropHelper.shouldAnimateGlow(0xFF121214.toInt(), 0xFF121A14.toInt()))
+        assertTrue(com.bililitetv.util.AmbientBackdropHelper.shouldAnimateGlow(0xFF121214.toInt(), 0xFF121220.toInt()))
+    }
 }
