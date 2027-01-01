@@ -82,6 +82,9 @@ fi
   echo "PID_AFTER_NAV=${PID2}"
   echo "--- SCREENSHOT SIZES ---"
   ls -lh "${ARTIFACTS_DIR}"/*.png || true
+  echo "--- PERF METRICS ---"
+  grep -E "TotalTime|WaitTime" "${ARTIFACTS_DIR}/launch.txt" || true
+  grep -E "BTV_PERF" "${ARTIFACTS_DIR}/logcat.txt" || true
   echo "--- BTV FATAL / CRASH / ANR MATCHES ---"
   grep -nE "${BTV_CRASH_PATTERN}" "${ARTIFACTS_DIR}/logcat.txt" || true
 } | tee "${ARTIFACTS_DIR}/crash_check.txt"

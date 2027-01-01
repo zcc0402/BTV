@@ -139,6 +139,8 @@ class PlayerActivity : AppCompatActivity() {
     internal var sidebarCommentsEnd = false
     internal var sidebarCommentsLoading = false
     internal var partSessionGen: Long = 0L
+    private var loadPartStartedAtMs: Long = 0L
+    private var perfLoggedReadyForGen: Long = -1L
     internal var loadPartJob: Job? = null
     internal var metaLoadJob: Job? = null
     internal var onlineLoadJob: Job? = null
@@ -725,6 +727,11 @@ class PlayerActivity : AppCompatActivity() {
                 }
                 binding.pbMidBuffering.visibility = View.GONE
                 if (playbackState == Player.STATE_READY) {
+                    if (perfLoggedReadyForGen != partSessionGen && loadPartStartedAtMs > 0L) {
+                        perfLoggedReadyForGen = partSessionGen
+                        val readyMs = SystemClock.elapsedRealtime() - loadPartStartedAtMs
+                        Log.i("BTV_PERF", "play_ready_ms=$readyMs bvid=$bvid qn=$currentQn")
+                    }
                     binding.layoutPlayerLoading.visibility = View.GONE
                     hideChannelBackdrop()
                     hideTopHudDelayed()
@@ -923,24 +930,10 @@ class PlayerActivity : AppCompatActivity() {
         binding.pbCtrlProgress.setSkipSegments(emptyList(), 0.0)
         clearAbLoop(silent = true)
         binding.tvCtrlChapter.visibility = View.GONE
+        loadPartStartedAtMs = SystemClock.elapsedRealtime()
         val resolvedPartBvid = bvids.getOrNull(partIdx)?.takeIf { it.isNotBlank() } ?: bvid
         bvid = resolvedPartBvid
         aids.getOrNull(partIdx)?.takeIf { it > 0L }?.let { aid = it }
-        relatedLoadJob = lifecycleScope.launch {
-            val rel = runCatching { biliApi.fetchRelatedVideos(resolvedPartBvid) }
-                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-                .getOrDefault(emptyList())
-            if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
-            playerRelatedSeenBvids.clear()
-            playerRelatedSeenBvids.add(resolvedPartBvid)
-            playerRelatedHasMore = true
-            isLoadingMorePlayerRelated = false
-            relatedVideos = rel.filter { playerRelatedSeenBvids.add(it.bvid) }
-            updateMenuLabels()
-            if (binding.layoutRelatedShelf.visibility == View.VISIBLE && shelfTabMode == 0) {
-                refreshRelatedShelfContent()
-            }
-        }
         onlineWatchingText = ""
         cancelScrubbing()
         pendingCloudResumeMs = 0L
@@ -950,21 +943,11 @@ class PlayerActivity : AppCompatActivity() {
         sidebarCommentsEnd = false
         sidebarCommentsLoading = false
         sidebarCommentAdapter.submit(emptyList())
-
         sponsorSegments = emptyList()
-        if (authStorage.sponsorBlockEnabled) {
-            sponsorLoadJob = lifecycleScope.launch {
-                val segs = runCatching { sponsorBlockApi.fetchSkipSegments(resolvedPartBvid) }
-                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-                    .getOrDefault(emptyList())
-                if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
-                sponsorSegments = segs
-                val durSec = ((player?.duration ?: 0L) / 1000.0)
-                if (durSec > 1.0) binding.pbCtrlProgress.setSkipSegments(sponsorSegments, durSec)
-            }
-        }
 
         loadPartJob = lifecycleScope.launch {
+            var resolvedCid = 0L
+            var usedPrefetch = false
             runCatching {
                 val partBvid = bvids.getOrNull(partIdx)?.takeIf { it.isNotBlank() } ?: bvid
                 bvid = partBvid
@@ -999,93 +982,30 @@ class PlayerActivity : AppCompatActivity() {
                         cid = cids.getOrNull(partIdx) ?: d.cid
                     }
                 }
-                videoshotLoadJob = lifecycleScope.launch {
-                    val shot = runCatching { biliApi.fetchVideoshot(partBvid) }
-                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-                        .getOrNull()
-                    if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
-                    videoshotPreviewer.reset(shot)
-                }
-                onlineLoadJob = lifecycleScope.launch {
-                    val text = runCatching { biliApi.fetchOnlineTotal(partBvid, cid) }
-                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-                        .getOrDefault("")
-                    if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
-                    onlineWatchingText = text
-                    updateMenuLabels()
-                }
-                metaLoadJob = lifecycleScope.launch {
-                    val meta = runCatching { biliApi.fetchPlayerMeta(partBvid, cid) }
-                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-                        .getOrNull() ?: return@launch
-                    if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
-                    chapters = meta.chapters
-                    subtitleManager.reset(meta.subtitles)
-                    val preferredSub = subtitleManager.pickPreferredTrack(
-                        mode = authStorage.subtitleAutoMode,
-                        videoTitle = binding.tvPlayerTitle.text?.toString().orEmpty()
-                    )
-                    if (preferredSub != null) {
-                        runCatching { subtitleManager.selectTrack(preferredSub) }
-                            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-                    }
-                    if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
-                    if (resumeSec <= 3 && !isTvChannelMode && meta.lastPlayTimeMs > 5000L &&
-                        (meta.lastPlayCid == 0L || meta.lastPlayCid == cid)
-                    ) {
-                        val exo = player
-                        if (exo != null && exo.playbackState == Player.STATE_READY) {
-                            applyCloudResumeNow(meta.lastPlayTimeMs)
-                        } else {
-                            pendingCloudResumeMs = meta.lastPlayTimeMs
-                        }
-                    }
-                    updateMenuLabels()
-                }
-                if (upMid <= 0L || (cids.size <= 1 && !isTvChannelMode)) {
-                    lifecycleScope.launch {
-                        runCatching { biliApi.fetchVideoDetail(partBvid) }.onFailure {
-                            if (it is kotlinx.coroutines.CancellationException) throw it
-                        }.onSuccess { d ->
-                            if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@onSuccess
-                            if (upMid <= 0L) upMid = d.upMid
-                            if (aid <= 0L) aid = d.aid
-                            if (currentCoverUrl.isBlank() && d.coverUrl.isNotBlank()) currentCoverUrl = d.coverUrl
-                            if (authorName.isBlank()) authorName = d.author
-                            if (d.pubDateSec > 0L) {
-                                pubDateSec = d.pubDateSec
-                                updateMenuLabels()
-                            }
-                            if (cids.size <= 1 && !isTvChannelMode && d.seasonEpisodes.size > 1) {
-                                bvids = d.seasonEpisodes.map { it.bvid }.toTypedArray()
-                                aids = d.seasonEpisodes.map { it.aid }.toLongArray()
-                                cids = d.seasonEpisodes.map { it.cid }.toLongArray()
-                                partTitles = d.seasonEpisodes.mapIndexed { i, ep -> "${i + 1}. ${ep.title}" }.toTypedArray()
-                                partCovers = d.seasonEpisodes.map { it.coverUrl }.toTypedArray()
-                                currentPartIndex = bvids.indexOf(bvid).coerceAtLeast(0)
-                            }
-                            updateMenuLabels()
-                            if (binding.layoutRelatedShelf.visibility == View.VISIBLE) {
-                                binding.btnShelfTabEpisodes.visibility = if (cids.size > 1) View.VISIBLE else View.GONE
-                                binding.btnShelfTabUpVideos.visibility = if (upMid > 0L) View.VISIBLE else View.GONE
-                                if (shelfTabMode == 1) refreshRelatedShelfContent()
-                            }
-                        }
-                    }
-                }
-                ensureDanmakuSegmentLoaded(cid, (resumeSec / 360) + 1)
+                resolvedCid = cid
+                // Critical path first: resolve play stream exclusively before launching secondary requests.
                 val prefetchKey = "$bvid:$cid:$currentQn"
                 val cachedPrefetch = takePrefetchedStream(prefetchKey)
                 when {
-                    cachedPrefetch != null && failedCodecIdsForCurrent.isEmpty() -> cachedPrefetch
+                    cachedPrefetch != null && failedCodecIdsForCurrent.isEmpty() -> {
+                        usedPrefetch = true
+                        cachedPrefetch
+                    }
                     isTvChannelMode && currentQn == authStorage.preferredQn && failedCodecIdsForCurrent.isEmpty() -> {
-                        BiliApp.tvChannelFeed.takePrefetchedStream(bvid)
-                            ?: biliApi.fetchPlayStream(bvid, cid, currentQn, epId = epId, excludeCodecIds = failedCodecIdsForCurrent.toSet())
+                        val tvCached = BiliApp.tvChannelFeed.takePrefetchedStream(bvid)
+                        if (tvCached != null) {
+                            usedPrefetch = true
+                            tvCached
+                        } else {
+                            biliApi.fetchPlayStream(bvid, cid, currentQn, epId = epId, excludeCodecIds = failedCodecIdsForCurrent.toSet())
+                        }
                     }
                     else -> biliApi.fetchPlayStream(bvid, cid, currentQn, epId = epId, excludeCodecIds = failedCodecIdsForCurrent.toSet())
                 }
             }.onSuccess { streamInfo ->
                 if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@onSuccess
+                val resolveMs = SystemClock.elapsedRealtime() - loadPartStartedAtMs
+                Log.i("BTV_PERF", "play_resolve_ms=$resolveMs bvid=$bvid qn=${streamInfo.actualQn} cached=$usedPrefetch")
                 currentStreamInfo = streamInfo
                 activeAudioTrackIndex = streamInfo.activeAudioIndex
                 currentQn = streamInfo.actualQn
@@ -1093,6 +1013,8 @@ class PlayerActivity : AppCompatActivity() {
                 if (streamInfo.availableQns.isNotEmpty()) availableQns = streamInfo.availableQns
                 updateMenuLabels()
                 startExoPlayback(streamInfo, resumeSec, autoPlay = autoPlay)
+                // Launch non-first-frame metadata, danmaku, videoshot, and related shelf after ExoPlayer starts buffering.
+                launchPostPlaybackExtras(sessionGen, bvid, resolvedCid, resumeSec)
                 if (isTvChannelMode) {
                     lifecycleScope.launch { BiliApp.tvChannelFeed.ensureBufferAndPrefetch(biliApi, currentQn) }
                 }
@@ -1153,6 +1075,111 @@ class PlayerActivity : AppCompatActivity() {
             }
             if (sessionGen == partSessionGen) {
                 binding.pbCtrlProgress.setHeatmapCurve(curve)
+            }
+        }
+    }
+
+    private fun launchPostPlaybackExtras(sessionGen: Long, partBvid: String, cid: Long, resumeSec: Int) {
+        if (sessionGen != partSessionGen || isFinishing || isDestroyed) return
+        ensureDanmakuSegmentLoaded(cid, (resumeSec / 360) + 1)
+        metaLoadJob = lifecycleScope.launch {
+            val meta = runCatching { biliApi.fetchPlayerMeta(partBvid, cid) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .getOrNull() ?: return@launch
+            if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
+            chapters = meta.chapters
+            subtitleManager.reset(meta.subtitles)
+            val preferredSub = subtitleManager.pickPreferredTrack(
+                mode = authStorage.subtitleAutoMode,
+                videoTitle = binding.tvPlayerTitle.text?.toString().orEmpty()
+            )
+            if (preferredSub != null) {
+                runCatching { subtitleManager.selectTrack(preferredSub) }
+                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+            }
+            if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
+            if (resumeSec <= 3 && !isTvChannelMode && meta.lastPlayTimeMs > 5000L &&
+                (meta.lastPlayCid == 0L || meta.lastPlayCid == cid)
+            ) {
+                val exo = player
+                if (exo != null && exo.playbackState == Player.STATE_READY) {
+                    applyCloudResumeNow(meta.lastPlayTimeMs)
+                } else {
+                    pendingCloudResumeMs = meta.lastPlayTimeMs
+                }
+            }
+            updateMenuLabels()
+        }
+        if (authStorage.sponsorBlockEnabled) {
+            sponsorLoadJob = lifecycleScope.launch {
+                val segs = runCatching { sponsorBlockApi.fetchSkipSegments(partBvid) }
+                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                    .getOrDefault(emptyList())
+                if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
+                sponsorSegments = segs
+                val durSec = ((player?.duration ?: 0L) / 1000.0)
+                if (durSec > 1.0) binding.pbCtrlProgress.setSkipSegments(sponsorSegments, durSec)
+            }
+        }
+        videoshotLoadJob = lifecycleScope.launch {
+            val shot = runCatching { biliApi.fetchVideoshot(partBvid) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .getOrNull()
+            if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
+            videoshotPreviewer.reset(shot)
+        }
+        onlineLoadJob = lifecycleScope.launch {
+            val text = runCatching { biliApi.fetchOnlineTotal(partBvid, cid) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .getOrDefault("")
+            if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
+            onlineWatchingText = text
+            updateMenuLabels()
+        }
+        relatedLoadJob = lifecycleScope.launch {
+            val rel = runCatching { biliApi.fetchRelatedVideos(partBvid) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .getOrDefault(emptyList())
+            if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
+            playerRelatedSeenBvids.clear()
+            playerRelatedSeenBvids.add(partBvid)
+            playerRelatedHasMore = true
+            isLoadingMorePlayerRelated = false
+            relatedVideos = rel.filter { playerRelatedSeenBvids.add(it.bvid) }
+            updateMenuLabels()
+            if (binding.layoutRelatedShelf.visibility == View.VISIBLE && shelfTabMode == 0) {
+                refreshRelatedShelfContent()
+            }
+        }
+        if (upMid <= 0L || (cids.size <= 1 && !isTvChannelMode)) {
+            lifecycleScope.launch {
+                runCatching { biliApi.fetchVideoDetail(partBvid) }.onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                }.onSuccess { d ->
+                    if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@onSuccess
+                    if (upMid <= 0L) upMid = d.upMid
+                    if (aid <= 0L) aid = d.aid
+                    if (currentCoverUrl.isBlank() && d.coverUrl.isNotBlank()) currentCoverUrl = d.coverUrl
+                    if (authorName.isBlank()) authorName = d.author
+                    if (d.pubDateSec > 0L) {
+                        pubDateSec = d.pubDateSec
+                        updateMenuLabels()
+                    }
+                    if (cids.size <= 1 && !isTvChannelMode && d.seasonEpisodes.size > 1) {
+                        bvids = d.seasonEpisodes.map { it.bvid }.toTypedArray()
+                        aids = d.seasonEpisodes.map { it.aid }.toLongArray()
+                        cids = d.seasonEpisodes.map { it.cid }.toLongArray()
+                        partTitles = d.seasonEpisodes.mapIndexed { i, ep -> "${i + 1}. ${ep.title}" }.toTypedArray()
+                        partCovers = d.seasonEpisodes.map { it.coverUrl }.toTypedArray()
+                        currentPartIndex = bvids.indexOf(bvid).coerceAtLeast(0)
+                    }
+                    updateMenuLabels()
+                    if (binding.layoutRelatedShelf.visibility == View.VISIBLE) {
+                        binding.btnShelfTabEpisodes.visibility = if (cids.size > 1) View.VISIBLE else View.GONE
+                        binding.btnShelfTabUpVideos.visibility = if (upMid > 0L) View.VISIBLE else View.GONE
+                        if (shelfTabMode == 1) refreshRelatedShelfContent()
+                    }
+                }
             }
         }
     }

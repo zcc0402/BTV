@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.SystemClock
+import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import androidx.activity.OnBackPressedCallback
@@ -169,6 +170,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var pendingFocusContentAfterLoad = false
+    private var coldStartAtMs: Long = 0L
+    private var loggedColdStartPerf: Boolean = false
     private val recommendHistory = FeedSnapshotStack<VideoItem>(maxDepth = 10)
 
     private val subScreenLauncher =
@@ -178,6 +181,7 @@ class MainActivity : AppCompatActivity() {
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        coldStartAtMs = SystemClock.elapsedRealtime()
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -190,28 +194,43 @@ class MainActivity : AppCompatActivity() {
         setupBackNavigation()
         updateAccountLabel()
 
-        lifecycleScope.launch {
-            biliApi.ensureBuvid()
-            if (cachedRecommendItems.isNotEmpty()) {
-                currentSection = Section.RECOMMEND
-                binding.navRecommend.isSelected = true
-                binding.layoutSubBar.visibility = View.GONE
-                binding.rvFavFolders.visibility = View.GONE
-                binding.tvSectionHint.text = "推荐 · 菜单键刷新"
-                adapter.submitNewList(cachedRecommendItems)
-                prefetchCovers(cachedRecommendItems)
-                postFocusIfAlive(binding.rvVideos) {
-                    binding.rvVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
-                        ?: binding.navRecommend.requestFocus()
-                }
-                scheduleNeighborTabPrefetch()
-            } else {
-                binding.navRecommend.requestFocus()
-                selectSection(Section.RECOMMEND)
-            }
+        // Warm buvid4 in the background without blocking first-screen render or recommend feed fetch.
+        if (authStorage.buvid4.isBlank()) {
+            lifecycleScope.launch { biliApi.ensureBuvid() }
         }
-        checkForUpdatesSilently(force = true)
-        checkCookieHealthSilently()
+        if (cachedRecommendItems.isNotEmpty()) {
+            currentSection = Section.RECOMMEND
+            binding.navRecommend.isSelected = true
+            binding.layoutSubBar.visibility = View.GONE
+            binding.rvFavFolders.visibility = View.GONE
+            binding.tvSectionHint.text = "推荐 · 菜单键刷新"
+            adapter.submitNewList(cachedRecommendItems)
+            logColdStartFirstFeedIfNeeded("memory_cache", cachedRecommendItems.size)
+            prefetchCovers(cachedRecommendItems)
+            postFocusIfAlive(binding.rvVideos) {
+                binding.rvVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                    ?: binding.navRecommend.requestFocus()
+            }
+            scheduleNeighborTabPrefetch()
+        } else {
+            binding.navRecommend.requestFocus()
+            selectSection(Section.RECOMMEND)
+        }
+
+        // Stagger non-critical startup network checks so first-screen feed + covers own full bandwidth.
+        lifecycleScope.launch {
+            kotlinx.coroutines.delay(1500L)
+            if (!isFinishing && !isDestroyed) checkCookieHealthSilently()
+            kotlinx.coroutines.delay(1000L)
+            if (!isFinishing && !isDestroyed) checkForUpdatesSilently(force = true)
+        }
+    }
+
+    private fun logColdStartFirstFeedIfNeeded(source: String, count: Int) {
+        if (loggedColdStartPerf || count <= 0 || coldStartAtMs <= 0L) return
+        loggedColdStartPerf = true
+        val elapsed = SystemClock.elapsedRealtime() - coldStartAtMs
+        Log.i("BTV_PERF", "cold_start_first_feed_ms=$elapsed source=$source items=$count")
     }
 
     private fun prefetchCovers(items: List<VideoItem>, limit: Int = PREFETCH_COVER_LIMIT) {
@@ -1057,6 +1076,7 @@ class MainActivity : AppCompatActivity() {
                 if (reset) {
                     prefetchCovers(videos)
                     adapter.submitNewList(videos)
+                    if (videos.isNotEmpty()) logColdStartFirstFeedIfNeeded("network", videos.size)
                     binding.rvVideos.scrollToPosition(0)
                     if (videos.isEmpty()) {
                         binding.layoutLoading.visibility = View.VISIBLE

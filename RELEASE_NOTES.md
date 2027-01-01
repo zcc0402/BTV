@@ -1,3 +1,8 @@
+## v5.102.0 (2027-01-01)
+- 冷启动首屏加速：`MainActivity` 启动不再串行等待 `ensureBuvid()`（已有缓存时同步首屏上屏，冷启时直接发起首屏推荐流并后台并行预热 `buvid4`），并将非首屏必需的登录态检查（1.5s）与多源更新探测（2.5s）错峰执行，把首屏带宽和连接池完全让给首页推荐与封面加载。
+- 播放器起播与切集加速：`PlayerActivity.loadPart()` 改为优先独享发起 `fetchPlayStream()` 并在拿到流地址后立即触发 `startExoPlayback()` 缓冲首帧，将相关推荐、SponsorBlock、进度条雪碧图、在线人数、字幕/章节与合集补充等 7 项非首帧请求延后至起播发起后并行加载，减少首帧前网络与主线程竞争。
+- 新增 `BTV_PERF` 关键路径耗时打点（`cold_start_first_feed_ms`、`play_resolve_ms`、`play_ready_ms`）并在模拟器冒烟输出中汇总，便于真机与 CI 量化对比优化收益。
+
 ## v5.101.0 (2027-01-01)
 - 修复 `TvToast.show` 在非 Activity 上下文（如 `applicationContext`）从后台线程调用时直接触发 `Toast.makeText` 导致 `Can't toast on a thread that has not called Looper.prepare()` 的潜在崩溃，改为自动派发至主线程执行。
 - 修复局域网服务资源泄漏与 HTTP 规范问题：`LanSearchServer.start()` 与 `LanLogServer.start()` 在初始化中途异常时通过 `.onFailure { stop() }` 及时释放已绑定的 `ServerSocket` 与线程池；同时修复 `LanLogServer` 对 `HEAD` 请求仍输出响应体的问题。
