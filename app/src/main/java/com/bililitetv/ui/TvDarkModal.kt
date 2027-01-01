@@ -538,6 +538,7 @@ object TvDarkModal {
         initialSelectedIndex: Int = 0,
         subtitle: String = "",
         onItemRemove: ((Int) -> Unit)? = null,
+        onDismiss: (() -> Unit)? = null,
         onSelect: (Int) -> Unit
     ) {
         if (items.isEmpty()) return
@@ -640,7 +641,7 @@ object TvDarkModal {
             }
             false
         }
-        if (!safeShow(context, dialog, registerToastOverlay = false)) return
+        if (!safeShow(context, dialog, onDismiss = onDismiss, registerToastOverlay = false)) return
         targetBtn?.let { btn ->
             btn.post {
                 if (!dialog.isShowing || !btn.isAttachedToWindow) return@post
