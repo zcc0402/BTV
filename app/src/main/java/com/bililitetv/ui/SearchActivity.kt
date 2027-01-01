@@ -518,7 +518,7 @@ class SearchActivity : AppCompatActivity() {
                     val info = biliApi.fetchLiveStreamInfo(targetRoomId, liveQn)
                     if (!isFinishing && !isDestroyed && info.liveStatus != 0) {
                         com.bililitetv.util.LiveStreamPrefetchCache.put(targetRoomId, liveQn, info)
-                        BiliApp.httpClient.prewarmMediaConnection(info.streamUrl, com.bililitetv.network.BiliHttpClient.LIVE_REFERER)
+                        BiliApp.httpClient.prewarmMediaConnection(info.url, com.bililitetv.network.BiliHttpClient.LIVE_REFERER)
                     }
                 }.onFailure { err ->
                     if (err is kotlinx.coroutines.CancellationException) throw err
@@ -541,7 +541,7 @@ class SearchActivity : AppCompatActivity() {
                 val info = biliApi.fetchPlayStream(item.bvid, cid, qn)
                 if (!isFinishing && !isDestroyed) {
                     com.bililitetv.util.StreamPrefetchCache.put(item.bvid, cid, qn, info)
-                    BiliApp.httpClient.prewarmStreamConnections(info.videoUrl, info.audioUrl)
+                    BiliApp.httpClient.prewarmStreamConnections(info.videoUrls.firstOrNull(), info.audioUrls.firstOrNull())
                 }
             }.onFailure { err ->
                 if (err is kotlinx.coroutines.CancellationException) throw err
