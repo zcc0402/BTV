@@ -1,3 +1,13 @@
+## v5.122.0 (versionCode 171)
+
+- **直播断流一键恢复与备用线路预热（`LivePlayerActivity`）**：
+  - 修复直播流在 3 次重试耗尽或处于报错/空闲态时，按确定键仅对已过期旧地址重复 `prepare()` 导致无法恢复的问题；现检测到 `playerError != null` 或 `STATE_IDLE` 时按确定键直接重新拉取新流地址一键恢复；
+  - 起播与切线时自动对下一条备用 CDN 线路做异步连接预热（`prewarmMediaConnection`），缩短左键手动切线或异常自动切线时的首帧耗时。
+- **遥控操作降步与弹窗一致性优化（`SettingsActivity` / `TvDarkModal`）**：
+  - 设置页「默认播放倍速」从旧版底部倍速胶囊统一改为与播放器一致的右侧抽屉（`TvDarkModal.showRightSheet`），消除弹出位置割裂；
+  - 修复「发现页分区管理」切换单个分区显隐后焦点跳回第 1 项的问题，连续编辑多个分区时保持当前焦点行；
+  - 带主操作的提示弹窗（如解析失败「重新加载」、主播未开播「进入主播空间」）默认聚焦主操作按钮而非「关闭」，减少 1 次方向键操作。
+
 ## v5.121.0 (versionCode 170)
 - **首页 / 搜索 / UP 空间 / 详情推荐卡片滚屏流畅度优化（`VideoCardAdapter` 热路径零正则零重绑）**：
   - 将 `OnClickListener`、`OnLongClickListener`、`OnFocusChangeListener` 从 `bind()` 提至 `VideoViewHolder.init` 一次性绑定复用，消除快速方向键滚屏时每次卡片复用的闭包分配与监听器重建；
