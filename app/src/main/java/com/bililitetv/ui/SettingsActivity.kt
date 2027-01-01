@@ -44,6 +44,11 @@ import kotlinx.coroutines.withContext
  */
 class SettingsActivity : AppCompatActivity() {
 
+    companion object {
+        internal fun nextPartitionFocusIndex(editedIndex: Int, action: Int): Int =
+            if (action == 1) 0 else editedIndex.coerceAtLeast(0)
+    }
+
     private lateinit var binding: ActivitySettingsBinding
     private lateinit var authStorage: AuthStorage
     private var activeCategory = 0
@@ -304,12 +309,22 @@ class SettingsActivity : AppCompatActivity() {
                     addValueRow(
                         "speed",
                         "默认播放倍速",
-                        subtitle = "点击展开横向倍速胶囊",
+                        subtitle = "点击在右侧抽屉选择默认倍速",
                         valueText = "${authStorage.lastPlaybackSpeed}×"
                     ) {
                         val initIdx = speedPresets.indexOfFirst { kotlin.math.abs(it - authStorage.lastPlaybackSpeed) < 0.05f }
                             .takeIf { it >= 0 } ?: 2
-                        TvDarkModal.showSpeedCapsule(this@SettingsActivity, speedPresets, initIdx) { idx ->
+                        val speedLabels = speedPresets.map { s ->
+                            val mark = if (kotlin.math.abs(s - authStorage.lastPlaybackSpeed) < 0.05f) "✓ " else "   "
+                            "${mark}${s}×"
+                        }
+                        TvDarkModal.showRightSheet(
+                            context = this@SettingsActivity,
+                            title = "默认播放倍速",
+                            subtitle = "按确定切换 · 按左键返回",
+                            items = speedLabels,
+                            initialSelectedIndex = initIdx
+                        ) { idx ->
                             authStorage.lastPlaybackSpeed = speedPresets[idx]
                             authStorage.rememberPlaybackSpeed = true
                             updateValuePillInPlace("speed", "${authStorage.lastPlaybackSpeed}×")
@@ -1022,14 +1037,20 @@ class SettingsActivity : AppCompatActivity() {
         }
     }.getOrNull()
 
-    private fun showDiscoverPartitionsManager() {
+    private fun showDiscoverPartitionsManager(initialSelectedIndex: Int = 0) {
         val all = PartitionCatalog.items
         val items = all.map { p ->
             val state = if (authStorage.isPartitionHidden(p.rid)) "[已隐藏] " else "[显示中] "
             "$state${p.name}"
         } + listOf("恢复默认分区排序")
 
-        TvDarkModal.showRightSheet(this, "「发现」页分区管理", items) { which ->
+        TvDarkModal.showRightSheet(
+            context = this,
+            title = "「发现」页分区管理",
+            subtitle = "按确定编辑 · 按左键返回",
+            items = items,
+            initialSelectedIndex = initialSelectedIndex.coerceIn(0, items.lastIndex)
+        ) { which ->
             if (which == all.size) {
                 authStorage.resetDiscoverPartitions()
                 TvToast.show(this, "已恢复默认分区排序")
@@ -1046,7 +1067,7 @@ class SettingsActivity : AppCompatActivity() {
                 }
                 setResult(RESULT_OK)
                 TvToast.show(this, "已更新「发现」分区配置")
-                showDiscoverPartitionsManager()
+                showDiscoverPartitionsManager(nextPartitionFocusIndex(which, act))
             }
         }
     }
