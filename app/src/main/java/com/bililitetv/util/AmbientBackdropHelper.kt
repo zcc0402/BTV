@@ -28,12 +28,34 @@ class AmbientBackdropHelper(
     private val targetView: View
 ) {
 
+    companion object {
+        internal const val MAX_COLOR_CACHE_SIZE = 128
+        internal const val MIN_GLOW_CHANNEL_DELTA = 6
+
+        internal fun shouldAnimateGlow(
+            fromColor: Int,
+            toColor: Int,
+            minChannelDelta: Int = MIN_GLOW_CHANNEL_DELTA
+        ): Boolean {
+            val dr = kotlin.math.abs(((fromColor ushr 16) and 0xFF) - ((toColor ushr 16) and 0xFF))
+            val dg = kotlin.math.abs(((fromColor ushr 8) and 0xFF) - ((toColor ushr 8) and 0xFF))
+            val db = kotlin.math.abs((fromColor and 0xFF) - (toColor and 0xFF))
+            return maxOf(dr, dg, db) >= minChannelDelta
+        }
+    }
+
     private val appContext: Context = context.applicationContext
     private val baseColor = Color.parseColor("#000000")
     private var currentGlowColor = Color.parseColor("#121214")
+    private val argbEvaluator = ArgbEvaluator()
+    private val gradientColors = intArrayOf(currentGlowColor, baseColor, baseColor)
+    private val accentColorCache = object : LinkedHashMap<String, Int>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean =
+            size > MAX_COLOR_CACHE_SIZE
+    }
     private val bgDrawable = GradientDrawable(
         GradientDrawable.Orientation.TOP_BOTTOM,
-        intArrayOf(currentGlowColor, baseColor, baseColor)
+        gradientColors
     )
     private var attached = false
     @Volatile
@@ -45,14 +67,21 @@ class AmbientBackdropHelper(
     fun onFocusCover(coverUrl: String) {
         if (released || coverUrl.isBlank() || coverUrl == lastUrl) return
         lastUrl = coverUrl
+        val normalizedUrl = ImageUrlOptimizer.forMiniCover(coverUrl)
         sampleJob?.cancel()
         sampleJob = scope.launch {
             // Wait until user actually rests on a card so rapid D-pad movement stays 60fps
             delay(380L)
             if (released) return@launch
-            val accent = sampleAccentColor(ImageUrlOptimizer.forMiniCover(coverUrl)) ?: return@launch
-            if (released || accent == currentGlowColor) return@launch
-            animateGlowTo(accent)
+            val cached = synchronized(accentColorCache) { accentColorCache[normalizedUrl] }
+            val accent = cached ?: (sampleAccentColor(normalizedUrl)?.also { color ->
+                synchronized(accentColorCache) {
+                    accentColorCache[normalizedUrl] = color
+                }
+            } ?: return@launch)
+            if (!released && shouldAnimateGlow(currentGlowColor, accent)) {
+                animateGlowTo(accent)
+            }
         }
     }
 
@@ -126,7 +155,7 @@ class AmbientBackdropHelper(
         animator?.cancel()
         val from = currentGlowColor
         var lastApplied = from
-        animator = ValueAnimator.ofObject(ArgbEvaluator(), from, targetColor).apply {
+        animator = ValueAnimator.ofObject(argbEvaluator, from, targetColor).apply {
             duration = 240L
             addUpdateListener { va ->
                 if (released || !targetView.isAttachedToWindow) {
@@ -137,7 +166,8 @@ class AmbientBackdropHelper(
                 if (c != lastApplied) {
                     lastApplied = c
                     currentGlowColor = c
-                    bgDrawable.colors = intArrayOf(c, baseColor, baseColor)
+                    gradientColors[0] = c
+                    bgDrawable.colors = gradientColors
                 }
             }
             start()
