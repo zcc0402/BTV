@@ -69,6 +69,8 @@ class PlayerActivity : AppCompatActivity() {
             if (!autoPlay) return false to false
             return if (isStarted) true to false else false to true
         }
+        internal fun shouldUseRightSheetForSpeed(fromQuickMenu: Boolean, isControllerVisible: Boolean): Boolean =
+            fromQuickMenu || !isControllerVisible
         const val EXTRA_BVID = "extra_bvid"
         const val EXTRA_AID = "extra_aid"
         const val EXTRA_TITLE = "extra_title"
@@ -425,11 +427,12 @@ class PlayerActivity : AppCompatActivity() {
         binding.btnQuickQuality.setOnClickListener {
             lastFocusedQuickMenuBtnId = it.id
             setQuickMenuVisible(false)
-            showQualityPicker()
+            showQualityPicker(fromQuickMenu = true)
         }
         binding.btnQuickSpeed.setOnClickListener {
             lastFocusedQuickMenuBtnId = it.id
-            showSpeedPicker()
+            setQuickMenuVisible(false)
+            showSpeedPicker(fromQuickMenu = true)
         }
         binding.btnQuickDanmaku.setOnClickListener {
             lastFocusedQuickMenuBtnId = it.id
@@ -441,7 +444,7 @@ class PlayerActivity : AppCompatActivity() {
         binding.btnQuickSubtitle.setOnClickListener {
             lastFocusedQuickMenuBtnId = it.id
             setQuickMenuVisible(false)
-            showSubtitlePicker()
+            showSubtitlePicker(fromQuickMenu = true)
         }
 
         // Streamlined single-layer right-side settings drawer (OK or Left/Right direct adjustment)

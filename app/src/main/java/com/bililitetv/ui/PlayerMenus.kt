@@ -54,18 +54,21 @@ import kotlinx.coroutines.launch
  * Player modal pickers, settings menus, danmaku/subtitle/audio-track/interaction dialogs.
  */
 
-internal fun PlayerActivity.showQualityPicker() {
+internal fun PlayerActivity.showQualityPicker(fromQuickMenu: Boolean = false) {
     if (availableQns.isEmpty()) return
     val labels = availableQns.map { qn ->
         val mark = if (qn == currentQn) "✓ " else "   "
         "$mark${AuthStorage.qnToLabel(qn)}"
     }
+   var selected = false
     TvDarkModal.showRightSheet(
         context = this,
         title = "选择画质",
         items = labels,
-        initialSelectedIndex = availableQns.indexOf(currentQn).coerceAtLeast(0)
+        initialSelectedIndex = availableQns.indexOf(currentQn).coerceAtLeast(0),
+        onDismiss = { if (!selected && fromQuickMenu && !isFinishing && !isDestroyed) { lastFocusedQuickMenuBtnId = binding.btnQuickQuality.id; setQuickMenuVisible(true) } }
     ) { which ->
+       selected = true
         val targetQn = availableQns[which]
         if (targetQn != currentQn) {
             switchQualityInPlace(targetQn)
@@ -121,10 +124,11 @@ internal fun PlayerActivity.switchQualityInPlace(targetQn: Int) {
     }
 }
 
-internal fun PlayerActivity.showSpeedPicker() {
+internal fun PlayerActivity.showSpeedPicker(fromQuickMenu: Boolean = false) {
     val capsuleSpeeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f, 4.0f)
     val curSpeed = speedSteps.getOrElse(speedIndex) { 1.0f }
     val initCapsuleIdx = capsuleSpeeds.indices.minByOrNull { kotlin.math.abs(capsuleSpeeds[it] - curSpeed) } ?: 2
+if (PlayerActivity.shouldUseRightSheetForSpeed(fromQuickMenu, isCustomControllerVisible())) { val labels = capsuleSpeeds.mapIndexed { idx, sp -> val mark = if (idx == initCapsuleIdx) "✓ " else "   "; "$mark${sp}×" }; var selected = false; TvDarkModal.showRightSheet(context = this, title = "播放倍速", items = labels, initialSelectedIndex = initCapsuleIdx, subtitle = "按确定选择 · 按左键/返回关闭", onDismiss = { if (!selected && fromQuickMenu && !isFinishing && !isDestroyed) { lastFocusedQuickMenuBtnId = binding.btnQuickSpeed.id; setQuickMenuVisible(true) } }) { which -> selected = true; val speed = capsuleSpeeds[which]; speedIndex = speedSteps.indices.minByOrNull { kotlin.math.abs(speedSteps[it] - speed) } ?: 2; applyPlaybackSpeed(speed); updateMenuLabels(); showNotice("播放倍速 ${speed}×") }; return }
     val anchor = if (isCustomControllerVisible() && binding.btnCtrlSpeed.visibility == View.VISIBLE) {
         binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
         binding.layoutCustomController.removeCallbacks(hideQuickBarIdleRunnable)
@@ -350,7 +354,7 @@ internal fun PlayerActivity.sendDanmakuNow(cid: Long, text: String) {
     }
 }
 
-internal fun PlayerActivity.showSubtitlePicker() {
+internal fun PlayerActivity.showSubtitlePicker(fromQuickMenu: Boolean = false) {
     val tracks = subtitleManager.tracks
     if (tracks.isEmpty()) {
         showNotice("当前视频无可用 CC / AI 字幕")
@@ -362,12 +366,15 @@ internal fun PlayerActivity.showSubtitlePicker() {
         "$tag${it.langDoc}"
     } + listOf("切换字幕字号  ·  当前 ${authStorage.subtitleTextSizeSp.toInt()} sp")
     val activeIdx = tracks.indexOfFirst { it.lang == subtitleManager.activeTrack?.lang }
+var selected = false
     TvDarkModal.showRightSheet(
         context = this,
         title = "选择字幕（全局策略可在设置调整）",
         items = labels,
-        initialSelectedIndex = if (activeIdx >= 0) activeIdx + 1 else 0
+        initialSelectedIndex = if (activeIdx >= 0) activeIdx + 1 else 0,
+        onDismiss = { if (!selected && fromQuickMenu && !isFinishing && !isDestroyed) { lastFocusedQuickMenuBtnId = binding.btnQuickSubtitle.id; setQuickMenuVisible(true) } }
     ) { which ->
+      selected = true
         when (which) {
             0 -> {
                 subtitleManager.clearActiveTrack()
