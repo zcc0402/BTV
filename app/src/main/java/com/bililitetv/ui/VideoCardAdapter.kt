@@ -52,6 +52,35 @@ class VideoCardAdapter(
             Color.parseColor("#6B8E55"),
             Color.parseColor("#8A7254")
         )
+
+        internal fun formatDurationFast(sec: Int): String {
+            if (sec <= 0) return ""
+            val h = sec / 3600
+            val m = (sec % 3600) / 60
+            val s = sec % 60
+            val sb = StringBuilder(8)
+            if (h > 0) {
+                sb.append(h).append(':')
+            }
+            if (m < 10) sb.append('0')
+            sb.append(m).append(':')
+            if (s < 10) sb.append('0')
+            sb.append(s)
+            return sb.toString()
+        }
+
+        internal fun formatViewsFast(views: Long): String = when {
+            views >= 100_000_000L -> {
+                val tenths = (views + 5_000_000L) / 10_000_000L
+                "▶ ${tenths / 10}.${tenths % 10}亿"
+            }
+            views >= 10_000L -> {
+                val tenths = (views + 500L) / 1_000L
+                "▶ ${tenths / 10}.${tenths % 10}万"
+            }
+            views > 0L -> "▶ $views"
+            else -> ""
+        }
     }
 
     private val items = mutableListOf<VideoItem>()
@@ -194,6 +223,40 @@ class VideoCardAdapter(
         private var lastLargeFont: Boolean? = null
         private var boundCoverUrl = ""
         private var boundAvatarUrl = ""
+        private var boundItem: VideoItem? = null
+
+        init {
+            binding.root.setOnClickListener {
+                boundItem?.let(onClick)
+            }
+            binding.root.setOnLongClickListener {
+                boundItem?.let(onLongClick)
+                true
+            }
+            binding.root.setOnFocusChangeListener { v, hasFocus ->
+                val scale = if (hasFocus) 1.045f else 1.0f
+                v.elevation = if (hasFocus) 12f else 0f
+                v.animate().cancel()
+                v.animate()
+                    .scaleX(scale)
+                    .scaleY(scale)
+                    .setDuration(if (hasFocus) 110L else 95L)
+                    .setInterpolator(FOCUS_INTERPOLATOR)
+                    .start()
+                binding.thumbContainer.isActivated = hasFocus
+                val item = boundItem ?: return@setOnFocusChangeListener
+                if (hasFocus) {
+                    onItemFocused(item)
+                    val pos = bindingAdapterPosition
+                    if (pos != RecyclerView.NO_POSITION) {
+                        onItemFocusedAt?.invoke(item, pos)
+                    }
+                    startHoverPreview(item)
+                } else {
+                    stopHoverPreview(item.coverUrl)
+                }
+            }
+        }
 
         fun resetFocusAnimationState() {
             binding.root.animate().cancel()
@@ -206,6 +269,7 @@ class VideoCardAdapter(
         fun clearBoundMediaCache() {
             boundCoverUrl = ""
             boundAvatarUrl = ""
+            boundItem = null
         }
 
         private fun applyTypographyIfNeeded(largeFont: Boolean) {
@@ -286,6 +350,7 @@ class VideoCardAdapter(
         }
 
         fun bind(item: VideoItem) {
+            boundItem = item
             previewBoundBvid = item.bvid
             stopHoverPreview(null)
             val focused = binding.root.hasFocus()
@@ -341,10 +406,10 @@ class VideoCardAdapter(
                 binding.tvRcmdReason.visibility = View.GONE
             }
 
-            val durationText = formatDuration(item.durationSec)
+            val durationText = formatDurationFast(item.durationSec)
             binding.tvDuration.text = durationText
             binding.tvDuration.visibility = if (durationText.isNotEmpty()) View.VISIBLE else View.GONE
-            binding.tvViews.text = formatViews(item.viewCount)
+            binding.tvViews.text = formatViewsFast(item.viewCount)
             binding.tvViews.visibility = if (item.viewCount > 0L) View.VISIBLE else View.GONE
 
             bindWatchProgress(item)
@@ -361,34 +426,6 @@ class VideoCardAdapter(
                     memoryCachePolicy(CachePolicy.ENABLED)
                     diskCachePolicy(CachePolicy.ENABLED)
                     crossfade(false)
-                }
-            }
-            binding.root.setOnClickListener { onClick(item) }
-            binding.root.setOnLongClickListener {
-                onLongClick(item)
-                true
-            }
-            binding.root.setOnFocusChangeListener { v, hasFocus ->
-                val scale = if (hasFocus) 1.045f else 1.0f
-                // Static elevation avoids per-frame RenderThread dynamic shadow re-rasterization
-                v.elevation = if (hasFocus) 12f else 0f
-                v.animate().cancel()
-                v.animate()
-                    .scaleX(scale)
-                    .scaleY(scale)
-                    .setDuration(if (hasFocus) 110L else 95L)
-                    .setInterpolator(FOCUS_INTERPOLATOR)
-                    .start()
-                binding.thumbContainer.isActivated = hasFocus
-                if (hasFocus) {
-                    onItemFocused(item)
-                    val pos = bindingAdapterPosition
-                    if (pos != RecyclerView.NO_POSITION) {
-                        onItemFocusedAt?.invoke(item, pos)
-                    }
-                    startHoverPreview(item)
-                } else {
-                    stopHoverPreview(item.coverUrl)
                 }
             }
         }
@@ -417,20 +454,5 @@ class VideoCardAdapter(
                 binding.ivCover.alpha = 1.0f
             }
         }
-    }
-
-    private fun formatDuration(sec: Int): String {
-        if (sec <= 0) return ""
-        val h = sec / 3600
-        val m = (sec % 3600) / 60
-        val s = sec % 60
-        return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
-    }
-
-    private fun formatViews(views: Long): String = when {
-        views >= 100_000_000L -> "▶ %.1f亿".format(views / 100_000_000.0)
-        views >= 10_000L -> "▶ %.1f万".format(views / 10_000.0)
-        views > 0L -> "▶ $views"
-        else -> ""
     }
 }
