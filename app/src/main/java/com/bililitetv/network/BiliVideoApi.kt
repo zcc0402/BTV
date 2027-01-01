@@ -54,6 +54,42 @@ import java.util.zip.Inflater
  */
 class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocialApi) {
 
+    companion object {
+        private val PCDN_XY_REGEX = Regex("""//xy\d+x\d+""")
+        private val PCDN_IPV4_PORT_REGEX = Regex("""//\d{1,3}(?:\.\d{1,3}){3}:\d+""")
+
+        internal fun isPcdnUrl(url: String): Boolean {
+            val low = url.lowercase()
+            return low.contains(".mcdn.bilivideo.cn") ||
+                low.contains(".szbdyd.com") ||
+                low.contains("mcdn.bilivideo") ||
+                low.contains(".pcdn.") ||
+                low.contains("upos-sz-estgoss") ||
+                PCDN_XY_REGEX.containsMatchIn(low) ||
+                PCDN_IPV4_PORT_REGEX.containsMatchIn(low)
+        }
+
+        private fun isOfficialDomesticMirror(url: String): Boolean {
+            val low = url.lowercase()
+            return low.contains("upos-sz-mirror") && !low.contains("mirrorakam")
+        }
+
+        internal fun rankVodStreamUrls(urls: List<String>): List<String> {
+            if (urls.size <= 1) return urls
+            val tier0Mirror = mutableListOf<String>()
+            val tier1Official = mutableListOf<String>()
+            val tier2Pcdn = mutableListOf<String>()
+            for (u in urls) {
+                when {
+                    isPcdnUrl(u) -> tier2Pcdn.add(u)
+                    isOfficialDomesticMirror(u) -> tier0Mirror.add(u)
+                    else -> tier1Official.add(u)
+                }
+            }
+            return tier0Mirror + tier1Official + tier2Pcdn
+        }
+    }
+
     suspend fun fetchVideoDetail(bvid: String): VideoDetail = withContext(Dispatchers.IO) {
         val url = "https://api.bilibili.com/x/web-interface/view?bvid=$bvid"
         core.httpClient.get(url).use { resp ->
@@ -463,14 +499,6 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
             }
         }
 
-    private fun isPcdnUrl(url: String): Boolean {
-        val low = url.lowercase()
-        return low.contains(".mcdn.bilivideo.cn") ||
-            low.contains(".szbdyd.com") ||
-            low.contains("mcdn.bilivideo") ||
-            Regex("""//xy\d+x\d+""").containsMatchIn(low)
-    }
-
     private fun collectStreamUrls(obj: JSONObject?): List<String> {
         if (obj == null) return emptyList()
         val list = mutableListOf<String>()
@@ -483,10 +511,7 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                 if (u.isNotBlank() && !list.contains(u)) list.add(u)
             }
         }
-        // Prioritize official CDN nodes over P2P PCDN nodes (e.g. *.mcdn.bilivideo.cn:8082)
-        val official = list.filterNot(::isPcdnUrl)
-        val pcdn = list.filter(::isPcdnUrl)
-        return official + pcdn
+        return rankVodStreamUrls(list)
     }
 
     /**

@@ -55,6 +55,13 @@ class MainActivity : AppCompatActivity() {
             if (totalSections <= 1) return 0
             return (currentOrdinal + delta).mod(totalSections)
         }
+
+        internal fun clampRestoreFocusPos(requestedPos: Int, itemCount: Int): Int {
+            if (itemCount <= 0) return -1
+            return requestedPos.coerceIn(0, itemCount - 1)
+        }
+
+        internal fun shouldShowUndoButton(historySize: Int): Boolean = historySize > 0
     }
 
     private enum class Section { RECOMMEND, DISCOVER, DYNAMIC, BANGUMI, LIVE, LIBRARY }
@@ -176,6 +183,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var pendingFocusContentAfterLoad = false
+    private var pendingRestoreGridPos = 0
     private var coldStartAtMs: Long = 0L
     private var loggedColdStartPerf: Boolean = false
     private val prefetchedCoverUrls = LinkedHashSet<String>()
@@ -662,7 +670,7 @@ class MainActivity : AppCompatActivity() {
         listOf(
             binding.navTvMode, binding.navRecommend, binding.navDiscover,
             binding.navDynamic, binding.navBangumi, binding.navLive, binding.navLibrary,
-            binding.navSearch, binding.navSettings, binding.navAccount
+            binding.btnUndoRefresh, binding.navSearch, binding.navSettings, binding.navAccount
         ).forEach { pill ->
             pill.setOnFocusChangeListener { v, hasFocus ->
                 val s = if (hasFocus) 1.045f else 1.0f
@@ -1061,6 +1069,13 @@ class MainActivity : AppCompatActivity() {
         }
         isLoading = true
         if (reset) {
+            val wasFocusInGrid = currentFocus != null && isDescendantOf(currentFocus!!, binding.rvVideos)
+            if (wasFocusInGrid) {
+                pendingFocusContentAfterLoad = true
+                // Park focus on the active section tab before hiding rvVideos so Android never
+                // dumps focus onto navTvMode ("随心看") and cancels grid focus restoration.
+                getActiveNavView().requestFocus()
+            }
             binding.rvVideos.animate().cancel()
             binding.rvVideos.visibility = View.INVISIBLE
             binding.layoutSkeleton.alpha = 0.72f
@@ -1194,8 +1209,12 @@ class MainActivity : AppCompatActivity() {
                         }
                     } else if (pendingFocusContentAfterLoad && !isFocusOnUtilityTopButton()) {
                         pendingFocusContentAfterLoad = false
+                        val targetPos = clampRestoreFocusPos(pendingRestoreGridPos, videos.size).coerceAtLeast(0)
+                        pendingRestoreGridPos = 0
+                        binding.rvVideos.scrollToPosition(targetPos)
                         postFocusIfAlive(binding.rvVideos) {
-                            binding.rvVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                            binding.rvVideos.findViewHolderForAdapterPosition(targetPos)?.itemView?.requestFocus()
+                                ?: binding.rvVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
                                 ?: getActiveNavView().requestFocus()
                         }
                     }
@@ -1511,6 +1530,7 @@ class MainActivity : AppCompatActivity() {
         recommendLastFocusedPos = 0
         tabCache[currentTabCacheKey()]?.lastFocusedPos = 0
         val focusInGrid = currentFocus != null && isDescendantOf(currentFocus!!, binding.rvVideos)
+        pendingRestoreGridPos = 0
         if (focusInGrid) {
             pendingFocusContentAfterLoad = true
         }
@@ -1526,9 +1546,21 @@ class MainActivity : AppCompatActivity() {
             updateUndoButton()
             return
         }
+        cancelPendingTopTabSwitch()
         loadJob?.cancel()
+        silentRefreshJob?.cancel()
         isLoading = false
+        if (currentSection != Section.RECOMMEND) {
+            currentSection = Section.RECOMMEND
+            topSectionTabMap.forEach { (tab, sec) -> tab.isSelected = (sec == Section.RECOMMEND) }
+            binding.layoutSubBar.visibility = View.GONE
+            binding.rvFavFolders.visibility = View.GONE
+            binding.btnDynamicTypeToggle.visibility = View.GONE
+            binding.tvSectionHint.text = "推荐 · 菜单键刷新"
+        }
+        binding.layoutSkeleton.visibility = View.GONE
         binding.layoutLoading.visibility = View.GONE
+        binding.btnMainRetry.visibility = View.GONE
         binding.rvVideos.animate().cancel()
         binding.rvVideos.alpha = 1f
         binding.rvVideos.visibility = View.VISIBLE
@@ -1536,6 +1568,7 @@ class MainActivity : AppCompatActivity() {
         tabCache[currentTabCacheKey()]?.lastFocusedPos = 0
         adapter.submitNewList(prev)
         cachedRecommendItems = prev
+        saveCurrentTabCache()
         binding.rvVideos.scrollToPosition(0)
         postFocusIfAlive(binding.rvVideos) { binding.rvVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
         updateUndoButton()
@@ -1543,10 +1576,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateUndoButton() {
-        val visible = (currentSection == Section.RECOMMEND && !recommendHistory.isEmpty())
+        val visible = shouldShowUndoButton(recommendHistory.size)
         binding.btnUndoRefresh.visibility = if (visible) View.VISIBLE else View.GONE
         binding.navLibrary.nextFocusRightId = if (visible) binding.btnUndoRefresh.id else binding.navSearch.id
         binding.navSearch.nextFocusLeftId = if (visible) binding.btnUndoRefresh.id else binding.navLibrary.id
+        binding.btnUndoRefresh.nextFocusLeftId = binding.navLibrary.id
+        binding.btnUndoRefresh.nextFocusRightId = binding.navSearch.id
         if (visible) binding.btnUndoRefresh.contentDescription = "回溯上次刷新 (${recommendHistory.size})"
     }
 
@@ -1732,6 +1767,24 @@ class MainActivity : AppCompatActivity() {
 
                     if (isLeft && focused === binding.navTvMode) return true
                     if (isRight && focused === binding.navAccount) return true
+                    if (binding.btnUndoRefresh.visibility == View.VISIBLE) {
+                        if (isRight && focused === binding.navLibrary) {
+                            binding.btnUndoRefresh.requestFocus()
+                            return true
+                        }
+                        if (isLeft && focused === binding.navSearch) {
+                            binding.btnUndoRefresh.requestFocus()
+                            return true
+                        }
+                        if (isLeft && focused === binding.btnUndoRefresh) {
+                            binding.navLibrary.requestFocus()
+                            return true
+                        }
+                        if (isRight && focused === binding.btnUndoRefresh) {
+                            binding.navSearch.requestFocus()
+                            return true
+                        }
+                    }
 
                     val videoChild = findRecyclerChild(binding.rvVideos, focused)
                     if (videoChild != null) {
@@ -1816,6 +1869,14 @@ class MainActivity : AppCompatActivity() {
             if (currentSection == Section.RECOMMEND) {
                 quickRefreshRecommend()
             } else {
+                val videoChild = findRecyclerChild(binding.rvVideos, currentFocus)
+                if (videoChild != null) {
+                    val pos = binding.rvVideos.getChildAdapterPosition(videoChild)
+                    pendingRestoreGridPos = if (pos >= 0) pos else 0
+                    pendingFocusContentAfterLoad = true
+                } else {
+                    pendingRestoreGridPos = 0
+                }
                 suppressCacheOnNextReload = true
                 reloadCurrentSection()
                 TvToast.show(this, "已刷新列表")

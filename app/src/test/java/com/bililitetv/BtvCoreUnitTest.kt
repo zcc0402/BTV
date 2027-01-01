@@ -1054,4 +1054,42 @@ class BtvCoreUnitTest {
         assertEquals(3, com.bililitetv.ui.SearchActivity.nextTypeIndex(0, 4, -1))
         assertEquals(2, com.bililitetv.ui.SearchActivity.nextTypeIndex(3, 4, -1))
     }
+
+    @Test
+    fun biliVideoApi_rankVodStreamUrlsPrefersOfficialMirrorOverPcdn() {
+        val pcdn1 = "https://xy112x34x56x78xy.mcdn.bilivideo.cn:4480/v1/resource/demo.m4s"
+        val pcdn2 = "https://112.45.67.89:8082/upgcxcode/demo.m4s"
+        val overseas = "https://upos-sz-mirrorakam.akamaized.net/upgcxcode/demo.m4s"
+        val mirrorCos = "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/demo.m4s"
+        val mirrorAli = "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/demo.m4s"
+
+        val ranked = com.bililitetv.network.BiliVideoApi.rankVodStreamUrls(
+            listOf(pcdn1, overseas, pcdn2, mirrorCos, mirrorAli)
+        )
+        assertEquals(listOf(mirrorCos, mirrorAli, overseas, pcdn1, pcdn2), ranked)
+        assertTrue(com.bililitetv.network.BiliVideoApi.isPcdnUrl(pcdn1))
+        assertTrue(com.bililitetv.network.BiliVideoApi.isPcdnUrl(pcdn2))
+        assertFalse(com.bililitetv.network.BiliVideoApi.isPcdnUrl(mirrorCos))
+    }
+
+    @Test
+    fun playerActivity_resolveAutoPlayStartDefersDuringOnCreate() {
+        // Cached stream resolved in onCreate before onStart (isStarted=false) MUST defer to onStart
+        assertEquals(false to true, com.bililitetv.ui.PlayerActivity.resolveAutoPlayStart(autoPlay = true, isStarted = false))
+        // Normal started state plays immediately without deferral
+        assertEquals(true to false, com.bililitetv.ui.PlayerActivity.resolveAutoPlayStart(autoPlay = true, isStarted = true))
+        // Explicit autoPlay=false never auto-starts or defers
+        assertEquals(false to false, com.bililitetv.ui.PlayerActivity.resolveAutoPlayStart(autoPlay = false, isStarted = false))
+        assertEquals(false to false, com.bililitetv.ui.PlayerActivity.resolveAutoPlayStart(autoPlay = false, isStarted = true))
+    }
+
+    @Test
+    fun mainActivity_refreshFocusRestoreAndUndoVisibility() {
+        assertEquals(-1, com.bililitetv.ui.MainActivity.clampRestoreFocusPos(0, 0))
+        assertEquals(0, com.bililitetv.ui.MainActivity.clampRestoreFocusPos(-2, 10))
+        assertEquals(5, com.bililitetv.ui.MainActivity.clampRestoreFocusPos(5, 10))
+        assertEquals(9, com.bililitetv.ui.MainActivity.clampRestoreFocusPos(25, 10))
+        assertFalse(com.bililitetv.ui.MainActivity.shouldShowUndoButton(0))
+        assertTrue(com.bililitetv.ui.MainActivity.shouldShowUndoButton(1))
+    }
 }

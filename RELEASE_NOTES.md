@@ -1,3 +1,9 @@
+## v5.118.0 (versionCode 167)
+- **修复进视频点播放需按两次才起播（真机核心 Bug）**：定位根因——预取缓存命中时 `PlayerActivity.startExoPlayback` 在 `onCreate` 阶段（`onStart` 尚未执行、`lifecycle < STARTED`）即被调用，导致 `playWhenReady` 设为 `false` 且未标记 `wasPlayingBeforeStop = true`，`onStart` 到达后播放器一直停在首帧暂停态。现通过 `resolveAutoPlayStart` 在 `onCreate` 提前就绪时自动挂起并在 `onStart` 立即起播与音频淡入，同时修复 `onStop` 缓冲期切后台未记录 `playWhenReady` 的同类问题（同步覆盖直播页）。
+- **修复首页刷新后焦点误跳到「随心看」（真机核心 Bug）**：定位根因——在卡片网格内按菜单键刷新时，`fetchPage(reset=true)` 先将 `rvVideos` 设为 `INVISIBLE`，导致系统将焦点强行甩给顶部最左的「随心看」按钮并清空待恢复标记。现改为隐藏列表前先将焦点稳妥停靠至当前激活分区标签，刷新完成后自动恢复至目标卡片位置（推荐刷新回第 1 张新卡，其他分区保留原位索引）。
+- **修复顶部「回溯」按钮遥控器移不到/点不到（真机核心 Bug）**：定位根因——原逻辑在离开推荐分区即隐藏 `btnUndoRefresh`，遥控器从推荐向右经由发现/动态/番剧/直播/我的移动时触发 110ms 切栏导致回溯按钮中途消失，且缺少焦点动效与左右直达路由。现改为只要存在回溯历史即保持可见（点击自动切回推荐并恢复），补齐顶部栏焦点监听与 `navLibrary ↔ btnUndoRefresh ↔ navSearch` 显式左右焦点直达。
+- **点播 4K/8K 官方镜像 CDN 三级优选 + 播放器 `CH-` 对称回退上一条视频**：`BiliVideoApi.rankVodStreamUrls` 优先国内官方镜像 CDN、降级 PCDN/裸 IP 节点；`PlayerActivity` 新增 `previousVideoStack`（20 条），`CH+ / CH-` 在推荐流中前后对称换台。
+
 ## v5.117.0 (versionCode 166)
 - **UP 主空间开播自动预热直播流 + 一键排序与切栏**：`SpaceActivity` 检测到 UP 主正在直播时立即异步预取直播流写入 `LiveStreamPrefetchCache` 并预热 CDN 连接（点击「直播中」即秒开）；同时支持 `MENU` 键一键轮切投稿排序、`CHANNEL_UP / DOWN` 直接切换空间标签（5–10 步减为 1 步）。
 - **搜索结果页一键排序与频道键切分类**：`SearchActivity` 结果页支持任意行按 `MENU` 键一键轮切排序方式、按 `CHANNEL_UP / DOWN` 直接循环切换视频 / 番剧 / 直播 / UP 主分类（命中 `SearchResultCache` 时 0ms 瞬切）。

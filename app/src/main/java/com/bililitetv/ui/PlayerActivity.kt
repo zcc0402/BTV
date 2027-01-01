@@ -60,6 +60,15 @@ import kotlinx.coroutines.launch
 class PlayerActivity : AppCompatActivity() {
 
     companion object {
+        /**
+         * Resolves whether ExoPlayer should start immediately or defer play() to onStart().
+         * Prevents cached/prefetched streams resolved during onCreate (before STARTED) from
+         * staying paused on frame 1 and requiring a second Play click.
+         */
+        internal fun resolveAutoPlayStart(autoPlay: Boolean, isStarted: Boolean): Pair<Boolean, Boolean> {
+            if (!autoPlay) return false to false
+            return if (isStarted) true to false else false to true
+        }
         const val EXTRA_BVID = "extra_bvid"
         const val EXTRA_AID = "extra_aid"
         const val EXTRA_TITLE = "extra_title"
@@ -120,6 +129,7 @@ class PlayerActivity : AppCompatActivity() {
     internal var audioFadeJob: Job? = null
     internal var resumeRestartExpireAt: Long = 0L
     internal var prefetchNextJob: Job? = null
+    private val previousVideoStack = ArrayDeque<VideoItem>()
     internal var shelfFocusPrefetchJob: Job? = null
     private val prefetchedShelfCovers = LinkedHashSet<String>()
     internal val prefetchedStreams = LinkedHashMap<String, Pair<Long, PlayStreamInfo>>()
@@ -1338,9 +1348,13 @@ class PlayerActivity : AppCompatActivity() {
             pendingSkipIntroSec = authStorage.skipIntroSec
         }
         applyPlaybackSpeed(speedSteps[speedIndex])
-        val effectiveAutoPlay = autoPlay && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
-        if (effectiveAutoPlay) fadeInPlayerAudio()
-        exo.playWhenReady = effectiveAutoPlay
+        val (playNow, deferToOnStart) = resolveAutoPlayStart(
+            autoPlay = autoPlay,
+            isStarted = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+        )
+        if (deferToOnStart) wasPlayingBeforeStop = true
+        if (playNow) fadeInPlayerAudio()
+        exo.playWhenReady = playNow
     }
 
     internal fun startMainLoop() {
@@ -2174,6 +2188,10 @@ class PlayerActivity : AppCompatActivity() {
                 } else if (currentPartIndex > 0) {
                     currentPartIndex -= 1
                     loadPart(currentPartIndex, resumeSec = 0)
+                } else if (previousVideoStack.isNotEmpty()) {
+                    val prev = previousVideoStack.removeLast()
+                    showNotice("返回上一条：${prev.title.take(16)}")
+                    switchToVideoInPlace(prev, pushHistory = false)
                 } else {
                     showNotice("已经是第一集了")
                 }
@@ -2503,6 +2521,7 @@ class PlayerActivity : AppCompatActivity() {
         super.onStart()
         if (wasPlayingBeforeStop && !isFinishing) {
             wasPlayingBeforeStop = false
+            fadeInPlayerAudio()
             player?.play()
         }
     }
@@ -2514,7 +2533,7 @@ class PlayerActivity : AppCompatActivity() {
             releasePlayerSilently()
         } else {
             binding.root.removeCallbacks(bufferingWatchdogRunnable)
-            wasPlayingBeforeStop = player?.isPlaying == true
+            wasPlayingBeforeStop = wasPlayingBeforeStop || (player?.playWhenReady == true)
             reportFinalProgress()
             player?.pause()
         }
@@ -2695,7 +2714,24 @@ class PlayerActivity : AppCompatActivity() {
 
 
 
-    internal fun switchToVideoInPlace(next: VideoItem) {
+    internal fun switchToVideoInPlace(next: VideoItem, pushHistory: Boolean = true) {
+        if (pushHistory && bvid.isNotBlank() && bvid != next.bvid) {
+            if (previousVideoStack.size >= 20) previousVideoStack.removeFirst()
+            previousVideoStack.addLast(
+                VideoItem(
+                    bvid = bvid,
+                    aid = aid,
+                    cid = cids.getOrNull(currentPartIndex) ?: 0L,
+                    title = binding.tvPlayerTitle.text?.toString().orEmpty(),
+                    coverUrl = currentCoverUrl,
+                    author = authorName,
+                    durationSec = 0,
+                    viewCount = 0L,
+                    upMid = upMid,
+                    pubDateSec = pubDateSec
+                )
+            )
+        }
         reportFinalProgress()
         runCatching { player?.pause() }
         binding.danmakuView.setDanmakuList(emptyList())

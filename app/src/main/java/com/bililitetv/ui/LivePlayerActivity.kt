@@ -1321,7 +1321,7 @@ class LivePlayerActivity : AppCompatActivity() {
         if (isFinishing) {
             releaseLivePlayerSilently()
         } else {
-            wasLivePlayingBeforeStop = player?.isPlaying == true
+            wasLivePlayingBeforeStop = wasLivePlayingBeforeStop || (player?.playWhenReady == true)
             player?.pause()
         }
     }
