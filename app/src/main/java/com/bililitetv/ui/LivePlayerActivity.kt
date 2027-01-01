@@ -58,8 +58,12 @@ class LivePlayerActivity : AppCompatActivity() {
 
         internal const val LIVE_BUFFERING_WATCHDOG_MS = 6_000L
 
-        internal fun shouldReloadOnOkKey(isRoomOffline: Boolean, hasStreamUrls: Boolean): Boolean =
-            isRoomOffline || !hasStreamUrls
+        internal fun shouldReloadOnOkKey(
+            isRoomOffline: Boolean,
+            hasStreamUrls: Boolean,
+            hasPlayerError: Boolean = false,
+            isPlayerIdle: Boolean = false
+        ): Boolean = isRoomOffline || !hasStreamUrls || hasPlayerError || isPlayerIdle
 
         internal fun nextLiveLineIndex(currentIndex: Int, totalLines: Int): Int {
             if (totalLines <= 1) return -1
@@ -481,6 +485,10 @@ class LivePlayerActivity : AppCompatActivity() {
         val canPlayNow = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
         if (!canPlayNow) wasLivePlayingBeforeStop = true
         player?.playWhenReady = canPlayNow
+        val backupIdx = nextLiveLineIndex(activeLineIndex, liveStreamUrls.size)
+        if (backupIdx >= 0 && backupIdx != activeLineIndex) {
+            BiliApp.httpClient.prewarmMediaConnection(liveStreamUrls[backupIdx], BiliHttpClient.LIVE_REFERER)
+        }
     }
 
     private fun showLiveLinePicker() {
@@ -1231,7 +1239,14 @@ class LivePlayerActivity : AppCompatActivity() {
         if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
             binding.layoutLiveHud.visibility = View.VISIBLE
             scheduleHideHud()
-            if (shouldReloadOnOkKey(isRoomOffline, liveStreamUrls.isNotEmpty())) {
+            val exoNow = player
+            if (shouldReloadOnOkKey(
+                    isRoomOffline = isRoomOffline,
+                    hasStreamUrls = liveStreamUrls.isNotEmpty(),
+                    hasPlayerError = exoNow?.playerError != null,
+                    isPlayerIdle = exoNow?.playbackState == Player.STATE_IDLE
+                )
+            ) {
                 liveRetryCount = 0
                 liveDecodeFallbackCount = 0
                 liveRetryJob?.cancel()
