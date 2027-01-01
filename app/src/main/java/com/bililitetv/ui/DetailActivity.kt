@@ -1225,6 +1225,12 @@ class DetailActivity : AppCompatActivity() {
                     return true
                 }
             }
+            if (inActionBar && event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && focused === binding.btnPlayNow) {
+                return true
+            }
+            if (inActionBar && event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && focused === binding.btnDetailHome) {
+                return true
+            }
         }
         return super.dispatchKeyEvent(event)
     }
@@ -1295,6 +1301,7 @@ class DetailActivity : AppCompatActivity() {
         super.onResume()
         syncCurrentVideoProgress()
         relatedAdapter.syncWatchProgress()
+        if (currentFocus == null) binding.btnPlayNow.requestFocus()
         val cur = detail
         if (hasLaunchedPlayer && cur != null && cur.aid > 0L) {
             hasLaunchedPlayer = false
