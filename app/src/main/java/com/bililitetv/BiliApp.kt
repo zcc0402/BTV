@@ -62,6 +62,12 @@ class BiliApp : Application(), ImageLoaderFactory {
         com.bililitetv.util.StreamPrefetchCache.onStreamCached = { info ->
             info.videoUrls.firstOrNull()?.let { httpClient.prewarmMediaConnection(it) }
         }
+        com.bililitetv.util.LiveStreamPrefetchCache.onLiveStreamCached = { info ->
+            val targetUrl = info.urls.firstOrNull().orEmpty().ifBlank { info.url }
+            if (targetUrl.isNotBlank()) {
+                httpClient.prewarmMediaConnection(targetUrl, BiliHttpClient.LIVE_REFERER)
+            }
+        }
     }
 
     override fun newImageLoader(): ImageLoader {

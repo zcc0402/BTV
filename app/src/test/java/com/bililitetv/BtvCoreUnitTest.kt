@@ -972,4 +972,49 @@ class BtvCoreUnitTest {
         assertEquals(listOf(0, 3), com.bililitetv.ui.LivePlayerActivity.adjacentRoomIndices(4, 5))
         assertEquals(6_000L, com.bililitetv.ui.LivePlayerActivity.LIVE_BUFFERING_WATCHDOG_MS)
     }
+
+    @Test
+    fun liveStreamPrefetchCache_hitTtlOfflineGuardLruAndPrewarmHook() {
+        val cache = com.bililitetv.util.LiveStreamPrefetchCache
+        val prevHook = cache.onLiveStreamCached
+        val warmed = mutableListOf<String>()
+        try {
+            cache.clear()
+            cache.onLiveStreamCached = { info -> warmed += info.url }
+
+            val liveInfo = com.bililitetv.model.LiveStreamInfo(
+                url = "https://d1--cn-gotcha04.bilivideo.com/live-bvc/1.m3u8",
+                currentQn = 10000,
+                availableQns = listOf(10000, 400),
+                uid = 100L,
+                uname = "主播A",
+                title = "直播中",
+                urls = listOf("https://d1--cn-gotcha04.bilivideo.com/live-bvc/1.m3u8"),
+                liveStatus = 1
+            )
+            // Offline rooms or blank URLs must NOT be cached or trigger prewarm
+            cache.put(1001L, 10000, liveInfo.copy(liveStatus = 0), nowMs = 1_000L)
+            cache.put(1002L, 10000, liveInfo.copy(url = "", urls = emptyList()), nowMs = 1_000L)
+            assertFalse(cache.containsFresh(1001L, 10000, nowMs = 1_000L))
+            assertFalse(cache.containsFresh(1002L, 10000, nowMs = 1_000L))
+            assertTrue(warmed.isEmpty())
+
+            // Valid room caches, triggers prewarm hook, hits within TTL, and consumes on take()
+            cache.put(2001L, 10000, liveInfo, nowMs = 10_000L)
+            assertEquals(listOf(liveInfo.url), warmed)
+            assertTrue(cache.containsFresh(2001L, 10000, nowMs = 50_000L))
+            assertFalse(cache.containsFresh(2001L, 400, nowMs = 50_000L))
+            val hit = cache.take(2001L, 10000, nowMs = 50_000L)
+            assertNotNull(hit)
+            assertEquals(liveInfo.url, hit!!.url)
+            assertNull(cache.take(2001L, 10000, nowMs = 50_000L))
+
+            // Expired entry returns null
+            cache.put(2002L, 10000, liveInfo, nowMs = 10_000L)
+            assertNull(cache.take(2002L, 10000, nowMs = 10_000L + cache.DEFAULT_TTL_MS + 1L))
+        } finally {
+            cache.onLiveStreamCached = prevHook
+            cache.clear()
+        }
+    }
 }

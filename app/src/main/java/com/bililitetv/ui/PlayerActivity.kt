@@ -1248,6 +1248,9 @@ class PlayerActivity : AppCompatActivity() {
             if (binding.layoutRelatedShelf.visibility == View.VISIBLE && shelfTabMode == 0) {
                 refreshRelatedShelfContent()
             }
+            if (!isTvChannelMode && currentPartIndex + 1 >= cids.size && relatedVideos.isNotEmpty() && prefetchNextJob == null) {
+                scheduleNextStreamPrefetch(delayMs = 3_500L)
+            }
         }
         if (upMid <= 0L || (cids.size <= 1 && !isTvChannelMode)) {
             lifecycleScope.launch {
@@ -2145,6 +2148,10 @@ class PlayerActivity : AppCompatActivity() {
                 } else if (currentPartIndex + 1 < cids.size) {
                     currentPartIndex += 1
                     loadPart(currentPartIndex, resumeSec = 0)
+                } else if (relatedVideos.isNotEmpty()) {
+                    val nextRec = relatedVideos.first()
+                    showNotice("切换下一条推荐：${nextRec.title.take(16)}")
+                    switchToVideoInPlace(nextRec)
                 } else {
                     showNotice("已经是最后一集了")
                 }

@@ -251,7 +251,26 @@ class MainActivity : AppCompatActivity() {
 
     private fun scheduleFocusStreamPrefetch(item: VideoItem) {
         focusStreamPrefetchJob?.cancel()
-        if (item.roomId > 0L || item.seasonId > 0L) return
+        if (item.roomId > 0L) {
+            val targetRoomId = item.roomId
+            val liveQn = 10000
+            if (com.bililitetv.util.LiveStreamPrefetchCache.containsFresh(targetRoomId, liveQn)) return
+            focusStreamPrefetchJob = lifecycleScope.launch {
+                kotlinx.coroutines.delay(450L)
+                if (isFinishing || isDestroyed) return@launch
+                if (com.bililitetv.util.LiveStreamPrefetchCache.containsFresh(targetRoomId, liveQn)) return@launch
+                runCatching {
+                    val info = biliApi.fetchLiveStreamInfo(targetRoomId, liveQn)
+                    if (!isFinishing && !isDestroyed && info.liveStatus != 0) {
+                        com.bililitetv.util.LiveStreamPrefetchCache.put(targetRoomId, liveQn, info)
+                    }
+                }.onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
+                }
+            }
+            return
+        }
+        if (item.seasonId > 0L) return
         if (!item.bvid.startsWith("BV", ignoreCase = true) || item.cid <= 0L) return
         val qn = authStorage.preferredQn
         if (com.bililitetv.util.StreamPrefetchCache.containsFresh(item.bvid, item.cid, qn)) return

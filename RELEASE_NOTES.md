@@ -1,3 +1,12 @@
+## v5.113.0 (2027-01-01)
+- **直播跨页焦点悬停秒播（共享 `LiveStreamPrefetchCache`）**（`LiveStreamPrefetchCache`、`BiliApp`、`MainActivity`、`SearchActivity`、`LivePlayerActivity`）：
+  - 新增进程级共享直播流预热缓存（8 条 LRU、90 秒 TTL，按 `roomId:qn` 隔离），缓存落盘同时自动触发目标 CDN 节点 1-byte HTTP/2 温连接预建连（携带 `LIVE_REFERER`）。
+  - 为首页直播分区与搜索直播结果卡片补齐 450ms 焦点悬停预热，`LivePlayerActivity` 全面接入共享缓存，从首页/搜索点击直播间与上下换台均可直接命中热流与热连接，消除进房流解析等待。
+- **单集点播遥控器一键切下一个推荐视频 + 提前预热秒切**（`PlayerActivity`）：
+  - 观看单集视频时按遥控器 `CHANNEL_UP` / `MEDIA_NEXT` 不再仅提示「已经是最后一集了」，而是直接无缝切播待播队列首位推荐视频，将常用切视频操作从 4 次按键（下→下→右→确定）缩减为 1 次按键。
+  - 单集视频加载完相关推荐后自动延迟 3.5 秒提前预热首位推荐视频的播放流与 CDN 连接，使一键切下一条与片尾自动连播均可秒开。
+- **单元测试补充**：新增 `LiveStreamPrefetchCache` 命中、TTL 过期、下播房间过滤与 CDN 预热联动单元测试。
+
 ## v5.112.0 (2027-01-01)
 - **直播起播与换台流解析提速 + 去 PCDN 劣质节点与跨协议双保险**（`BiliLiveApi`）：
   - 将 `fetchLiveStreamInfo` 中的 `getRoomPlayInfo` 与 `getInfoByRoom` 由严格串行改为 `coroutineScope` + `async` 并行请求，消除每次进直播间或换台额外等待 1 次完整网络 RTT 的延迟。

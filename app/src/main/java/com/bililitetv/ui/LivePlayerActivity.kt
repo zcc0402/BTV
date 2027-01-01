@@ -94,7 +94,6 @@ class LivePlayerActivity : AppCompatActivity() {
     private var liveLoadStartedAtMs: Long = 0L
     private var loggedLiveReadyForSeq: Long = -1L
     private var livePrefetchJob: Job? = null
-    private val prefetchedLiveStreams = LinkedHashMap<String, Pair<Long, com.bililitetv.model.LiveStreamInfo>>()
     private var cloudFilters: List<String> = emptyList()
     private val liveAntiSpamFilter = com.bililitetv.util.LiveAntiSpamFilter()
     private val recentDanmakuLock = Any()
@@ -347,11 +346,8 @@ class LivePlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun takePrefetchedLiveStream(targetRoomId: Long, targetQn: Int): com.bililitetv.model.LiveStreamInfo? {
-        val key = "$targetRoomId:$targetQn"
-        val entry = prefetchedLiveStreams.remove(key) ?: return null
-        return if (System.currentTimeMillis() - entry.first <= 90_000L) entry.second else null
-    }
+    private fun takePrefetchedLiveStream(targetRoomId: Long, targetQn: Int): com.bililitetv.model.LiveStreamInfo? =
+        com.bililitetv.util.LiveStreamPrefetchCache.take(targetRoomId, targetQn)
 
     private fun scheduleNextLiveRoomPrefetch() {
         val adjIndices = adjacentRoomIndices(roomQueueIndex, roomQueueIds.size)
@@ -367,18 +363,11 @@ class LivePlayerActivity : AppCompatActivity() {
             delay(2_500L)
             for (targetRoomId in targetRoomIds) {
                 if (isFinishing || isDestroyed) return@launch
-                val key = "$targetRoomId:$qn"
-                val existing = prefetchedLiveStreams[key]
-                if (existing != null && System.currentTimeMillis() - existing.first <= 90_000L) continue
+                if (com.bililitetv.util.LiveStreamPrefetchCache.containsFresh(targetRoomId, qn)) continue
                 runCatching {
                     val info = biliApi.fetchLiveStreamInfo(targetRoomId, qn)
                     if (!isFinishing && !isDestroyed && info.liveStatus != 0) {
-                        if (prefetchedLiveStreams.size >= 6) {
-                            val oldest = prefetchedLiveStreams.keys.firstOrNull()
-                            if (oldest != null) prefetchedLiveStreams.remove(oldest)
-                        }
-                        prefetchedLiveStreams[key] = System.currentTimeMillis() to info
-                        info.urls.firstOrNull()?.let { BiliApp.httpClient.prewarmMediaConnection(it, BiliHttpClient.LIVE_REFERER) }
+                        com.bililitetv.util.LiveStreamPrefetchCache.put(targetRoomId, qn, info)
                     }
                 }.onFailure { err ->
                     if (err is kotlinx.coroutines.CancellationException) throw err
