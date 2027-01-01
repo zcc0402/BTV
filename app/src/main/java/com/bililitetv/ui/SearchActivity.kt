@@ -332,7 +332,9 @@ class SearchActivity : AppCompatActivity() {
                         if (resultAdapter.itemCount > 0) {
                             binding.rvSearchResults.scrollToPosition(0)
                             binding.rvSearchResults.post {
-                                binding.rvSearchResults.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                                if (!isFinishing && !isDestroyed) {
+                                    binding.rvSearchResults.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                                }
                             }
                             return true
                         }
@@ -365,7 +367,9 @@ class SearchActivity : AppCompatActivity() {
                         val lastPos = (typeAdapter.itemCount - 1).coerceAtLeast(0)
                         binding.rvSearchTypes.scrollToPosition(lastPos)
                         binding.rvSearchTypes.post {
-                            binding.rvSearchTypes.findViewHolderForAdapterPosition(lastPos)?.itemView?.requestFocus()
+                            if (!isFinishing && !isDestroyed) {
+                                binding.rvSearchTypes.findViewHolderForAdapterPosition(lastPos)?.itemView?.requestFocus()
+                            }
                         }
                         return true
                     }
@@ -373,7 +377,9 @@ class SearchActivity : AppCompatActivity() {
                         if (resultAdapter.itemCount > 0) {
                             binding.rvSearchResults.scrollToPosition(0)
                             binding.rvSearchResults.post {
-                                binding.rvSearchResults.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                                if (!isFinishing && !isDestroyed) {
+                                    binding.rvSearchResults.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                                }
                             }
                             return true
                         }

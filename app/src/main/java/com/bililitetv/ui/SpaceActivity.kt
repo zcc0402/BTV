@@ -314,7 +314,9 @@ class SpaceActivity : AppCompatActivity() {
                             val sel = tabAdapter.getSelectedPos().coerceIn(0, tabAdapter.itemCount - 1)
                             binding.rvSpaceTabs.scrollToPosition(sel)
                             binding.rvSpaceTabs.post {
-                                binding.rvSpaceTabs.findViewHolderForAdapterPosition(sel)?.itemView?.requestFocus()
+                                if (!isFinishing && !isDestroyed) {
+                                    binding.rvSpaceTabs.findViewHolderForAdapterPosition(sel)?.itemView?.requestFocus()
+                                }
                             }
                             return true
                         }
@@ -329,7 +331,9 @@ class SpaceActivity : AppCompatActivity() {
                         if (adapter.itemCount > 0) {
                             binding.rvUpVideos.scrollToPosition(0)
                             binding.rvUpVideos.post {
-                                binding.rvUpVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                                if (!isFinishing && !isDestroyed) {
+                                    binding.rvUpVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                                }
                             }
                             return true
                         } else if (binding.btnSpaceRetry.visibility == View.VISIBLE) {

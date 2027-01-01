@@ -1,3 +1,8 @@
+## v5.99.0 (versionCode 148)
+- **详情页评论侧边弹窗延迟首焦护栏**（`DetailActivity`）：为 `showCommentsPopupDialog` 加载完成与命中缓存后的两处 `rv.post` 首焦回调补齐 `isFinishing || isDestroyed || !dialog.isShowing` 校验。
+- **首页顶部导航栏防抖切页与失焦恢复退出态护栏**（`MainActivity`）：为 110ms 焦点防抖 `Runnable` 与失焦恢复 `v.post` 补齐 `isFinishing || isDestroyed`、`v.isAttachedToWindow` 校验并及时清空 `pendingTopTabRunnable`。
+- **搜索页与 UP 主空间方向键切换延迟聚焦退出态护栏**（`SearchActivity`、`SpaceActivity`）：为方向键切换分类/排序进入列表及返回标签栏的 5 处 `rv.post` 首焦回调统一补齐退出态校验。
+
 ## v5.98.0 (versionCode 147)
 - **全局深色弹窗延迟聚焦与展示失败护栏**（`TvDarkModal`）：为 `showChoiceList`、`showBottomActionDock`、`showRightSheet`、`showSpeedCapsule` 的 `post` 首焦回调补齐 `dialog.isShowing && isAttachedToWindow` 校验，并修复 `showQrPrompt` 与 `showQrDiagnostic` 未检查 `safeShow` 返回值即抢焦的问题。
 - **动态/评论 UP 头像缓存改为有界 LRU**（`BiliSocialApi`）：将 `upAvatarCache` 由无上限 `ConcurrentHashMap` 改为 400 条容量上限的同步 LRU 缓存，避免长时间大屏浏览导致内存持续累积。

@@ -566,7 +566,8 @@ class MainActivity : AppCompatActivity() {
                     topSectionTabMap.keys.forEach { tab -> tab.isSelected = (tab === v) }
                     if (currentSection != targetSection) {
                         val runnable = Runnable {
-                            if (v.hasFocus() && currentSection != targetSection) {
+                            pendingTopTabRunnable = null
+                            if (!isFinishing && !isDestroyed && v.isAttachedToWindow && v.hasFocus() && currentSection != targetSection) {
                                 pendingFocusContentAfterLoad = false
                                 selectSection(targetSection)
                             }
@@ -577,6 +578,7 @@ class MainActivity : AppCompatActivity() {
                 } else if (!hasFocus && targetSection != null) {
                     // When focus leaves a top tab to content/utility buttons, restore selected state strictly to currentSection
                     v.post {
+                        if (isFinishing || isDestroyed) return@post
                         if (topSectionTabMap.keys.none { it.hasFocus() }) {
                             topSectionTabMap.forEach { (tab, sec) -> tab.isSelected = (sec == currentSection) }
                         }

@@ -781,6 +781,7 @@ class DetailActivity : AppCompatActivity() {
                 updateModalEmpty()
                 if (reset && modalAdapter.itemCount > 0) {
                     rv.post {
+                        if (isFinishing || isDestroyed || !dialog.isShowing) return@post
                         (rv.findViewHolderForAdapterPosition(0)?.itemView ?: closeBtn).requestFocus()
                     }
                 }
@@ -847,6 +848,7 @@ class DetailActivity : AppCompatActivity() {
             modalAdapter.submit(cached)
             updateModalEmpty()
             rv.post {
+                if (isFinishing || isDestroyed || !dialog.isShowing) return@post
                 (rv.findViewHolderForAdapterPosition(0)?.itemView ?: closeBtn).requestFocus()
             }
         } else {
