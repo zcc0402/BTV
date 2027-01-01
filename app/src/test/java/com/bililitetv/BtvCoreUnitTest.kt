@@ -1166,4 +1166,20 @@ assertEquals(-1, com.bililitetv.ui.SpaceActivity.nextVisibleHeaderIndex(0, 0, +1
         assertFalse(com.bililitetv.ui.SearchActivity.shouldFocusResultsAfterReset(autoFocusResults = true, pendingFocusResults = false, focusOnTabBar = true))
         assertFalse(com.bililitetv.ui.SearchActivity.shouldFocusResultsAfterReset(autoFocusResults = false, pendingFocusResults = false, focusOnTabBar = false))
     }
+
+    @Test
+    fun livePlayer_shouldReloadOnOkKeyHandlesErrorAndIdle() {
+        assertFalse(com.bililitetv.ui.LivePlayerActivity.shouldReloadOnOkKey(isRoomOffline = false, hasStreamUrls = true))
+        assertTrue(com.bililitetv.ui.LivePlayerActivity.shouldReloadOnOkKey(isRoomOffline = true, hasStreamUrls = true))
+        assertTrue(com.bililitetv.ui.LivePlayerActivity.shouldReloadOnOkKey(isRoomOffline = false, hasStreamUrls = false))
+        assertTrue(com.bililitetv.ui.LivePlayerActivity.shouldReloadOnOkKey(isRoomOffline = false, hasStreamUrls = true, hasPlayerError = true))
+        assertTrue(com.bililitetv.ui.LivePlayerActivity.shouldReloadOnOkKey(isRoomOffline = false, hasStreamUrls = true, isPlayerIdle = true))
+    }
+
+    @Test
+    fun settingsActivity_nextPartitionFocusIndex() {
+        assertEquals(4, com.bililitetv.ui.SettingsActivity.nextPartitionFocusIndex(editedIndex = 4, action = 0))
+        assertEquals(0, com.bililitetv.ui.SettingsActivity.nextPartitionFocusIndex(editedIndex = 4, action = 1))
+        assertEquals(0, com.bililitetv.ui.SettingsActivity.nextPartitionFocusIndex(editedIndex = -2, action = 0))
+    }
 }
