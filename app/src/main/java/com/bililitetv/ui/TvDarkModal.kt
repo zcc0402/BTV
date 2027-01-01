@@ -130,11 +130,13 @@ object TvDarkModal {
             gravity = Gravity.END
             setPadding(0, dp(context, 14), 0, 0)
         }
+        var primaryBtn: Button? = null
         if (positiveLabel != null && onPositive != null) {
             val posBtn = makePillButton(context, positiveLabel) {
                 dialog.dismiss()
                 onPositive()
             }
+            primaryBtn = posBtn
             row.addView(posBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(context, 40)).apply {
                 marginEnd = dp(context, 10)
             })
@@ -145,7 +147,7 @@ object TvDarkModal {
 
         dialog.setContentView(root)
         if (!safeShow(context, dialog)) return
-        closeBtn.requestFocus()
+        (primaryBtn ?: closeBtn).requestFocus()
     }
 
     fun showTextInput(
