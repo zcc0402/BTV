@@ -19,6 +19,7 @@ import com.bililitetv.util.TvChannelFeed
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import java.util.concurrent.TimeUnit
@@ -41,6 +42,30 @@ class BiliApp : Application(), ImageLoaderFactory {
         val tvChannelFeed = TvChannelFeed()
         lateinit var recommendEngine: RecommendFeedEngine
             private set
+
+        private val homeFeedPreloadLatch = java.util.concurrent.CountDownLatch(1)
+        @Volatile
+        private var homeFeedPreloadAccountKey: String = ""
+        @Volatile
+        private var homeFeedPreloadSnapshot: com.bililitetv.util.HomeFeedDiskCache.Snapshot? = null
+
+        internal fun awaitPreloadedHomeFeed(
+            accountKey: String,
+            timeoutMs: Long = 120L
+        ): Pair<Boolean, com.bililitetv.util.HomeFeedDiskCache.Snapshot?> {
+            if (homeFeedPreloadAccountKey != accountKey) return false to null
+            val ready = runCatching {
+                homeFeedPreloadLatch.await(timeoutMs, TimeUnit.MILLISECONDS)
+            }.getOrDefault(false)
+            return if (ready) {
+                val snap = homeFeedPreloadSnapshot
+                homeFeedPreloadSnapshot = null
+                homeFeedPreloadAccountKey = ""
+                true to snap
+            } else {
+                false to null
+            }
+        }
     }
 
     override fun onCreate() {
@@ -67,6 +92,18 @@ class BiliApp : Application(), ImageLoaderFactory {
             if (targetUrl.isNotBlank()) {
                 httpClient.prewarmMediaConnection(targetUrl, BiliHttpClient.LIVE_REFERER)
             }
+        }
+        val preloadKey = authStorage.dedeUserId.ifBlank { "guest" }
+        homeFeedPreloadAccountKey = preloadKey
+        appScope.launch {
+            try {
+                homeFeedPreloadSnapshot = com.bililitetv.util.HomeFeedDiskCache.load(cacheDir, preloadKey)
+            } finally {
+                homeFeedPreloadLatch.countDown()
+            }
+        }
+        appScope.launch {
+            runCatching { coil.Coil.imageLoader(this@BiliApp) }
         }
     }
 
