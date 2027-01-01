@@ -36,6 +36,14 @@ class CommentAdapter(
                 outline.setOval(0, 0, view.width, view.height)
             }
         }
+
+        internal fun formatCompactCount(count: Int): String {
+            if (count < 10_000) return count.toString()
+            val tenths = (count + 500) / 1000
+            val whole = tenths / 10
+            val frac = tenths % 10
+            return if (frac == 0) "${whole}万" else "${whole}.${frac}万"
+        }
     }
 
     private val items = mutableListOf<CommentItem>()
@@ -50,6 +58,19 @@ class CommentAdapter(
     fun currentItems(): List<CommentItem> = items.toList()
 
     fun submit(list: List<CommentItem>) {
+        if (items.isEmpty() || list.isEmpty()) {
+            items.clear()
+            items.addAll(list)
+            notifyDataSetChanged()
+            return
+        }
+        val oldIds = items.mapTo(HashSet(items.size)) { it.rpid }
+        if (list.none { it.rpid != 0L && it.rpid in oldIds }) {
+            items.clear()
+            items.addAll(list)
+            notifyDataSetChanged()
+            return
+        }
         val oldList = items.toList()
         val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
             override fun getOldListSize(): Int = oldList.size
@@ -76,6 +97,7 @@ class CommentAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CommentHolder {
         val binding = ItemCommentBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+        val holder = CommentHolder(binding)
         binding.ivCommentAvatar.outlineProvider = OVAL_OUTLINE_PROVIDER
         binding.ivCommentAvatar.clipToOutline = true
         binding.layoutCommentAvatar.setOnFocusChangeListener { v, hasFocus ->
@@ -87,11 +109,15 @@ class CommentAdapter(
                 .setInterpolator(if (hasFocus) AVATAR_FOCUS_INTERP else AVATAR_BLUR_INTERP)
                 .start()
         }
-        return CommentHolder(binding)
+        binding.layoutCommentAvatar.setOnClickListener { holder.boundItem?.let(onAvatarClick) }
+        binding.layoutCommentImages.setOnClickListener { holder.boundItem?.let { if (it.images.isNotEmpty()) onImageClick(it) } }
+        binding.root.setOnClickListener { holder.boundItem?.let(onCommentClick) }
+        return holder
     }
 
     override fun onBindViewHolder(holder: CommentHolder, position: Int) {
         val item = items[position]
+        holder.boundItem = item
         val initial = item.author.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "U"
         holder.binding.tvCommentAvatarInitial.text = initial
         val avatarUrl = if (item.avatar.isNotBlank()) ImageUrlOptimizer.forAvatar(item.avatar) else ""
@@ -117,7 +143,6 @@ class CommentAdapter(
         holder.binding.layoutCommentAvatar.animate().cancel()
         holder.binding.layoutCommentAvatar.scaleX = if (avatarFocused) 1.16f else 1f
         holder.binding.layoutCommentAvatar.scaleY = if (avatarFocused) 1.16f else 1f
-        holder.binding.layoutCommentAvatar.setOnClickListener { onAvatarClick(item) }
 
         val topPrefix = if (item.isTop) "[置顶] " else ""
         val lvTag = if (item.level > 0) "  LV${item.level}" else ""
@@ -142,11 +167,16 @@ class CommentAdapter(
         }
 
         // Single compact footer: Time · IP on left, Like icon + count on right
-        val metaParts = mutableListOf<String>()
         val relTime = TimeFormat.relativeTime(item.ctimeSec)
-        if (relTime.isNotBlank()) metaParts.add(relTime)
-        if (item.ipLocation.isNotBlank()) metaParts.add(item.ipLocation)
-        holder.binding.tvCommentLikes.text = metaParts.joinToString(" · ")
+        val hasTime = relTime.isNotBlank()
+        val hasIp = item.ipLocation.isNotBlank()
+        val metaText = when {
+            hasTime && hasIp -> "$relTime · ${item.ipLocation}"
+            hasTime -> relTime
+            hasIp -> item.ipLocation
+            else -> ""
+        }
+        holder.binding.tvCommentLikes.text = metaText
         val hasLikes = item.likes > 0
         if (hasLikes) {
             holder.binding.ivCommentLikeIcon.visibility = View.VISIBLE
@@ -160,7 +190,7 @@ class CommentAdapter(
             holder.binding.tvCommentLikeCount.visibility = View.GONE
         }
         holder.binding.layoutCommentMetaRow.visibility =
-            if (metaParts.isEmpty() && !hasLikes) View.GONE else View.VISIBLE
+            if (metaText.isEmpty() && !hasLikes) View.GONE else View.VISIBLE
 
         if (item.images.isNotEmpty()) {
             val first = item.images.first()
@@ -186,7 +216,6 @@ class CommentAdapter(
             } else {
                 holder.binding.tvCommentImageBadge.visibility = View.GONE
             }
-            holder.binding.layoutCommentImages.setOnClickListener { onImageClick(item) }
         } else {
             if (holder.boundThumbUrl.isNotEmpty()) {
                 holder.boundThumbUrl = ""
@@ -194,7 +223,6 @@ class CommentAdapter(
                 holder.binding.ivCommentThumb.setImageDrawable(null)
             }
             holder.binding.layoutCommentImages.visibility = View.GONE
-            holder.binding.layoutCommentImages.setOnClickListener(null)
         }
 
         val previews = item.previewReplies
@@ -230,15 +258,9 @@ class CommentAdapter(
             holder.binding.layoutPreviewReplies.visibility = View.GONE
         }
 
-        holder.binding.root.setOnClickListener { onCommentClick(item) }
         if (position >= items.size - 4) {
             onNearEnd()
         }
-    }
-
-    private fun formatCompactCount(count: Int): String = when {
-        count >= 10000 -> "%.1f万".format(count / 10000.0).replace(".0万", "万")
-        else -> count.toString()
     }
 
     override fun onViewDetachedFromWindow(holder: CommentHolder) {
@@ -258,6 +280,7 @@ class CommentAdapter(
     override fun getItemCount(): Int = items.size
 
     class CommentHolder(val binding: ItemCommentBinding) : RecyclerView.ViewHolder(binding.root) {
+        var boundItem: CommentItem? = null
         var boundAvatarUrl: String = ""
         var boundThumbUrl: String = ""
     }

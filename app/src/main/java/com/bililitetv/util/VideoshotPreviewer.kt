@@ -11,57 +11,71 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Loads Bilibili videoshot sprite sheets lazily with per-sheet deduplication,
- * safe decode bounds, and generation guards preventing cross-episode cache pollution.
+ * 3-sheet RGB_565 LRU caching, safe decode bounds, and generation guards preventing
+ * cross-episode cache pollution.
  */
 class VideoshotPreviewer(private val httpClient: BiliHttpClient) {
 
     companion object {
         private const val MAX_SHEET_BYTES = 4 * 1024 * 1024
         private const val MAX_SHEET_PIXELS = 4096L * 4096L
+        internal const val MAX_CACHED_SHEETS = 3
+
+        internal data class SheetLocation(val sheetIdx: Int, val col: Int, val row: Int)
+
+        internal fun resolveSheetLocation(
+            timestampsSec: IntArray,
+            targetSec: Int,
+            xLen: Int,
+            yLen: Int
+        ): SheetLocation? {
+            if (timestampsSec.isEmpty() || xLen <= 0 || yLen <= 0) return null
+            var lo = 0
+            var hi = timestampsSec.size - 1
+            while (lo < hi) {
+                val mid = (lo + hi + 1) ushr 1
+                if (timestampsSec[mid] <= targetSec) lo = mid else hi = mid - 1
+            }
+            val perSheet = xLen * yLen
+            val sheetIdx = lo / perSheet
+            val localIdx = lo % perSheet
+            return SheetLocation(sheetIdx, localIdx % xLen, localIdx / xLen)
+        }
     }
 
     @Volatile
     private var meta: VideoshotMeta? = null
 
     private val generation = AtomicLong(0L)
-    private var cachedSheetIndex: Int = -1
-    private var cachedSheetBitmap: Bitmap? = null
+    private val cachedSheets = LinkedHashMap<Int, Bitmap>(4, 0.75f, true)
     private val sheetLocks = ConcurrentHashMap<Int, Any>()
 
     @Synchronized
     fun reset(newMeta: VideoshotMeta?) {
         generation.incrementAndGet()
         meta = newMeta
-        cachedSheetIndex = -1
-        val old = cachedSheetBitmap
-        cachedSheetBitmap = null
-        if (old != null && !old.isRecycled) {
-            runCatching { old.recycle() }
+        for (bmp in cachedSheets.values) {
+            if (!bmp.isRecycled) runCatching { bmp.recycle() }
         }
+        cachedSheets.clear()
         sheetLocks.clear()
     }
 
     suspend fun getFrameAt(targetSec: Int): Bitmap? = withContext(Dispatchers.IO) {
         val gen = generation.get()
         val m = meta ?: return@withContext null
-        if (m.imageUrls.isEmpty() || m.timestampsSec.isEmpty() || m.xLen <= 0 || m.yLen <= 0) {
-            return@withContext null
-        }
+        if (m.imageUrls.isEmpty()) return@withContext null
 
-        val frameIdx = findFrameIndex(m.timestampsSec, targetSec)
-        val perSheet = m.xLen * m.yLen
-        val sheetIdx = frameIdx / perSheet
-        val localIdx = frameIdx % perSheet
-        val sheetUrl = m.imageUrls.getOrNull(sheetIdx) ?: return@withContext null
+        val loc = resolveSheetLocation(m.timestampsSec, targetSec, m.xLen, m.yLen)
+            ?: return@withContext null
+        val sheetUrl = m.imageUrls.getOrNull(loc.sheetIdx) ?: return@withContext null
 
-        val sheet = loadSheet(gen, sheetIdx, sheetUrl) ?: return@withContext null
-        val col = localIdx % m.xLen
-        val row = localIdx / m.xLen
+        val sheet = loadSheet(gen, loc.sheetIdx, sheetUrl) ?: return@withContext null
 
         synchronized(this) {
             if (gen != generation.get() || sheet.isRecycled) return@withContext null
-            val left = (col * m.xSize).coerceIn(0, (sheet.width - 1).coerceAtLeast(0))
-            val top = (row * m.ySize).coerceIn(0, (sheet.height - 1).coerceAtLeast(0))
+            val left = (loc.col * m.xSize).coerceIn(0, (sheet.width - 1).coerceAtLeast(0))
+            val top = (loc.row * m.ySize).coerceIn(0, (sheet.height - 1).coerceAtLeast(0))
             val w = m.xSize.coerceAtMost(sheet.width - left)
             val h = m.ySize.coerceAtMost(sheet.height - top)
             if (w <= 0 || h <= 0) return@withContext null
@@ -72,8 +86,8 @@ class VideoshotPreviewer(private val httpClient: BiliHttpClient) {
     private fun loadSheet(gen: Long, sheetIdx: Int, url: String): Bitmap? {
         synchronized(this) {
             if (gen != generation.get()) return null
-            val existing = cachedSheetBitmap
-            if (sheetIdx == cachedSheetIndex && existing != null && !existing.isRecycled) {
+            val existing = cachedSheets[sheetIdx]
+            if (existing != null && !existing.isRecycled) {
                 return existing
             }
         }
@@ -81,8 +95,8 @@ class VideoshotPreviewer(private val httpClient: BiliHttpClient) {
         synchronized(lock) {
             synchronized(this) {
                 if (gen != generation.get()) return null
-                val existing = cachedSheetBitmap
-                if (sheetIdx == cachedSheetIndex && existing != null && !existing.isRecycled) {
+                val existing = cachedSheets[sheetIdx]
+                if (existing != null && !existing.isRecycled) {
                     return existing
                 }
             }
@@ -97,34 +111,34 @@ class VideoshotPreviewer(private val httpClient: BiliHttpClient) {
                     if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || pixels > MAX_SHEET_PIXELS) {
                         return@use null
                     }
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@use null
+                    val decodeOpts = BitmapFactory.Options().apply {
+                        inPreferredConfig = Bitmap.Config.RGB_565
+                    }
+                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+                        ?: return@use null
                     synchronized(this) {
                         // Drop stale in-flight download if user already switched episodes.
                         if (gen != generation.get()) {
                             bmp.recycle()
                             return@use null
                         }
-                        val prev = cachedSheetBitmap
-                        cachedSheetBitmap = bmp
-                        cachedSheetIndex = sheetIdx
+                        val prev = cachedSheets.put(sheetIdx, bmp)
                         if (prev != null && prev !== bmp && !prev.isRecycled) {
                             runCatching { prev.recycle() }
+                        }
+                        while (cachedSheets.size > MAX_CACHED_SHEETS) {
+                            val iter = cachedSheets.iterator()
+                            val oldest = iter.next()
+                            iter.remove()
+                            if (!oldest.value.isRecycled) {
+                                runCatching { oldest.value.recycle() }
+                            }
                         }
                     }
                     bmp
                 }
             }.getOrNull()
         }
-    }
-
-    private fun findFrameIndex(ts: IntArray, targetSec: Int): Int {
-        var lo = 0
-        var hi = ts.size - 1
-        while (lo < hi) {
-            val mid = (lo + hi + 1) ushr 1
-            if (ts[mid] <= targetSec) lo = mid else hi = mid - 1
-        }
-        return lo
     }
 
     fun release() {

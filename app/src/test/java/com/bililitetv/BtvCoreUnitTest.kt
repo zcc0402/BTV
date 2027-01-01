@@ -1246,4 +1246,23 @@ assertTrue(feed.peekPrefetchTargets(2).isEmpty())
         assertTrue(com.bililitetv.util.AmbientBackdropHelper.shouldAnimateGlow(0xFF121214.toInt(), 0xFF121A14.toInt()))
         assertTrue(com.bililitetv.util.AmbientBackdropHelper.shouldAnimateGlow(0xFF121214.toInt(), 0xFF121220.toInt()))
     }
+
+    @Test
+    fun videoshotSheetLocationAndCommentCount() {
+        assertEquals(3, com.bililitetv.util.VideoshotPreviewer.MAX_CACHED_SHEETS)
+        assertNull(com.bililitetv.util.VideoshotPreviewer.resolveSheetLocation(intArrayOf(), 10, 10, 10))
+        assertNull(com.bililitetv.util.VideoshotPreviewer.resolveSheetLocation(intArrayOf(0, 5), 5, 0, 10))
+        val ts = IntArray(12) { it * 10 } // 0, 10, 20, ..., 110; 2x2=4 frames per sheet
+        val loc0 = com.bililitetv.util.VideoshotPreviewer.resolveSheetLocation(ts, 25, 2, 2)
+        assertEquals(com.bililitetv.util.VideoshotPreviewer.SheetLocation(0, 0, 1), loc0)
+        val loc1 = com.bililitetv.util.VideoshotPreviewer.resolveSheetLocation(ts, 55, 2, 2)
+        assertEquals(com.bililitetv.util.VideoshotPreviewer.SheetLocation(1, 1, 0), loc1)
+        val loc2 = com.bililitetv.util.VideoshotPreviewer.resolveSheetLocation(ts, 200, 2, 2)
+        assertEquals(com.bililitetv.util.VideoshotPreviewer.SheetLocation(2, 1, 1), loc2)
+
+        assertEquals("9999", com.bililitetv.ui.CommentAdapter.formatCompactCount(9999))
+        assertEquals("1万", com.bililitetv.ui.CommentAdapter.formatCompactCount(10_000))
+        assertEquals("1.3万", com.bililitetv.ui.CommentAdapter.formatCompactCount(12_600))
+        assertEquals("2万", com.bililitetv.ui.CommentAdapter.formatCompactCount(19_950))
+    }
 }
