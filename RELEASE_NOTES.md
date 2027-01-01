@@ -1,3 +1,7 @@
+## v5.103.0 (2027-01-01)
+- 跨页面视频流秒开预热：新增共享 `StreamPrefetchCache`（8 条 LRU、240s TTL），首页焦点在视频卡片停留 ≥450ms 或详情页加载完成拿到 `cid` 时后台静默预解析播放流，`PlayerActivity` 起播优先命中缓存，把常见点击/详情进播的流解析等待从 ~775ms 压至接近 0ms；补充 `BtvCoreUnitTest` 单元测试验证缓存命中、过期与 LRU 淘汰。
+- 播放器首帧起播缓冲阈值优化：`PlayerActivity` 的 `DefaultLoadControl` 将起播缓冲门槛由 `1500ms` 降至 `750ms`、卡顿恢复门槛由 `3000ms` 降至 `2000ms`（保持 `minBufferMs=15000` / `maxBufferMs=45000` 不变），兼顾 4K/8K 持续缓冲与更快首帧出画。
+
 ## v5.102.0 (2027-01-01)
 - 冷启动首屏加速：`MainActivity` 启动不再串行等待 `ensureBuvid()`（已有缓存时同步首屏上屏，冷启时直接发起首屏推荐流并后台并行预热 `buvid4`），并将非首屏必需的登录态检查（1.5s）与多源更新探测（2.5s）错峰执行，把首屏带宽和连接池完全让给首页推荐与封面加载。
 - 播放器起播与切集加速：`PlayerActivity.loadPart()` 改为优先独享发起 `fetchPlayStream()` 并在拿到流地址后立即触发 `startExoPlayback()` 缓冲首帧，将相关推荐、SponsorBlock、进度条雪碧图、在线人数、字幕/章节与合集补充等 7 项非首帧请求延后至起播发起后并行加载，减少首帧前网络与主线程竞争。

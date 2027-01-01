@@ -385,12 +385,32 @@ class DetailActivity : AppCompatActivity() {
         selectBottomTab(0, focusContent = false)
     }
 
+    private var detailStreamPrefetchJob: kotlinx.coroutines.Job? = null
+
+    private fun prefetchDetailStream(targetBvid: String, targetCid: Long) {
+        if (!targetBvid.startsWith("BV", ignoreCase = true) || targetCid <= 0L) return
+        val qn = authStorage.preferredQn
+        if (com.bililitetv.util.StreamPrefetchCache.containsFresh(targetBvid, targetCid, qn)) return
+        detailStreamPrefetchJob?.cancel()
+        detailStreamPrefetchJob = lifecycleScope.launch {
+            runCatching {
+                val info = biliApi.fetchPlayStream(targetBvid, targetCid, qn)
+                if (!isFinishing && !isDestroyed) {
+                    com.bililitetv.util.StreamPrefetchCache.put(targetBvid, targetCid, qn, info)
+                }
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+            }
+        }
+    }
+
     private fun loadDetailData(bvid: String) {
         lifecycleScope.launch {
             runCatching { biliApi.fetchVideoDetail(bvid) }
                 .onSuccess { d ->
                     if (isFinishing || isDestroyed) return@onSuccess
                     detail = d
+                    prefetchDetailStream(d.bvid, d.cid)
                     binding.tvDetailTitle.text = d.title
                     binding.btnUpSpace.text = d.author
                     val dateStr = if (d.pubDateSec > 0L) {

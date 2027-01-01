@@ -625,4 +625,35 @@ class BtvCoreUnitTest {
         val plain = "https://i0.hdslb.com/bfs/archive/abc.jpg"
         assertEquals("$plain@480w_270h_1c.webp", com.bililitetv.util.ImageUrlOptimizer.forCardCover(plain))
     }
+
+    @Test
+    fun streamPrefetchCache_consumesFreshEnforcesTtlAndEvictsLru() {
+        val cache = com.bililitetv.util.StreamPrefetchCache
+        cache.clear()
+        fun dummy(qn: Int) = com.bililitetv.model.PlayStreamInfo(
+            videoUrls = listOf("https://example.com/v$qn.m4s"),
+            audioUrls = listOf("https://example.com/a$qn.m4s"),
+            qualityLabel = "1080P",
+            actualQn = qn,
+            availableQns = listOf(qn),
+            isDash = true
+        )
+        cache.put("BV1test000001", 101L, 80, dummy(80), nowMs = 1_000L)
+        assertTrue(cache.containsFresh("BV1test000001", 101L, 80, nowMs = 10_000L))
+        assertNotNull(cache.take("BV1test000001", 101L, 80, nowMs = 10_000L))
+        // Consumed once
+        assertNull(cache.take("BV1test000001", 101L, 80, nowMs = 10_001L))
+        // Expired TTL
+        cache.put("BV1test000002", 102L, 80, dummy(80), nowMs = 1_000L)
+        assertFalse(cache.containsFresh("BV1test000002", 102L, 80, nowMs = 300_000L))
+        assertNull(cache.take("BV1test000002", 102L, 80, nowMs = 300_000L))
+        // LRU eviction capped at 8
+        for (i in 1..10) {
+            cache.put("BV1lru00000$i", 200L + i, 80, dummy(80), nowMs = 5_000L + i)
+        }
+        assertEquals(8, cache.size())
+        assertNull(cache.take("BV1lru000001", 201L, 80, nowMs = 6_000L))
+        assertNotNull(cache.take("BV1lru0000010", 210L, 80, nowMs = 6_000L))
+        cache.clear()
+    }
 }

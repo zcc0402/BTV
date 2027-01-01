@@ -700,8 +700,8 @@ class PlayerActivity : AppCompatActivity() {
             .setBufferDurationsMs(
                 15_000,   // minBufferMs
                 45_000,   // maxBufferMs
-                1_500,    // bufferForPlaybackMs
-                3_000     // bufferForPlaybackAfterRebufferMs
+                750,      // bufferForPlaybackMs (faster first-frame startup & episode switching)
+                2_000     // bufferForPlaybackAfterRebufferMs
             )
             .build()
         val audioAttrs = AudioAttributes.Builder()
@@ -2255,8 +2255,11 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     internal fun takePrefetchedStream(key: String): PlayStreamInfo? {
-        val entry = prefetchedStreams.remove(key) ?: return null
-        return if (System.currentTimeMillis() - entry.first <= 240_000L) entry.second else null
+        val entry = prefetchedStreams.remove(key)
+        if (entry != null && System.currentTimeMillis() - entry.first <= 240_000L) {
+            return entry.second
+        }
+        return com.bililitetv.util.StreamPrefetchCache.takeByKey(key)
     }
 
     private fun scheduleNextStreamPrefetch() {

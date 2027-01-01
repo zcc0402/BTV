@@ -84,6 +84,7 @@ class MainActivity : AppCompatActivity() {
     private var loadJob: Job? = null
     private var loadSeq: Long = 0L
     private var prefetchJob: Job? = null
+    private var focusStreamPrefetchJob: Job? = null
     private var silentRefreshJob: Job? = null
     private var tvChannelLaunchJob: Job? = null
     private var pendingTopTabRunnable: Runnable? = null
@@ -231,6 +232,27 @@ class MainActivity : AppCompatActivity() {
         loggedColdStartPerf = true
         val elapsed = SystemClock.elapsedRealtime() - coldStartAtMs
         Log.i("BTV_PERF", "cold_start_first_feed_ms=$elapsed source=$source items=$count")
+    }
+
+    private fun scheduleFocusStreamPrefetch(item: VideoItem) {
+        focusStreamPrefetchJob?.cancel()
+        if (item.roomId > 0L || item.seasonId > 0L) return
+        if (!item.bvid.startsWith("BV", ignoreCase = true) || item.cid <= 0L) return
+        val qn = authStorage.preferredQn
+        if (com.bililitetv.util.StreamPrefetchCache.containsFresh(item.bvid, item.cid, qn)) return
+        focusStreamPrefetchJob = lifecycleScope.launch {
+            kotlinx.coroutines.delay(450L)
+            if (isFinishing || isDestroyed) return@launch
+            if (com.bililitetv.util.StreamPrefetchCache.containsFresh(item.bvid, item.cid, qn)) return@launch
+            runCatching {
+                val info = biliApi.fetchPlayStream(item.bvid, item.cid, qn)
+                if (!isFinishing && !isDestroyed) {
+                    com.bililitetv.util.StreamPrefetchCache.put(item.bvid, item.cid, qn, info)
+                }
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+            }
+        }
     }
 
     private fun prefetchCovers(items: List<VideoItem>, limit: Int = PREFETCH_COVER_LIMIT) {
@@ -473,6 +495,7 @@ class MainActivity : AppCompatActivity() {
                     tabCache[currentTabCacheKey()]?.lastFocusedPos = idx
                     if (currentSection == Section.RECOMMEND) recommendLastFocusedPos = idx
                 }
+                scheduleFocusStreamPrefetch(item)
             },
             onRequestHoverPreview = { item, onReady ->
                 if (authStorage.hoverPreviewEnabled) {
