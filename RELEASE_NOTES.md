@@ -1,3 +1,11 @@
+## v5.114.0 (2027-01-01)
+- **播放器内推荐/选集/UP投稿架焦点悬停秒播与防掉帧优化**（`MiniRelatedAdapter`、`PlayerActivity`）：
+  - 为播放器底部推荐架（`相关推荐 / 选集 / UP更多投稿`）补齐 2 行前瞻小封面预取（`320×180`、RGB_565、去重上限 128）与 450ms 焦点悬停播放流预热（直入 `StreamPrefetchCache` 并触发 CDN HTTP/2 温连接预建连，兼容分 P/番剧 `epId`），播放中按下方推荐架切视频同样享受秒播体验。
+  - `MiniRelatedAdapter` 新增 `boundCoverUrl` 去重、稳定监听复用及跨 Tab 不相交快路径（`isDisjointSwap`），切换「相关推荐 ↔ 选集 ↔ UP投稿」跳过主线程 O(N²) `DiffUtil` 重算，减少 4K 播放叠加浮层时的掉帧抖动。
+- **评论区滚动流畅度与内存减负**（`CommentAdapter`）：
+  - 复用静态 `OVAL_OUTLINE_PROVIDER` 与头像焦点监听，新增 `boundAvatarUrl` / `boundThumbUrl` 去重跳过重复图片绑定，并将评论缩略图改为 `crossfade(false)` + `allowRgb565(true)`（内存减半、消除快速方向键滚屏时的跨帧混合掉帧）。
+- **单元测试补充**：新增 `MiniRelatedAdapter.isDisjointSwap` 跨 Tab 快路径判定单元测试。
+
 ## v5.113.0 (2027-01-01)
 - **直播跨页焦点悬停秒播（共享 `LiveStreamPrefetchCache`）**（`LiveStreamPrefetchCache`、`BiliApp`、`MainActivity`、`SearchActivity`、`LivePlayerActivity`）：
   - 新增进程级共享直播流预热缓存（8 条 LRU、90 秒 TTL，按 `roomId:qn` 隔离），缓存落盘同时自动触发目标 CDN 节点 1-byte HTTP/2 温连接预建连（携带 `LIVE_REFERER`）。

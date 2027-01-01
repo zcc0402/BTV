@@ -1017,4 +1017,14 @@ class BtvCoreUnitTest {
             cache.clear()
         }
     }
+
+    @Test
+    fun miniRelatedAdapter_disjointSwapFastPathDetection() {
+        assertTrue(com.bililitetv.ui.MiniRelatedAdapter.isDisjointSwap(emptyList(), listOf("BV1a:1")))
+        assertTrue(com.bililitetv.ui.MiniRelatedAdapter.isDisjointSwap(listOf("BV1a:1"), emptyList()))
+        // Switching tabs (Related -> Episodes -> UP Videos) has zero overlap -> skip O(N^2) DiffUtil
+        assertTrue(com.bililitetv.ui.MiniRelatedAdapter.isDisjointSwap(listOf("BV1a:1", "BV1b:2"), listOf("BV1c:3", "BV1d:4")))
+        // Refreshing / updating same tab with shared item -> run DiffUtil
+        assertFalse(com.bililitetv.ui.MiniRelatedAdapter.isDisjointSwap(listOf("BV1a:1", "BV1b:2"), listOf("BV1b:2", "BV1c:3")))
+    }
 }

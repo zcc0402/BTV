@@ -31,6 +31,11 @@ class CommentAdapter(
         private val VIP_CYAN = Color.parseColor("#FF22D3EE")
         private val NORMAL_AUTHOR = Color.parseColor("#FFF5F5F7")
         private val MUTED_META = Color.parseColor("#FF9CA3AF")
+        private val OVAL_OUTLINE_PROVIDER = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setOval(0, 0, view.width, view.height)
+            }
+        }
     }
 
     private val items = mutableListOf<CommentItem>()
@@ -71,37 +76,9 @@ class CommentAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CommentHolder {
         val binding = ItemCommentBinding.inflate(LayoutInflater.from(parent.context), parent, false)
-        binding.ivCommentAvatar.outlineProvider = object : ViewOutlineProvider() {
-            override fun getOutline(view: View, outline: Outline) {
-                outline.setOval(0, 0, view.width, view.height)
-            }
-        }
+        binding.ivCommentAvatar.outlineProvider = OVAL_OUTLINE_PROVIDER
         binding.ivCommentAvatar.clipToOutline = true
-        return CommentHolder(binding)
-    }
-
-    override fun onBindViewHolder(holder: CommentHolder, position: Int) {
-        val item = items[position]
-        val initial = item.author.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "U"
-        holder.binding.tvCommentAvatarInitial.text = initial
-        if (item.avatar.isNotBlank()) {
-            holder.binding.ivCommentAvatar.visibility = View.VISIBLE
-            holder.binding.ivCommentAvatar.load(ImageUrlOptimizer.forAvatar(item.avatar)) {
-                size(120, 120)
-                crossfade(false)
-                allowRgb565(true)
-            }
-        } else {
-            holder.binding.ivCommentAvatar.dispose()
-            holder.binding.ivCommentAvatar.setImageDrawable(null)
-            holder.binding.ivCommentAvatar.visibility = View.GONE
-        }
-
-        val avatarFocused = holder.binding.layoutCommentAvatar.hasFocus()
-        holder.binding.layoutCommentAvatar.animate().cancel()
-        holder.binding.layoutCommentAvatar.scaleX = if (avatarFocused) 1.16f else 1f
-        holder.binding.layoutCommentAvatar.scaleY = if (avatarFocused) 1.16f else 1f
-        holder.binding.layoutCommentAvatar.setOnFocusChangeListener { v, hasFocus ->
+        binding.layoutCommentAvatar.setOnFocusChangeListener { v, hasFocus ->
             v.animate().cancel()
             v.animate()
                 .scaleX(if (hasFocus) 1.16f else 1f)
@@ -110,6 +87,36 @@ class CommentAdapter(
                 .setInterpolator(if (hasFocus) AVATAR_FOCUS_INTERP else AVATAR_BLUR_INTERP)
                 .start()
         }
+        return CommentHolder(binding)
+    }
+
+    override fun onBindViewHolder(holder: CommentHolder, position: Int) {
+        val item = items[position]
+        val initial = item.author.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "U"
+        holder.binding.tvCommentAvatarInitial.text = initial
+        val avatarUrl = if (item.avatar.isNotBlank()) ImageUrlOptimizer.forAvatar(item.avatar) else ""
+        if (avatarUrl != holder.boundAvatarUrl) {
+            holder.boundAvatarUrl = avatarUrl
+            if (avatarUrl.isNotBlank()) {
+                holder.binding.ivCommentAvatar.visibility = View.VISIBLE
+                holder.binding.ivCommentAvatar.load(avatarUrl) {
+                    size(120, 120)
+                    crossfade(false)
+                    allowRgb565(true)
+                }
+            } else {
+                holder.binding.ivCommentAvatar.dispose()
+                holder.binding.ivCommentAvatar.setImageDrawable(null)
+                holder.binding.ivCommentAvatar.visibility = View.GONE
+            }
+        } else {
+            holder.binding.ivCommentAvatar.visibility = if (avatarUrl.isNotBlank()) View.VISIBLE else View.GONE
+        }
+
+        val avatarFocused = holder.binding.layoutCommentAvatar.hasFocus()
+        holder.binding.layoutCommentAvatar.animate().cancel()
+        holder.binding.layoutCommentAvatar.scaleX = if (avatarFocused) 1.16f else 1f
+        holder.binding.layoutCommentAvatar.scaleY = if (avatarFocused) 1.16f else 1f
         holder.binding.layoutCommentAvatar.setOnClickListener { onAvatarClick(item) }
 
         val topPrefix = if (item.isTop) "[置顶] " else ""
@@ -158,10 +165,15 @@ class CommentAdapter(
         if (item.images.isNotEmpty()) {
             val first = item.images.first()
             val isLong = first.width > 0 && first.height > first.width * 3.5
+            val thumbUrl = ImageUrlOptimizer.forCommentThumb(first.url)
             holder.binding.layoutCommentImages.visibility = View.VISIBLE
-            holder.binding.ivCommentThumb.load(ImageUrlOptimizer.forCommentThumb(first.url)) {
-                size(360, 360)
-                crossfade(true)
+            if (thumbUrl != holder.boundThumbUrl) {
+                holder.boundThumbUrl = thumbUrl
+                holder.binding.ivCommentThumb.load(thumbUrl) {
+                    size(360, 360)
+                    crossfade(false)
+                    allowRgb565(true)
+                }
             }
             val badgeText = when {
                 item.images.size > 1 -> "${item.images.size}图"
@@ -176,8 +188,11 @@ class CommentAdapter(
             }
             holder.binding.layoutCommentImages.setOnClickListener { onImageClick(item) }
         } else {
-            holder.binding.ivCommentThumb.dispose()
-            holder.binding.ivCommentThumb.setImageDrawable(null)
+            if (holder.boundThumbUrl.isNotEmpty()) {
+                holder.boundThumbUrl = ""
+                holder.binding.ivCommentThumb.dispose()
+                holder.binding.ivCommentThumb.setImageDrawable(null)
+            }
             holder.binding.layoutCommentImages.visibility = View.GONE
             holder.binding.layoutCommentImages.setOnClickListener(null)
         }
@@ -242,5 +257,8 @@ class CommentAdapter(
 
     override fun getItemCount(): Int = items.size
 
-    class CommentHolder(val binding: ItemCommentBinding) : RecyclerView.ViewHolder(binding.root)
+    class CommentHolder(val binding: ItemCommentBinding) : RecyclerView.ViewHolder(binding.root) {
+        var boundAvatarUrl: String = ""
+        var boundThumbUrl: String = ""
+    }
 }

@@ -13,14 +13,28 @@ import com.bililitetv.util.ImageUrlOptimizer
 
 class MiniRelatedAdapter(
     private val onClick: (VideoItem) -> Unit,
-    private val onNearEnd: (() -> Unit)? = null
+    private val onNearEnd: (() -> Unit)? = null,
+    private val onItemFocusedAt: ((VideoItem, Int) -> Unit)? = null
 ) : RecyclerView.Adapter<MiniRelatedAdapter.MiniHolder>() {
+
+    companion object {
+        const val MINI_COVER_WIDTH = 320
+        const val MINI_COVER_HEIGHT = 180
+
+        internal fun isDisjointSwap(oldKeys: List<String>, newKeys: List<String>): Boolean {
+            if (oldKeys.isEmpty() || newKeys.isEmpty()) return true
+            val oldSet = oldKeys.toHashSet()
+            return newKeys.none { it in oldSet }
+        }
+    }
 
     private val items = mutableListOf<VideoItem>()
 
     init {
         setHasStableIds(true)
     }
+
+    fun currentItems(): List<VideoItem> = items.toList()
 
     override fun getItemId(position: Int): Long {
         val it = items.getOrNull(position) ?: return position.toLong()
@@ -29,6 +43,14 @@ class MiniRelatedAdapter(
 
     fun submit(list: List<VideoItem>) {
         val oldList = items.toList()
+        val oldKeys = oldList.map { "${it.bvid}:${it.cid}" }
+        val newKeys = list.map { "${it.bvid}:${it.cid}" }
+        if (isDisjointSwap(oldKeys, newKeys)) {
+            items.clear()
+            items.addAll(list)
+            notifyDataSetChanged()
+            return
+        }
         val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
             override fun getOldListSize(): Int = oldList.size
             override fun getNewListSize(): Int = list.size
@@ -77,32 +99,52 @@ class MiniRelatedAdapter(
         private val binding: ItemPlayerRelatedBinding
     ) : RecyclerView.ViewHolder(binding.root) {
 
+        private var boundItem: VideoItem? = null
+        private var boundCoverUrl: String = ""
+
+        init {
+            binding.root.setOnClickListener {
+                boundItem?.let(onClick)
+            }
+            binding.root.setOnFocusChangeListener { v, hasFocus ->
+                v.animate().cancel()
+                val s = if (hasFocus) 1.04f else 1.0f
+                v.animate().scaleX(s).scaleY(s).setDuration(100L).start()
+                if (hasFocus) {
+                    val pos = bindingAdapterPosition
+                    val item = boundItem
+                    if (pos != RecyclerView.NO_POSITION && item != null) {
+                        onItemFocusedAt?.invoke(item, pos)
+                    }
+                }
+            }
+        }
+
         fun bind(item: VideoItem) {
+            boundItem = item
             binding.tvMiniTitle.text = item.title
             binding.tvMiniSub.text = item.author.ifBlank { "哔哩哔哩" }
             val badge = if (item.durationSec > 0) formatDuration(item.durationSec) else ""
             binding.tvMiniBadge.text = badge
             binding.tvMiniBadge.visibility = if (badge.isNotEmpty()) View.VISIBLE else View.GONE
-            if (item.coverUrl.isNotBlank()) {
-                binding.ivMiniCover.load(ImageUrlOptimizer.forMiniCover(item.coverUrl)) {
-                    size(320, 180)
-                    crossfade(false)
-                    allowRgb565(true)
+            val coverUrl = if (item.coverUrl.isNotBlank()) ImageUrlOptimizer.forMiniCover(item.coverUrl) else ""
+            if (coverUrl != boundCoverUrl) {
+                boundCoverUrl = coverUrl
+                if (coverUrl.isNotBlank()) {
+                    binding.ivMiniCover.load(coverUrl) {
+                        size(MINI_COVER_WIDTH, MINI_COVER_HEIGHT)
+                        crossfade(false)
+                        allowRgb565(true)
+                    }
+                } else {
+                    binding.ivMiniCover.dispose()
+                    binding.ivMiniCover.setImageDrawable(null)
                 }
-            } else {
-                binding.ivMiniCover.dispose()
-                binding.ivMiniCover.setImageDrawable(null)
             }
             binding.root.animate().cancel()
             val initScale = if (binding.root.hasFocus()) 1.04f else 1.0f
             binding.root.scaleX = initScale
             binding.root.scaleY = initScale
-            binding.root.setOnClickListener { onClick(item) }
-            binding.root.setOnFocusChangeListener { v, hasFocus ->
-                v.animate().cancel()
-                val s = if (hasFocus) 1.04f else 1.0f
-                v.animate().scaleX(s).scaleY(s).setDuration(100L).start()
-            }
         }
     }
 

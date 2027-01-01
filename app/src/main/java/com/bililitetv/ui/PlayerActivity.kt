@@ -11,6 +11,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import coil.imageLoader
 import coil.load
 import androidx.annotation.OptIn
 import androidx.activity.OnBackPressedCallback
@@ -119,6 +120,8 @@ class PlayerActivity : AppCompatActivity() {
     internal var audioFadeJob: Job? = null
     internal var resumeRestartExpireAt: Long = 0L
     internal var prefetchNextJob: Job? = null
+    internal var shelfFocusPrefetchJob: Job? = null
+    private val prefetchedShelfCovers = LinkedHashSet<String>()
     internal val prefetchedStreams = LinkedHashMap<String, Pair<Long, PlayStreamInfo>>()
     private val playerRelatedSeenBvids = LinkedHashSet<String>()
     private var isLoadingMorePlayerRelated = false
@@ -333,9 +336,17 @@ class PlayerActivity : AppCompatActivity() {
                         loadMorePlayerRelatedVideos()
                     }
                 }
+            },
+            onItemFocusedAt = { item, pos ->
+                prefetchShelfCoversAhead(pos)
+                scheduleShelfFocusStreamPrefetch(item)
             }
         )
-        binding.rvPlayerRelated.layoutManager = GridLayoutManager(this, 4)
+        binding.rvPlayerRelated.layoutManager = GridLayoutManager(this, 4).apply {
+            initialPrefetchItemCount = 8
+        }
+        binding.rvPlayerRelated.setHasFixedSize(true)
+        binding.rvPlayerRelated.setItemViewCacheSize(12)
         binding.rvPlayerRelated.adapter = miniRelatedAdapter
         (binding.rvPlayerRelated.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
         val switchShelfTab: (Int) -> Unit = { mode ->
@@ -2375,6 +2386,62 @@ class PlayerActivity : AppCompatActivity() {
             return entry.second
         }
         return com.bililitetv.util.StreamPrefetchCache.takeByKey(key)
+    }
+
+    private fun prefetchShelfCoversAhead(focusedPos: Int) {
+        if (isFinishing || isDestroyed || focusedPos < 0) return
+        val items = miniRelatedAdapter.currentItems()
+        if (items.isEmpty()) return
+        val span = (binding.rvPlayerRelated.layoutManager as? GridLayoutManager)?.spanCount ?: 4
+        val start = focusedPos + 1
+        val end = (start + span * 2).coerceAtMost(items.size)
+        val loader = applicationContext.imageLoader
+        for (i in start until end) {
+            val cover = com.bililitetv.util.ImageUrlOptimizer.forMiniCover(items[i].coverUrl)
+            if (cover.isBlank() || !prefetchedShelfCovers.add(cover)) continue
+            if (prefetchedShelfCovers.size > 128) {
+                val iter = prefetchedShelfCovers.iterator()
+                repeat(32) { if (iter.hasNext()) { iter.next(); iter.remove() } }
+            }
+            loader.enqueue(
+                coil.request.ImageRequest.Builder(applicationContext)
+                    .data(cover)
+                    .size(MiniRelatedAdapter.MINI_COVER_WIDTH, MiniRelatedAdapter.MINI_COVER_HEIGHT)
+                    .allowRgb565(true)
+                    .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+                    .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+                    .build()
+            )
+        }
+    }
+
+    private fun scheduleShelfFocusStreamPrefetch(item: VideoItem) {
+        shelfFocusPrefetchJob?.cancel()
+        if (item.roomId > 0L || item.seasonId > 0L) return
+        val targetBvid = item.bvid.takeIf { it.startsWith("BV", ignoreCase = true) } ?: bvid
+        if (!targetBvid.startsWith("BV", ignoreCase = true)) return
+        val qn = currentQn
+        val epId = if (shelfTabMode == 1 && item.cid > 0L) {
+            val idx = cids.indexOf(item.cid)
+            if (idx >= 0) epIds.getOrNull(idx) ?: 0L else 0L
+        } else 0L
+        if (item.cid > 0L && com.bililitetv.util.StreamPrefetchCache.containsFresh(targetBvid, item.cid, qn)) return
+        if (item.cid <= 0L && com.bililitetv.util.StreamPrefetchCache.containsFreshForBvid(targetBvid, qn)) return
+        shelfFocusPrefetchJob = lifecycleScope.launch {
+            delay(450L)
+            if (isFinishing || isDestroyed || binding.layoutRelatedShelf.visibility != View.VISIBLE) return@launch
+            runCatching {
+                val resolvedCid = if (item.cid > 0L) item.cid else biliApi.fetchVideoDetail(targetBvid).cid
+                if (resolvedCid <= 0L || isFinishing || isDestroyed) return@runCatching
+                if (com.bililitetv.util.StreamPrefetchCache.containsFresh(targetBvid, resolvedCid, qn)) return@runCatching
+                val info = biliApi.fetchPlayStream(targetBvid, resolvedCid, qn, epId = epId)
+                if (!isFinishing && !isDestroyed) {
+                    com.bililitetv.util.StreamPrefetchCache.put(targetBvid, resolvedCid, qn, info)
+                }
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+            }
+        }
     }
 
     private fun scheduleNextStreamPrefetch(delayMs: Long = 0L) {
