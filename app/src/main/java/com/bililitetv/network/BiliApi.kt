@@ -31,6 +31,8 @@ import com.bililitetv.model.LiveStreamInfo
 import com.bililitetv.model.PlayerMeta
 import com.bililitetv.model.VideoChapter
 import com.bililitetv.model.SubtitleTrack
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 
 /**
  * Thin facade composing focused Bilibili domain APIs (Auth, Feed, Video, Live, Social).
@@ -95,10 +97,10 @@ class BiliApi(
     suspend fun fetchVideoTags(bvid: String): List<String> = video.fetchVideoTags(bvid)
     suspend fun fetchRelatedVideos(bvid: String): List<VideoItem> = video.fetchRelatedVideos(bvid)
     suspend fun likeVideo(aid: Long, like: Boolean = true): Boolean = video.likeVideo(aid, like)
-    suspend fun fetchVideoInteractState(aid: Long, upMid: Long): VideoInteractState = kotlinx.coroutines.coroutineScope {
+    suspend fun fetchVideoInteractState(aid: Long, upMid: Long): VideoInteractState = coroutineScope {
         val t0 = System.currentTimeMillis()
-        val baseDef = kotlinx.coroutines.async { video.fetchVideoInteractState(aid, upMid) }
-        val toViewDef = kotlinx.coroutines.async {
+        val baseDef = async { video.fetchVideoInteractState(aid, upMid) }
+        val toViewDef = async {
             runCatching { feed.isInToView(aid) }
                 .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                 .getOrDefault(false)
