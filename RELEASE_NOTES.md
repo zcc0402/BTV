@@ -1,3 +1,11 @@
+## v5.123.0 (versionCode 172)
+
+- **冷启动并发预加载优化（`BiliApp` / `MainActivity`）**：
+  - 在 `BiliApp.onCreate()` 阶段将首页磁盘快照读取（`HomeFeedDiskCache.load`）与 Coil `ImageLoader` / 磁盘缓存初始化提前至后台 IO 线程并发执行，与 `MainActivity` 布局加载重叠，消除首屏主线程同步磁盘 I/O 阻塞；
+  - 首页封面预取上限由 12 张扩展至 16 张，冷启动与切换标签时提前覆盖首屏下方 1 行卡片，减少滚屏露白。
+- **长视频弹幕跨 6 分钟分段无缝预加载（`PlayerActivity`）**：
+  - 新增 `danmakuLookaheadSegment()`，在每个 6 分钟弹幕分段结束前 30 秒自动预拉下一分段 Protobuf 弹幕，消除长视频播放到 06:00 / 12:00 / 18:00 等分界点时短暂无弹幕的空窗期。
+
 ## v5.122.0 (versionCode 171)
 
 - **直播断流一键恢复与备用线路预热（`LivePlayerActivity`）**：
