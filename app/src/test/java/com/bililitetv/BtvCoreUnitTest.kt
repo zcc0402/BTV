@@ -937,4 +937,39 @@ class BtvCoreUnitTest {
         assertFalse(com.bililitetv.network.WbiSigner.isWbiRetryableCode(0))
         assertFalse(com.bililitetv.network.WbiSigner.isWbiRetryableCode(-101))
     }
+
+    @Test
+    fun biliLiveApi_ranksOfficialCdnOverPcdnAndInterleavesProtocols() {
+        val raw = listOf(
+            "https://xy123x45x67x89xy.mcdn.bilivideo.cn:8082/live-bvc/1.flv",
+            "https://d1--cn-gotcha04.bilivideo.com/live-bvc/1.flv",
+            "https://d1--cn-gotcha05.bilivideo.com/live-bvc/2.flv",
+            "https://d1--cn-gotcha04.bilivideo.com/live-bvc/1.m3u8?expires=1",
+            "https://d1--cn-gotcha05.bilivideo.com/live-bvc/2.m3u8?expires=1",
+            "https://abc.szbdyd.com/live-bvc/pcdn.m3u8",
+            "https://d1--cn-gotcha04.bilivideo.com/live-bvc/1.m3u8?expires=1" // duplicate
+        )
+        assertTrue(com.bililitetv.network.BiliLiveApi.isLivePcdnUrl(raw[0]))
+        assertTrue(com.bililitetv.network.BiliLiveApi.isLivePcdnUrl(raw[5]))
+        assertFalse(com.bililitetv.network.BiliLiveApi.isLivePcdnUrl(raw[1]))
+        assertFalse(com.bililitetv.network.BiliLiveApi.isLivePcdnUrl(raw[3]))
+
+        val ranked = com.bililitetv.network.BiliLiveApi.rankLiveStreamUrls(raw, maxCount = 8)
+        assertEquals(6, ranked.size)
+        // Official CDN nodes strictly precede PCDN nodes, with HLS & FLV interleaved for cross-protocol failover
+        assertEquals("https://d1--cn-gotcha04.bilivideo.com/live-bvc/1.m3u8?expires=1", ranked[0])
+        assertEquals("https://d1--cn-gotcha04.bilivideo.com/live-bvc/1.flv", ranked[1])
+        assertEquals("https://d1--cn-gotcha05.bilivideo.com/live-bvc/2.m3u8?expires=1", ranked[2])
+        assertEquals("https://d1--cn-gotcha05.bilivideo.com/live-bvc/2.flv", ranked[3])
+        // PCDN lines kept strictly as last-resort fallbacks
+        assertTrue(com.bililitetv.network.BiliLiveApi.isLivePcdnUrl(ranked[4]))
+        assertTrue(com.bililitetv.network.BiliLiveApi.isLivePcdnUrl(ranked[5]))
+
+        // Adjacent live channel prefetch covers both next (+1) and previous (-1) without duplicates
+        assertEquals(emptyList<Int>(), com.bililitetv.ui.LivePlayerActivity.adjacentRoomIndices(0, 1))
+        assertEquals(listOf(1), com.bililitetv.ui.LivePlayerActivity.adjacentRoomIndices(0, 2))
+        assertEquals(listOf(1, 4), com.bililitetv.ui.LivePlayerActivity.adjacentRoomIndices(0, 5))
+        assertEquals(listOf(0, 3), com.bililitetv.ui.LivePlayerActivity.adjacentRoomIndices(4, 5))
+        assertEquals(6_000L, com.bililitetv.ui.LivePlayerActivity.LIVE_BUFFERING_WATCHDOG_MS)
+    }
 }

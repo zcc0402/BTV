@@ -56,8 +56,18 @@ class LivePlayerActivity : AppCompatActivity() {
             return availableQns[nextIdx]
         }
 
+        internal const val LIVE_BUFFERING_WATCHDOG_MS = 6_000L
+
         internal fun shouldReloadOnOkKey(isRoomOffline: Boolean, hasStreamUrls: Boolean): Boolean =
             isRoomOffline || !hasStreamUrls
+
+        internal fun adjacentRoomIndices(currentIndex: Int, queueSize: Int): List<Int> {
+            if (queueSize <= 1) return emptyList()
+            val cur = currentIndex.mod(queueSize)
+            val next = (cur + 1) % queueSize
+            val prev = (cur - 1).mod(queueSize)
+            return listOf(next, prev).distinct().filter { it != cur }
+        }
     }
 
     private lateinit var binding: ActivityLivePlayerBinding
@@ -81,6 +91,8 @@ class LivePlayerActivity : AppCompatActivity() {
     private var isRoomOffline = false
     private var liveLoadJob: Job? = null
     private var liveLoadSeq: Long = 0L
+    private var liveLoadStartedAtMs: Long = 0L
+    private var loggedLiveReadyForSeq: Long = -1L
     private var livePrefetchJob: Job? = null
     private val prefetchedLiveStreams = LinkedHashMap<String, Pair<Long, com.bililitetv.model.LiveStreamInfo>>()
     private var cloudFilters: List<String> = emptyList()
@@ -150,6 +162,11 @@ class LivePlayerActivity : AppCompatActivity() {
                     cancelLiveBufferingWatchdog()
                     binding.pbLiveLoading.visibility = View.GONE
                     if (playbackState == Player.STATE_READY) {
+                        if (liveLoadStartedAtMs > 0L && loggedLiveReadyForSeq != liveLoadSeq) {
+                            loggedLiveReadyForSeq = liveLoadSeq
+                            val readyMs = (SystemClock.elapsedRealtime() - liveLoadStartedAtMs).coerceAtLeast(0L)
+                            Log.i("BTV_PERF", "live_ready_ms=$readyMs roomId=$roomId qn=$currentLiveQn line=${activeLineIndex + 1}")
+                        }
                         scheduleHideHud()
                         scheduleNextLiveRoomPrefetch()
                     }
@@ -266,7 +283,7 @@ class LivePlayerActivity : AppCompatActivity() {
 
     private fun scheduleLiveBufferingWatchdog() {
         binding.root.removeCallbacks(liveBufferingWatchdogRunnable)
-        binding.root.postDelayed(liveBufferingWatchdogRunnable, 10_000L)
+        binding.root.postDelayed(liveBufferingWatchdogRunnable, LIVE_BUFFERING_WATCHDOG_MS)
     }
 
     private fun cancelLiveBufferingWatchdog() {
@@ -337,31 +354,35 @@ class LivePlayerActivity : AppCompatActivity() {
     }
 
     private fun scheduleNextLiveRoomPrefetch() {
-        if (roomQueueIds.size <= 1) return
-        val nextIdx = (roomQueueIndex + 1) % roomQueueIds.size
-        val nextRoomId = roomQueueIds.getOrNull(nextIdx) ?: return
-        if (nextRoomId <= 0L || nextRoomId == roomId) return
+        val adjIndices = adjacentRoomIndices(roomQueueIndex, roomQueueIds.size)
+        if (adjIndices.isEmpty()) return
         val qn = currentLiveQn
-        val key = "$nextRoomId:$qn"
-        val existing = prefetchedLiveStreams[key]
-        if (existing != null && System.currentTimeMillis() - existing.first <= 90_000L) return
+        val targetRoomIds = adjIndices.mapNotNull { idx ->
+            roomQueueIds.getOrNull(idx)?.takeIf { it > 0L && it != roomId }
+        }.distinct()
+        if (targetRoomIds.isEmpty()) return
 
         livePrefetchJob?.cancel()
         livePrefetchJob = lifecycleScope.launch {
-            delay(3_000L)
-            if (isFinishing || isDestroyed) return@launch
-            runCatching {
-                val info = biliApi.fetchLiveStreamInfo(nextRoomId, qn)
-                if (!isFinishing && !isDestroyed && info.liveStatus != 0) {
-                    if (prefetchedLiveStreams.size >= 4) {
-                        val oldest = prefetchedLiveStreams.keys.firstOrNull()
-                        if (oldest != null) prefetchedLiveStreams.remove(oldest)
+            delay(2_500L)
+            for (targetRoomId in targetRoomIds) {
+                if (isFinishing || isDestroyed) return@launch
+                val key = "$targetRoomId:$qn"
+                val existing = prefetchedLiveStreams[key]
+                if (existing != null && System.currentTimeMillis() - existing.first <= 90_000L) continue
+                runCatching {
+                    val info = biliApi.fetchLiveStreamInfo(targetRoomId, qn)
+                    if (!isFinishing && !isDestroyed && info.liveStatus != 0) {
+                        if (prefetchedLiveStreams.size >= 6) {
+                            val oldest = prefetchedLiveStreams.keys.firstOrNull()
+                            if (oldest != null) prefetchedLiveStreams.remove(oldest)
+                        }
+                        prefetchedLiveStreams[key] = System.currentTimeMillis() to info
+                        info.urls.firstOrNull()?.let { BiliApp.httpClient.prewarmMediaConnection(it, BiliHttpClient.LIVE_REFERER) }
                     }
-                    prefetchedLiveStreams[key] = System.currentTimeMillis() to info
-                    info.urls.firstOrNull()?.let { BiliApp.httpClient.prewarmMediaConnection(it, BiliHttpClient.LIVE_REFERER) }
+                }.onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
                 }
-            }.onFailure { err ->
-                if (err is kotlinx.coroutines.CancellationException) throw err
             }
         }
     }
@@ -372,6 +393,7 @@ class LivePlayerActivity : AppCompatActivity() {
         val targetRoomId = roomId
         val myLiveSeq = ++liveLoadSeq
         val startedAtMs = SystemClock.elapsedRealtime()
+        liveLoadStartedAtMs = startedAtMs
         binding.pbLiveLoading.visibility = View.VISIBLE
         liveLoadJob = lifecycleScope.launch {
             var usedPrefetch = false

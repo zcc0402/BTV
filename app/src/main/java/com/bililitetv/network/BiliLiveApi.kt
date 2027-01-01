@@ -37,6 +37,44 @@ class BiliLiveApi(private val core: BiliApiCore) {
             LiveAreaTab(parentAreaId = 13, name = "赛事")
         )
 
+        private val LIVE_PCDN_REGEX = Regex("""//xy\d+x\d+""")
+
+        fun isLivePcdnUrl(url: String): Boolean {
+            val low = url.lowercase()
+            return low.contains(".mcdn.bilivideo.cn") ||
+                low.contains(".szbdyd.com") ||
+                low.contains("mcdn.bilivideo") ||
+                low.contains("pcdn") ||
+                LIVE_PCDN_REGEX.containsMatchIn(low)
+        }
+
+        /**
+         * Prioritize official CDN nodes over PCDN nodes and interleave HLS/FLV protocols
+         * so automatic stall failover immediately gets cross-protocol diversity.
+         */
+        fun rankLiveStreamUrls(rawUrls: List<String>, maxCount: Int = 8): List<String> {
+            val dedup = rawUrls.asSequence()
+                .map { it.trim() }
+                .filter { it.startsWith("http") }
+                .distinct()
+                .toList()
+            if (dedup.isEmpty()) return emptyList()
+
+            val official = dedup.filterNot(::isLivePcdnUrl)
+            val pcdn = dedup.filter(::isLivePcdnUrl)
+            val officialHls = official.filter { it.contains(".m3u8", ignoreCase = true) }
+            val officialOther = official.filterNot { it.contains(".m3u8", ignoreCase = true) }
+
+            val ranked = ArrayList<String>(dedup.size)
+            val maxOfficial = maxOf(officialHls.size, officialOther.size)
+            for (i in 0 until maxOfficial) {
+                if (i < officialHls.size) ranked.add(officialHls[i])
+                if (i < officialOther.size) ranked.add(officialOther[i])
+            }
+            ranked.addAll(pcdn)
+            return ranked.take(maxCount.coerceAtLeast(1))
+        }
+
         fun pickLowerLiveQn(currentQn: Int, availableQns: List<Int>): Int? {
             val lower = availableQns.filter { it in 1 until currentQn }.maxOrNull()
             if (lower != null) return lower
@@ -345,108 +383,117 @@ class BiliLiveApi(private val core: BiliApiCore) {
         }.onFailure { if (it is CancellationException) throw it }.getOrNull()
     }
 
+    private data class RoomMetaSnippet(
+        val uid: Long = 0L,
+        val liveStatus: Int = -1,
+        val title: String = "",
+        val uname: String = ""
+    )
+
     suspend fun fetchLiveStreamInfo(roomId: Long, targetQn: Int = 10000): LiveStreamInfo =
         withContext(Dispatchers.IO) {
-            val url = "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo" +
-                "?room_id=$roomId&no_playurl=0&mask=1&qn=$targetQn&platform=web&protocol=0,1&format=0,1,2&codec=0,1,2"
-            var resolvedUrl = ""
-            var actualQn = targetQn
-            var uid = 0L
-            var liveStatus = -1
-            val qns = linkedSetOf<Int>()
-            val collectedLines = linkedSetOf<String>()
-
-            core.httpClient.get(url).use { resp ->
-                if (!resp.isSuccessful) throw IllegalStateException("直播流获取失败 HTTP ${resp.code}")
-                val data = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")
-                    ?: throw IllegalStateException("直播间数据为空")
-                uid = data.optLong("uid")
-                liveStatus = data.optInt("live_status", -1)
-                val playurl = data.optJSONObject("playurl_info")?.optJSONObject("playurl")
-                val qnDesc = playurl?.optJSONArray("g_qn_desc")
-                if (qnDesc != null) {
-                    for (i in 0 until qnDesc.length()) {
-                        val q = qnDesc.optJSONObject(i)?.optInt("qn") ?: 0
-                        if (q > 0) qns.add(q)
-                    }
+            coroutineScope {
+                val roomMetaDef = async {
+                    runCatching {
+                        core.httpClient.get("https://api.live.bilibili.com/xlive/web-room/v1/index/getInfoByRoom?room_id=$roomId").use { r ->
+                            if (!r.isSuccessful) return@use RoomMetaSnippet()
+                            val d = JSONObject(r.body?.string().orEmpty()).optJSONObject("data")
+                            val ri = d?.optJSONObject("room_info")
+                            val ai = d?.optJSONObject("anchor_info")?.optJSONObject("base_info")
+                            RoomMetaSnippet(
+                                uid = ri?.optLong("uid") ?: 0L,
+                                liveStatus = ri?.optInt("live_status", -1) ?: -1,
+                                title = ri?.optString("title").orEmpty(),
+                                uname = ai?.optString("uname").orEmpty()
+                            )
+                        }
+                    }.onFailure { if (it is CancellationException) throw it }.getOrDefault(RoomMetaSnippet())
                 }
-                val allUrls = linkedSetOf<String>()
-                val streams = playurl?.optJSONArray("stream")
-                if (streams != null) {
-                    for (i in 0 until streams.length()) {
-                        val formats = streams.optJSONObject(i)?.optJSONArray("format") ?: continue
-                        for (j in 0 until formats.length()) {
-                            val codecs = formats.optJSONObject(j)?.optJSONArray("codec") ?: continue
-                            for (k in 0 until codecs.length()) {
-                                val c = codecs.optJSONObject(k) ?: continue
-                                val baseUrl = c.optString("base_url")
-                                val accept = c.optJSONArray("accept_qn")
-                                if (accept != null) {
-                                    for (a in 0 until accept.length()) {
-                                        val q = accept.optInt(a)
-                                        if (q > 0) qns.add(q)
+
+                val url = "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo" +
+                    "?room_id=$roomId&no_playurl=0&mask=1&qn=$targetQn&platform=web&protocol=0,1&format=0,1,2&codec=0,1,2"
+                var actualQn = targetQn
+                var uid = 0L
+                var liveStatus = -1
+                val qns = linkedSetOf<Int>()
+                val rawUrls = linkedSetOf<String>()
+
+                core.httpClient.get(url).use { resp ->
+                    if (!resp.isSuccessful) throw IllegalStateException("直播流获取失败 HTTP ${resp.code}")
+                    val data = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data")
+                        ?: throw IllegalStateException("直播间数据为空")
+                    uid = data.optLong("uid")
+                    liveStatus = data.optInt("live_status", -1)
+                    val playurl = data.optJSONObject("playurl_info")?.optJSONObject("playurl")
+                    val qnDesc = playurl?.optJSONArray("g_qn_desc")
+                    if (qnDesc != null) {
+                        for (i in 0 until qnDesc.length()) {
+                            val q = qnDesc.optJSONObject(i)?.optInt("qn") ?: 0
+                            if (q > 0) qns.add(q)
+                        }
+                    }
+                    var foundActualQn = false
+                    val streams = playurl?.optJSONArray("stream")
+                    if (streams != null) {
+                        for (i in 0 until streams.length()) {
+                            val formats = streams.optJSONObject(i)?.optJSONArray("format") ?: continue
+                            for (j in 0 until formats.length()) {
+                                val codecs = formats.optJSONObject(j)?.optJSONArray("codec") ?: continue
+                                for (k in 0 until codecs.length()) {
+                                    val c = codecs.optJSONObject(k) ?: continue
+                                    val baseUrl = c.optString("base_url")
+                                    val accept = c.optJSONArray("accept_qn")
+                                    if (accept != null) {
+                                        for (a in 0 until accept.length()) {
+                                            val q = accept.optInt(a)
+                                            if (q > 0) qns.add(q)
+                                        }
                                     }
-                                }
-                                val infos = c.optJSONArray("url_info") ?: continue
-                                if (baseUrl.isNotBlank() && infos.length() > 0) {
-                                    if (resolvedUrl.isBlank()) {
-                                        actualQn = c.optInt("current_qn", targetQn)
-                                    }
-                                    for (uIdx in 0 until infos.length()) {
-                                        val ui = infos.optJSONObject(uIdx) ?: continue
-                                        val full = "${ui.optString("host")}$baseUrl${ui.optString("extra")}"
-                                        if (full.startsWith("http") && allUrls.size < 6) {
-                                            allUrls.add(full)
-                                            if (resolvedUrl.isBlank()) resolvedUrl = full
+                                    val infos = c.optJSONArray("url_info") ?: continue
+                                    if (baseUrl.isNotBlank() && infos.length() > 0) {
+                                        if (!foundActualQn) {
+                                            actualQn = c.optInt("current_qn", targetQn)
+                                            foundActualQn = true
+                                        }
+                                        for (uIdx in 0 until infos.length()) {
+                                            val ui = infos.optJSONObject(uIdx) ?: continue
+                                            val full = "${ui.optString("host")}$baseUrl${ui.optString("extra")}"
+                                            if (full.startsWith("http")) {
+                                                rawUrls.add(full)
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
-                if (resolvedUrl.isBlank() && (liveStatus == 1 || liveStatus < 0)) {
-                    ensureActive()
-                    val fallback = runCatching { fetchLiveHlsUrl(roomId) }
-                        .onFailure { if (it is CancellationException) throw it }
-                        .getOrNull().orEmpty()
-                    if (fallback.isNotBlank()) {
-                        resolvedUrl = fallback
-                        allUrls.add(fallback)
+                    if (rawUrls.isEmpty() && (liveStatus == 1 || liveStatus < 0)) {
+                        ensureActive()
+                        val fallback = runCatching { fetchLiveHlsUrl(roomId) }
+                            .onFailure { if (it is CancellationException) throw it }
+                            .getOrNull().orEmpty()
+                        if (fallback.isNotBlank()) rawUrls.add(fallback)
                     }
                 }
-                collectedLines.addAll(allUrls)
+
+                val meta = roomMetaDef.await()
+                if (uid <= 0L) uid = meta.uid
+                if (liveStatus < 0) liveStatus = meta.liveStatus
+                val finalUrls = rankLiveStreamUrls(rawUrls.toList(), maxCount = 8)
+                val resolvedUrl = finalUrls.firstOrNull().orEmpty()
+                val resolvedLiveStatus = if (liveStatus >= 0) liveStatus else if (finalUrls.isNotEmpty()) 1 else 0
+
+                LiveStreamInfo(
+                    url = resolvedUrl,
+                    currentQn = actualQn,
+                    availableQns = qns.sortedDescending(),
+                    uid = uid,
+                    uname = meta.uname,
+                    title = meta.title,
+                    urls = finalUrls,
+                    liveStatus = resolvedLiveStatus
+                )
             }
-
-            ensureActive()
-            var title = ""
-            var uname = ""
-            runCatching {
-                core.httpClient.get("https://api.live.bilibili.com/xlive/web-room/v1/index/getInfoByRoom?room_id=$roomId").use { r ->
-                    if (r.isSuccessful) {
-                        val d = JSONObject(r.body?.string().orEmpty()).optJSONObject("data")
-                        val ri = d?.optJSONObject("room_info")
-                        val ai = d?.optJSONObject("anchor_info")?.optJSONObject("base_info")
-                        if (uid <= 0L) uid = ri?.optLong("uid") ?: 0L
-                        if (liveStatus < 0) liveStatus = ri?.optInt("live_status", -1) ?: -1
-                        title = ri?.optString("title").orEmpty()
-                        uname = ai?.optString("uname").orEmpty()
-                    }
-                }
-            }.onFailure { if (it is CancellationException) throw it }
-            val finalUrls = collectedLines.toList().ifEmpty { listOfNotNull(resolvedUrl.takeIf { it.isNotBlank() }) }
-            val resolvedLiveStatus = if (liveStatus >= 0) liveStatus else if (finalUrls.isNotEmpty()) 1 else 0
-
-            LiveStreamInfo(
-                url = resolvedUrl,
-                currentQn = actualQn,
-                availableQns = qns.sortedDescending(),
-                uid = uid,
-                uname = uname,
-                title = title,
-                urls = finalUrls,
-                liveStatus = resolvedLiveStatus
-            )
         }
 
     suspend fun fetchUpLiveStatus(mid: Long): UpLiveStatus = withContext(Dispatchers.IO) {

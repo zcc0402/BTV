@@ -1,3 +1,12 @@
+## v5.112.0 (2027-01-01)
+- **直播起播与换台流解析提速 + 去 PCDN 劣质节点与跨协议双保险**（`BiliLiveApi`）：
+  - 将 `fetchLiveStreamInfo` 中的 `getRoomPlayInfo` 与 `getInfoByRoom` 由严格串行改为 `coroutineScope` + `async` 并行请求，消除每次进直播间或换台额外等待 1 次完整网络 RTT 的延迟。
+  - 移除原始遍历前 6 条即截断的限制，新增 `BiliLiveApi.rankLiveStreamUrls`：将官方 CDN 节点严格排在 PCDN 节点（`*.mcdn.bilivideo.cn`、`*.szbdyd.com`、`xy*x*` 等）之前，并将 HLS 与 FLV 官方线路交替编排进备用池（上限 8 条），避免单一协议占满备用槽位导致卡顿切线无法跨协议脱困。
+- **直播卡顿快切与双向相邻频道预热**（`LivePlayerActivity`）：
+  - 直播缓冲卡顿自动切线看门狗超时由 `10.0s` 缩短至 `6.0s`（-40% 黑屏转圈死等），遇波动节点更快切至跨协议备用线路。
+  - 将相邻频道预热由仅预热「下一台」升级为「下一台 + 上一台」双向预热（同步对主线路执行 1-byte HTTP/2 温连接预建连），遥控器上下换台均可秒切，并补充 `BTV_PERF live_ready_ms` 首帧出画打点。
+- **单元测试补充**：新增 `BiliLiveApi.isLivePcdnUrl`、`rankLiveStreamUrls` 排序/去重与 `LivePlayerActivity.adjacentRoomIndices` 单元测试。
+
 ## v5.111.0 (2027-01-01)
 - **WBI 签名密钥跨冷启动持久化缓存与跨零点校验**（`WbiSigner`、`AuthStorage`、`BiliFeedApi`、`BiliVideoApi`）：
   - 将 WBI `mixinKey` 与获取时间戳持久化至本地存储，二次冷启动复用当日有效密钥（需同时满足 6 小时 TTL 与 UTC+8 同自然日，精准匹配 B 站 00:00 CST 日轮换），消除每次冷启首个推荐流、视频起播、搜索、弹幕或评论接口前串行阻塞的 `/x/web-interface/nav` 整次网络往返（约 150–400ms → `0ms`）。
