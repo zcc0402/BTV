@@ -33,6 +33,8 @@ import com.bililitetv.model.VideoChapter
 import com.bililitetv.model.SubtitleTrack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -163,27 +165,42 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
 
     suspend fun fetchVideoInteractState(aid: Long, upMid: Long): VideoInteractState = withContext(Dispatchers.IO) {
         if (!core.authStorage.isLoggedIn() || aid <= 0L) return@withContext VideoInteractState()
-        ensureActive()
-        val liked = runCatching {
-            core.httpClient.get("https://api.bilibili.com/x/web-interface/archive/has/like?aid=$aid").use { r ->
-                JSONObject(r.body?.string().orEmpty()).optInt("data", 0) == 1
+        coroutineScope {
+            val likedDef = async {
+                runCatching {
+                    core.httpClient.get("https://api.bilibili.com/x/web-interface/archive/has/like?aid=$aid").use { r ->
+                        JSONObject(r.body?.string().orEmpty()).optInt("data", 0) == 1
+                    }
+                }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
             }
-        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
-        ensureActive()
-        val coins = runCatching {
-            core.httpClient.get("https://api.bilibili.com/x/web-interface/archive/coins?aid=$aid").use { r ->
-                JSONObject(r.body?.string().orEmpty()).optJSONObject("data")?.optInt("multiply", 0) ?: 0
+            val coinsDef = async {
+                runCatching {
+                    core.httpClient.get("https://api.bilibili.com/x/web-interface/archive/coins?aid=$aid").use { r ->
+                        JSONObject(r.body?.string().orEmpty()).optJSONObject("data")?.optInt("multiply", 0) ?: 0
+                    }
+                }.onFailure { if (it is CancellationException) throw it }.getOrDefault(0)
             }
-        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(0)
-        ensureActive()
-        val favoured = runCatching {
-            core.httpClient.get("https://api.bilibili.com/x/v2/fav/video/favoured?aid=$aid").use { r ->
-                JSONObject(r.body?.string().orEmpty()).optJSONObject("data")?.optBoolean("favoured", false) == true
+            val favouredDef = async {
+                runCatching {
+                    core.httpClient.get("https://api.bilibili.com/x/v2/fav/video/favoured?aid=$aid").use { r ->
+                        JSONObject(r.body?.string().orEmpty()).optJSONObject("data")?.optBoolean("favoured", false) == true
+                    }
+                }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
             }
-        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
-        ensureActive()
-        val following = if (upMid > 0L) social.checkFollowing(upMid) else false
-        VideoInteractState(liked = liked, coins = coins, favoured = favoured, followingUp = following)
+            val followingDef = async {
+                if (upMid > 0L) {
+                    runCatching { social.checkFollowing(upMid) }
+                        .onFailure { if (it is CancellationException) throw it }
+                        .getOrDefault(false)
+                } else false
+            }
+            VideoInteractState(
+                liked = likedDef.await(),
+                coins = coinsDef.await(),
+                favoured = favouredDef.await(),
+                followingUp = followingDef.await()
+            )
+        }
     }
 
     suspend fun coinVideo(aid: Long, multiply: Int = 1): Boolean = withContext(Dispatchers.IO) {
@@ -247,22 +264,31 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                 "fnver" to "0",
                 "fourk" to "1"
             )
-            val url = if (epId > 0L) {
-                "https://api.bilibili.com/pgc/player/web/playurl?ep_id=$epId&cid=$cid&qn=$targetQn&fnval=4048&fnver=0&fourk=1"
-            } else {
-                try {
-                    "https://api.bilibili.com/x/player/wbi/playurl?${core.wbiSigner.signParams(params)}"
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Exception) {
-                    "https://api.bilibili.com/x/player/playurl?bvid=$bvid&cid=$cid&qn=$targetQn&fnval=4048&fnver=0&fourk=1"
+            var root = JSONObject()
+            for (attempt in 0..1) {
+                val url = if (epId > 0L) {
+                    "https://api.bilibili.com/pgc/player/web/playurl?ep_id=$epId&cid=$cid&qn=$targetQn&fnval=4048&fnver=0&fourk=1"
+                } else {
+                    try {
+                        "https://api.bilibili.com/x/player/wbi/playurl?${core.wbiSigner.signParams(params)}"
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        "https://api.bilibili.com/x/player/playurl?bvid=$bvid&cid=$cid&qn=$targetQn&fnval=4048&fnver=0&fourk=1"
+                    }
                 }
+                root = core.httpClient.get(url).use { resp ->
+                    JSONObject(resp.body?.string().orEmpty())
+                }
+                val code = root.optInt("code", -1)
+                if (code == 0) break
+                if (attempt == 0 && epId <= 0L && WbiSigner.isWbiRetryableCode(code)) {
+                    core.wbiSigner.invalidate()
+                    continue
+                }
+                throw IllegalStateException("获取播放地址失败: ${root.optString("message")}")
             }
-            core.httpClient.get(url).use { resp ->
-                val root = JSONObject(resp.body?.string().orEmpty())
-                if (root.optInt("code", -1) != 0) {
-                    throw IllegalStateException("获取播放地址失败: ${root.optString("message")}")
-                }
+            run {
                 val data = root.optJSONObject("data")
                     ?: root.optJSONObject("result")
                     ?: throw IllegalStateException("播放接口返回为空")

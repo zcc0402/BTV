@@ -95,12 +95,19 @@ class BiliApi(
     suspend fun fetchVideoTags(bvid: String): List<String> = video.fetchVideoTags(bvid)
     suspend fun fetchRelatedVideos(bvid: String): List<VideoItem> = video.fetchRelatedVideos(bvid)
     suspend fun likeVideo(aid: Long, like: Boolean = true): Boolean = video.likeVideo(aid, like)
-    suspend fun fetchVideoInteractState(aid: Long, upMid: Long): VideoInteractState {
-        val base = video.fetchVideoInteractState(aid, upMid)
-        val inToView = runCatching { feed.isInToView(aid) }
-            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-            .getOrDefault(false)
-        return base.copy(inToView = inToView)
+    suspend fun fetchVideoInteractState(aid: Long, upMid: Long): VideoInteractState = kotlinx.coroutines.coroutineScope {
+        val t0 = System.currentTimeMillis()
+        val baseDef = kotlinx.coroutines.async { video.fetchVideoInteractState(aid, upMid) }
+        val toViewDef = kotlinx.coroutines.async {
+            runCatching { feed.isInToView(aid) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .getOrDefault(false)
+        }
+        val state = baseDef.await().copy(inToView = toViewDef.await())
+        runCatching {
+            android.util.Log.i("BTV_PERF", "interact_state_ms=${(System.currentTimeMillis() - t0).coerceAtLeast(0L)} aid=$aid")
+        }
+        state
     }
     suspend fun coinVideo(aid: Long, multiply: Int = 1): Boolean = video.coinVideo(aid, multiply)
     suspend fun tripleVideo(aid: Long): Boolean = video.tripleVideo(aid)

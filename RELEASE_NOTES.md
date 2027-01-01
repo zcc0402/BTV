@@ -1,3 +1,11 @@
+## v5.111.0 (2027-01-01)
+- **WBI 签名密钥跨冷启动持久化缓存与跨零点校验**（`WbiSigner`、`AuthStorage`、`BiliFeedApi`、`BiliVideoApi`）：
+  - 将 WBI `mixinKey` 与获取时间戳持久化至本地存储，二次冷启动复用当日有效密钥（需同时满足 6 小时 TTL 与 UTC+8 同自然日，精准匹配 B 站 00:00 CST 日轮换），消除每次冷启首个推荐流、视频起播、搜索、弹幕或评论接口前串行阻塞的 `/x/web-interface/nav` 整次网络往返（约 150–400ms → `0ms`）。
+  - 为推荐流与起播流接口补充 WBI 签名失效码（`-403` / `-400` / `-352`）自动失效缓存并重试一次，同时新增 `BTV_PERF wbi_key_ms` 打点以量化冷启首签耗时。
+- **详情页 / 播放器互动状态 5 路并发聚合**（`BiliVideoApi`、`BiliApi`）：
+  - 将登录态下「是否点赞 / 是否投币 / 是否收藏 / 是否关注 UP / 是否在稍后再看」5 路严格串行 HTTP 请求改为 `coroutineScope` + `async` 全并发执行，墙钟耗时由 5 个串行 RTT 压降至 1 个并发 RTT（理论提速 3–5×），单路异常独立降级不影响其余状态高亮，并新增 `BTV_PERF interact_state_ms` 打点。
+- **单元测试补充**：新增 `WbiSigner.isFreshKey`（6 小时 TTL、UTC+8 跨零点边界、时钟回拨、异常长度）与 `isWbiRetryableCode` 单元测试。
+
 ## v5.110.0 (2027-01-01)
 - **视频详情页全链路并行加载与进页即预热播放流**（`DetailActivity`）：
   - 进详情页时若携带 `cid` 立即启动 `prefetchDetailStream`（同步触发 CDN HTTP/2 温连接预建连），不再等待 `fetchVideoDetail` 返回；同时将仅依赖 `bvid` 的「相关推荐」与「视频标签」改为与 `fetchVideoDetail` 并发请求，消除整次串行网络往返延迟（约 250–450ms），并新增 `BTV_PERF detail_ready_ms` / `detail_related_ms` 性能打点。

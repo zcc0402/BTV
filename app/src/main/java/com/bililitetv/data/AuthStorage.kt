@@ -7,7 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-class AuthStorage(context: Context) {
+class AuthStorage(context: Context) : com.bililitetv.network.WbiKeyStore {
 
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("bililitetv_prefs", Context.MODE_PRIVATE)
@@ -734,6 +734,27 @@ class AuthStorage(context: Context) {
             .putInt("rcmd_fresh_idx", idx)
             .putInt("rcmd_fresh_idx_1h", idx1h)
             .putLong("rcmd_hour_window_ms", windowStartMs)
+            .apply()
+    }
+
+    override fun loadWbiKey(): Pair<String, Long>? {
+        val key = prefs.getString("wbi_mixin_key", "").orEmpty()
+        val ts = prefs.getLong("wbi_cached_at_ms", 0L)
+        return if (key.length == 32 && ts > 0L) key to ts else null
+    }
+
+    override fun saveWbiKey(mixinKey: String, cachedAtMs: Long) {
+        if (mixinKey.length != 32 || cachedAtMs <= 0L) return
+        prefs.edit()
+            .putString("wbi_mixin_key", mixinKey)
+            .putLong("wbi_cached_at_ms", cachedAtMs)
+            .apply()
+    }
+
+    override fun clearWbiKey() {
+        prefs.edit()
+            .remove("wbi_mixin_key")
+            .remove("wbi_cached_at_ms")
             .apply()
     }
 }

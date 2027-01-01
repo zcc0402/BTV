@@ -48,7 +48,7 @@ class BiliApp : Application(), ImageLoaderFactory {
         CrashLogger.install(this)
         authStorage = AuthStorage(this)
         httpClient = BiliHttpClient(authStorage)
-        wbiSigner = WbiSigner(httpClient)
+        wbiSigner = WbiSigner(httpClient, authStorage)
         biliApi = BiliApi(authStorage, httpClient, wbiSigner).apply {
             onRiskControlAlert = { code, msg ->
                 CrashLogger.logError("RISK", "Bili risk control code=$code: $msg")

@@ -1,15 +1,46 @@
 package com.bililitetv.network
 
+import android.util.Log
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.TreeMap
 import java.util.concurrent.locks.ReentrantLock
 
-class WbiSigner(private val httpClient: BiliHttpClient) {
+/**
+ * Optional persistent store for WBI mixinKey so returning cold starts reuse a valid
+ * same-day key in 0ms instead of blocking on a serial /x/web-interface/nav round-trip.
+ */
+interface WbiKeyStore {
+    fun loadWbiKey(): Pair<String, Long>?
+    fun saveWbiKey(mixinKey: String, cachedAtMs: Long)
+    fun clearWbiKey()
+}
+
+class WbiSigner(
+    private val httpClient: BiliHttpClient,
+    private val keyStore: WbiKeyStore? = null
+) {
 
     companion object {
         private val WBI_FILTER_REGEX = Regex("[!'()*]")
+        const val KEY_TTL_MS = 6L * 60L * 60L * 1000L
+        private const val CST_OFFSET_MS = 8L * 60L * 60L * 1000L
+        private const val DAY_MS = 24L * 60L * 60L * 1000L
+
+        /**
+         * Bilibili rotates WBI keys daily at 00:00 CST (UTC+8). Reuse a cached key only when
+         * it is 32 chars, within [KEY_TTL_MS], and was fetched on the same UTC+8 calendar day.
+         */
+        fun isFreshKey(key: String?, cachedAtMs: Long, nowMs: Long): Boolean {
+            if (key.isNullOrBlank() || key.length != 32 || cachedAtMs <= 0L) return false
+            val age = nowMs - cachedAtMs
+            if (age < 0L || age >= KEY_TTL_MS) return false
+            return (cachedAtMs + CST_OFFSET_MS) / DAY_MS == (nowMs + CST_OFFSET_MS) / DAY_MS
+        }
+
+        /** Bilibili error codes that may indicate a stale/rotated WBI signature key. */
+        fun isWbiRetryableCode(code: Int): Boolean = code == -403 || code == -400 || code == -352
     }
 
     private val mixinKeyEncTab = intArrayOf(
@@ -25,23 +56,55 @@ class WbiSigner(private val httpClient: BiliHttpClient) {
     @Volatile
     private var cachedAtMs: Long = 0L
 
+    @Volatile
+    private var loggedFirstKeyPerf: Boolean = false
+
     private val refreshLock = ReentrantLock()
+
+    private fun logFirstKeyPerf(source: String, elapsedMs: Long) {
+        if (loggedFirstKeyPerf) return
+        loggedFirstKeyPerf = true
+        runCatching {
+            Log.i("BTV_PERF", "wbi_key_ms=$elapsedMs source=$source")
+        }
+    }
+
+    fun invalidate() {
+        refreshLock.lock()
+        try {
+            cachedMixinKey = null
+            cachedAtMs = 0L
+            runCatching { keyStore?.clearWbiKey() }
+        } finally {
+            refreshLock.unlock()
+        }
+    }
 
     private fun getMixinKey(): String {
         val now = System.currentTimeMillis()
         val fast = cachedMixinKey
-        if (!fast.isNullOrBlank() && fast.length == 32 && (now - cachedAtMs) < 6 * 60 * 60 * 1000L) {
-            return fast
+        if (isFreshKey(fast, cachedAtMs, now)) {
+            return fast!!
         }
 
         refreshLock.lock()
         try {
             val recheckNow = System.currentTimeMillis()
             val existing = cachedMixinKey
-            if (!existing.isNullOrBlank() && existing.length == 32 && (recheckNow - cachedAtMs) < 6 * 60 * 60 * 1000L) {
-                return existing
+            if (isFreshKey(existing, cachedAtMs, recheckNow)) {
+                return existing!!
             }
 
+            // Fast disk-cache hydration on returning cold starts (0ms instead of /nav RTT).
+            val persisted = runCatching { keyStore?.loadWbiKey() }.getOrNull()
+            if (persisted != null && isFreshKey(persisted.first, persisted.second, recheckNow)) {
+                cachedMixinKey = persisted.first
+                cachedAtMs = persisted.second
+                logFirstKeyPerf("disk", 0L)
+                return persisted.first
+            }
+
+            val fetchStartMs = System.currentTimeMillis()
             try {
                 httpClient.get("https://api.bilibili.com/x/web-interface/nav").use { resp ->
                     if (!resp.isSuccessful) {
@@ -68,12 +131,17 @@ class WbiSigner(private val httpClient: BiliHttpClient) {
                     }
                     cachedMixinKey = mixin
                     cachedAtMs = recheckNow
+                    runCatching { keyStore?.saveWbiKey(mixin, recheckNow) }
+                    logFirstKeyPerf("network", (System.currentTimeMillis() - fetchStartMs).coerceAtLeast(0L))
                     return mixin
                 }
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 if (!existing.isNullOrBlank() && existing.length == 32) {
                     return existing
+                }
+                if (persisted != null && persisted.first.length == 32) {
+                    return persisted.first
                 }
                 throw t
             }

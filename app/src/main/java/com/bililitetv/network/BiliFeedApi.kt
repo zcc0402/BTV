@@ -73,20 +73,28 @@ class BiliFeedApi(private val core: BiliApiCore) {
             ).apply {
                 if (lastShowlist.isNotBlank()) put("last_showlist", lastShowlist)
             }
-            val url = try {
-                "https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?${core.wbiSigner.signParams(baseParams)}"
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Exception) {
-                val q = baseParams.entries.joinToString("&") { "${it.key}=${it.value}" }
-                "https://api.bilibili.com/x/web-interface/index/top/feed/rcmd?$q"
-            }
-
-            core.httpClient.get(url).use { resp ->
-                val root = JSONObject(resp.body?.string().orEmpty())
-                if (root.optInt("code", -1) != 0) {
-                    throw IllegalStateException("推荐接口错误: ${root.optString("message")}")
+            var root = JSONObject()
+            for (attempt in 0..1) {
+                val url = try {
+                    "https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?${core.wbiSigner.signParams(baseParams)}"
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    val q = baseParams.entries.joinToString("&") { "${it.key}=${it.value}" }
+                    "https://api.bilibili.com/x/web-interface/index/top/feed/rcmd?$q"
                 }
+                root = core.httpClient.get(url).use { resp ->
+                    JSONObject(resp.body?.string().orEmpty())
+                }
+                val code = root.optInt("code", -1)
+                if (code == 0) break
+                if (attempt == 0 && WbiSigner.isWbiRetryableCode(code)) {
+                    core.wbiSigner.invalidate()
+                    continue
+                }
+                throw IllegalStateException("推荐接口错误: ${root.optString("message")}")
+            }
+            run {
                 val items = root.optJSONObject("data")?.optJSONArray("item") ?: return@withContext emptyList()
                 val result = mutableListOf<VideoItem>()
                 for (i in 0 until items.length()) {

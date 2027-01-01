@@ -906,4 +906,35 @@ class BtvCoreUnitTest {
         assertTrue(fn(-1, 20, 4).isEmpty())
         assertTrue(fn(0, 0, 4).isEmpty())
     }
+
+    @Test
+    fun wbiSigner_persistentKeyFreshnessAndUtc8MidnightBoundary() {
+        val validKey = "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"
+        // 2027-01-01 23:30:00 CST (UTC+8) = 2027-01-01 15:30:00 UTC
+        val beforeMidnightUtcMs = java.time.Instant.parse("2027-01-01T15:30:00Z").toEpochMilli()
+        val sameDayLaterMs = java.time.Instant.parse("2027-01-01T15:59:59Z").toEpochMilli()
+        val afterMidnightCstMs = java.time.Instant.parse("2027-01-01T16:00:01Z").toEpochMilli()
+        val morningCstMs = java.time.Instant.parse("2027-01-01T02:00:00Z").toEpochMilli()
+        val withinTtlMs = morningCstMs + 5L * 60L * 60L * 1000L
+        val expiredTtlMs = morningCstMs + com.bililitetv.network.WbiSigner.KEY_TTL_MS
+
+        // Same UTC+8 day and within 6h TTL -> fresh (reused in 0ms on cold start)
+        assertTrue(com.bililitetv.network.WbiSigner.isFreshKey(validKey, beforeMidnightUtcMs, sameDayLaterMs))
+        assertTrue(com.bililitetv.network.WbiSigner.isFreshKey(validKey, morningCstMs, withinTtlMs))
+        // Crossed 00:00 CST even though only 30m elapsed -> stale (must refresh)
+        assertFalse(com.bililitetv.network.WbiSigner.isFreshKey(validKey, beforeMidnightUtcMs, afterMidnightCstMs))
+        // Exceeded 6h TTL on same day -> stale
+        assertFalse(com.bililitetv.network.WbiSigner.isFreshKey(validKey, morningCstMs, expiredTtlMs))
+        // Clock skew backwards or malformed key -> stale
+        assertFalse(com.bililitetv.network.WbiSigner.isFreshKey(validKey, sameDayLaterMs, beforeMidnightUtcMs))
+        assertFalse(com.bililitetv.network.WbiSigner.isFreshKey("short_key", morningCstMs, withinTtlMs))
+        assertFalse(com.bililitetv.network.WbiSigner.isFreshKey(null, morningCstMs, withinTtlMs))
+
+        // Retryable WBI signature error codes
+        assertTrue(com.bililitetv.network.WbiSigner.isWbiRetryableCode(-403))
+        assertTrue(com.bililitetv.network.WbiSigner.isWbiRetryableCode(-400))
+        assertTrue(com.bililitetv.network.WbiSigner.isWbiRetryableCode(-352))
+        assertFalse(com.bililitetv.network.WbiSigner.isWbiRetryableCode(0))
+        assertFalse(com.bililitetv.network.WbiSigner.isWbiRetryableCode(-101))
+    }
 }
