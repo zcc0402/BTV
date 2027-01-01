@@ -438,8 +438,8 @@ class SearchActivity : AppCompatActivity() {
         val url = ImageUrlOptimizer.forCardCover(rawUrl)
         if (url.isBlank() || !prefetchedSearchCovers.add(url)) return
         if (prefetchedSearchCovers.size > 192) {
-            val it = prefetchedSearchCovers.iterator()
-            repeat(48) { if (it.hasNext()) { it.next(); it.remove() } }
+            val iter = prefetchedSearchCovers.iterator()
+            repeat(48) { if (iter.hasNext()) { iter.next(); iter.remove() } }
         }
         Coil.imageLoader(this).enqueue(
             ImageRequest.Builder(this)

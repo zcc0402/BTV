@@ -274,8 +274,8 @@ class MainActivity : AppCompatActivity() {
         val cover = ImageUrlOptimizer.forCardCover(rawCoverUrl)
         if (cover.isBlank() || !prefetchedCoverUrls.add(cover)) return
         if (prefetchedCoverUrls.size > 256) {
-            val it = prefetchedCoverUrls.iterator()
-            repeat(64) { if (it.hasNext()) { it.next(); it.remove() } }
+            val iter = prefetchedCoverUrls.iterator()
+            repeat(64) { if (iter.hasNext()) { iter.next(); iter.remove() } }
         }
         applicationContext.imageLoader.enqueue(
             ImageRequest.Builder(applicationContext)
