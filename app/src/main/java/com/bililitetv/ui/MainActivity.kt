@@ -173,7 +173,10 @@ class MainActivity : AppCompatActivity() {
     private var pendingFocusContentAfterLoad = false
     private var coldStartAtMs: Long = 0L
     private var loggedColdStartPerf: Boolean = false
+    private val prefetchedCoverUrls = LinkedHashSet<String>()
     private val recommendHistory = FeedSnapshotStack<VideoItem>(maxDepth = 10)
+
+    private fun currentAccountKey(): String = authStorage.dedeUserId.ifBlank { "guest" }
 
     private val subScreenLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
@@ -199,20 +202,32 @@ class MainActivity : AppCompatActivity() {
         if (authStorage.buvid4.isBlank()) {
             lifecycleScope.launch { biliApi.ensureBuvid() }
         }
-        if (cachedRecommendItems.isNotEmpty()) {
+        val diskSnap = if (cachedRecommendItems.isEmpty()) {
+            com.bililitetv.util.HomeFeedDiskCache.load(cacheDir, currentAccountKey())
+        } else null
+        if (cachedRecommendItems.isNotEmpty() || diskSnap != null) {
+            val perfSource = if (cachedRecommendItems.isNotEmpty()) "memory_cache" else "disk_cache"
+            if (diskSnap != null) {
+                cachedRecommendItems = diskSnap.items
+            }
             currentSection = Section.RECOMMEND
             binding.navRecommend.isSelected = true
             binding.layoutSubBar.visibility = View.GONE
             binding.rvFavFolders.visibility = View.GONE
+            binding.layoutSkeleton.visibility = View.GONE
+            binding.rvVideos.visibility = View.VISIBLE
             binding.tvSectionHint.text = "推荐 · 菜单键刷新"
             adapter.submitNewList(cachedRecommendItems)
-            logColdStartFirstFeedIfNeeded("memory_cache", cachedRecommendItems.size)
+            logColdStartFirstFeedIfNeeded(perfSource, cachedRecommendItems.size)
             prefetchCovers(cachedRecommendItems)
             postFocusIfAlive(binding.rvVideos) {
                 binding.rvVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
                     ?: binding.navRecommend.requestFocus()
             }
             scheduleNeighborTabPrefetch()
+            if (diskSnap != null && System.currentTimeMillis() - diskSnap.savedAtMs >= com.bililitetv.util.HomeFeedDiskCache.STALE_REFRESH_MS) {
+                silentRefreshRecommendAfterDiskColdStart()
+            }
         } else {
             binding.navRecommend.requestFocus()
             selectSection(Section.RECOMMEND)
@@ -255,21 +270,60 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun enqueueCoverPrefetch(rawCoverUrl: String) {
+        val cover = ImageUrlOptimizer.forCardCover(rawCoverUrl)
+        if (cover.isBlank() || !prefetchedCoverUrls.add(cover)) return
+        if (prefetchedCoverUrls.size > 256) {
+            val it = prefetchedCoverUrls.iterator()
+            repeat(64) { if (it.hasNext()) { it.next(); it.remove() } }
+        }
+        applicationContext.imageLoader.enqueue(
+            ImageRequest.Builder(applicationContext)
+                .data(cover)
+                .size(VideoCardAdapter.COVER_WIDTH, VideoCardAdapter.COVER_HEIGHT)
+                .allowRgb565(true)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .build()
+        )
+    }
+
     private fun prefetchCovers(items: List<VideoItem>, limit: Int = PREFETCH_COVER_LIMIT) {
         if (isFinishing || isDestroyed || items.isEmpty()) return
-        val loader = applicationContext.imageLoader
-        items.take(limit).forEach { item ->
-            val cover = ImageUrlOptimizer.forCardCover(item.coverUrl)
-            if (cover.isNotBlank()) {
-                loader.enqueue(
-                    ImageRequest.Builder(applicationContext)
-                        .data(cover)
-                        .size(VideoCardAdapter.COVER_WIDTH, VideoCardAdapter.COVER_HEIGHT)
-                        .allowRgb565(true)
-                        .memoryCachePolicy(CachePolicy.ENABLED)
-                        .diskCachePolicy(CachePolicy.ENABLED)
-                        .build()
-                )
+        items.take(limit).forEach { item -> enqueueCoverPrefetch(item.coverUrl) }
+    }
+
+    private fun prefetchCoversAhead(focusedPos: Int) {
+        if (isFinishing || isDestroyed || focusedPos < 0) return
+        val items = adapter.currentItems()
+        if (items.isEmpty()) return
+        val span = (binding.rvVideos.layoutManager as? GridLayoutManager)?.spanCount ?: 4
+        val start = focusedPos + 1
+        val end = (start + span * 2).coerceAtMost(items.size)
+        for (i in start until end) {
+            enqueueCoverPrefetch(items[i].coverUrl)
+        }
+    }
+
+    private fun silentRefreshRecommendAfterDiskColdStart() {
+        silentRefreshJob?.cancel()
+        silentRefreshJob = lifecycleScope.launch {
+            val fresh = runCatching { fetchFirstPageForPrefetch(Section.RECOMMEND, 0) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull().orEmpty()
+            if (fresh.isEmpty() || isFinishing || isDestroyed) return@launch
+            com.bililitetv.util.HomeFeedDiskCache.saveAsync(cacheDir, currentAccountKey(), fresh)
+            if (currentSection == Section.RECOMMEND && recommendLastFocusedPos <= 0) {
+                cachedRecommendItems = fresh
+                prefetchCovers(fresh)
+                adapter.submitNewList(fresh)
+                pageIndex = 1
+                hasMore = true
+                saveCurrentTabCache()
+                if (snapSection == Section.RECOMMEND) {
+                    cachedRecommendItems = fresh
+                    com.bililitetv.util.HomeFeedDiskCache.saveAsync(cacheDir, currentAccountKey(), fresh)
+                }
             }
         }
     }
@@ -488,19 +542,17 @@ class MainActivity : AppCompatActivity() {
             onClick = { item -> handleCardClick(item, forceDetail = false) },
             onLongClick = { item -> showCardContextMenu(item) },
             onNearEnd = { loadNextPage() },
-            onItemFocused = { item ->
-                if (authStorage.ambientBackdropEnabled) ambientBackdrop.onFocusCover(item.coverUrl)
-                val idx = adapter.indexOfBvid(item.bvid)
-                if (idx >= 0) {
-                    tabCache[currentTabCacheKey()]?.lastFocusedPos = idx
-                    if (currentSection == Section.RECOMMEND) recommendLastFocusedPos = idx
-                }
-                scheduleFocusStreamPrefetch(item)
-            },
             onRequestHoverPreview = { item, onReady ->
                 if (authStorage.hoverPreviewEnabled) {
                     loadHoverPreviewFrames(item.bvid, onReady)
                 }
+            },
+            onItemFocusedAt = { item, idx ->
+                if (authStorage.ambientBackdropEnabled) ambientBackdrop.onFocusCover(item.coverUrl)
+                tabCache[currentTabCacheKey()]?.lastFocusedPos = idx
+                if (currentSection == Section.RECOMMEND) recommendLastFocusedPos = idx
+                scheduleFocusStreamPrefetch(item)
+                prefetchCoversAhead(idx)
             }
         )
         val gridLm = TvGridLayoutManager(this, if (authStorage.largeFontModeEnabled) 3 else 4).apply {
@@ -1129,6 +1181,7 @@ class MainActivity : AppCompatActivity() {
                 if (currentSection == Section.RECOMMEND) {
                     val wasEmpty = cachedRecommendItems.isEmpty()
                     cachedRecommendItems = adapter.currentItems()
+                    com.bililitetv.util.HomeFeedDiskCache.saveAsync(cacheDir, currentAccountKey(), cachedRecommendItems)
                     if (wasEmpty && currentSection == Section.RECOMMEND && currentFocus === binding.navRecommend) {
                         postFocusIfAlive(binding.rvVideos) {
                             binding.rvVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()

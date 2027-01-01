@@ -25,7 +25,8 @@ class VideoCardAdapter(
     private val onLongClick: (VideoItem) -> Unit = {},
     private val onNearEnd: () -> Unit = {},
     private val onItemFocused: (VideoItem) -> Unit = {},
-    private val onRequestHoverPreview: ((VideoItem, (List<Bitmap>) -> Unit) -> Unit)? = null
+    private val onRequestHoverPreview: ((VideoItem, (List<Bitmap>) -> Unit) -> Unit)? = null,
+    private val onItemFocusedAt: ((VideoItem, Int) -> Unit)? = null
 ) : RecyclerView.Adapter<VideoCardAdapter.VideoViewHolder>() {
 
     companion object {
@@ -170,14 +171,13 @@ class VideoCardAdapter(
     override fun onViewDetachedFromWindow(holder: VideoViewHolder) {
         holder.resetFocusAnimationState()
         holder.stopHoverPreview(null)
-        holder.cancelTitleAnimations()
         super.onViewDetachedFromWindow(holder)
     }
 
     override fun onViewRecycled(holder: VideoViewHolder) {
         holder.resetFocusAnimationState()
         holder.stopHoverPreview(null)
-        holder.cancelTitleAnimations()
+        holder.clearBoundMediaCache()
         super.onViewRecycled(holder)
     }
 
@@ -191,8 +191,9 @@ class VideoCardAdapter(
         private var previewFrameIdx = 0
         private var previewActive = false
         private var previewBoundBvid = ""
-        private var titleExpandRunnable: Runnable? = null
-        private var titleScrollAnimator: android.animation.Animator? = null
+        private var lastLargeFont: Boolean? = null
+        private var boundCoverUrl = ""
+        private var boundAvatarUrl = ""
 
         fun resetFocusAnimationState() {
             binding.root.animate().cancel()
@@ -202,23 +203,20 @@ class VideoCardAdapter(
             binding.thumbContainer.isActivated = false
         }
 
-        fun cancelTitleAnimations() {
-            titleExpandRunnable?.let { binding.root.removeCallbacks(it) }
-            titleExpandRunnable = null
-            titleScrollAnimator?.cancel()
-            titleScrollAnimator = null
-            binding.tvTitle.scrollTo(0, 0)
+        fun clearBoundMediaCache() {
+            boundCoverUrl = ""
+            boundAvatarUrl = ""
         }
 
-        private fun resetTitlePresentation(largeFont: Boolean) {
-            titleExpandRunnable?.let { binding.root.removeCallbacks(it) }
-            titleExpandRunnable = null
-            titleScrollAnimator?.cancel()
-            titleScrollAnimator = null
-            binding.tvTitle.scrollTo(0, 0)
-            binding.tvTitle.isVerticalFadingEdgeEnabled = false
+        private fun applyTypographyIfNeeded(largeFont: Boolean) {
+            if (lastLargeFont == largeFont) return
+            lastLargeFont = largeFont
+            binding.tvTitle.isSelected = false
+            binding.tvTitle.isSingleLine = false
             binding.tvTitle.maxLines = 2
             binding.tvTitle.ellipsize = android.text.TextUtils.TruncateAt.END
+            binding.tvTitle.textSize = if (largeFont) 15.5f else 13f
+            binding.tvAuthor.textSize = if (largeFont) 13f else 11f
             val fixedH = ((if (largeFont) 46 else 38) * binding.root.resources.displayMetrics.density).toInt()
             if (binding.tvTitle.layoutParams.height != fixedH) {
                 binding.tvTitle.layoutParams = binding.tvTitle.layoutParams.apply { height = fixedH }
@@ -237,6 +235,7 @@ class VideoCardAdapter(
             previewFrames = emptyList()
             previewFrameIdx = 0
             binding.tvPreviewBadge.visibility = View.GONE
+            if (wasActive) boundCoverUrl = ""
             if (wasActive && !restoreCoverUrl.isNullOrBlank() && binding.root.isAttachedToWindow) {
                 binding.ivCover.load(ImageUrlOptimizer.forCardCover(restoreCoverUrl)) {
                     size(COVER_WIDTH, COVER_HEIGHT)
@@ -296,12 +295,8 @@ class VideoCardAdapter(
             binding.root.elevation = if (focused) 12f else 0f
             binding.thumbContainer.isActivated = focused
 
-            binding.tvTitle.isSelected = false
-            binding.tvTitle.isSingleLine = false
             val largeFont = com.bililitetv.BiliApp.authStorage.largeFontModeEnabled
-            binding.tvTitle.textSize = if (largeFont) 15.5f else 13f
-            binding.tvAuthor.textSize = if (largeFont) 13f else 11f
-            resetTitlePresentation(largeFont)
+            applyTypographyIfNeeded(largeFont)
             binding.tvTitle.text = item.title
             val authorName = item.author.ifBlank { "哔哩哔哩" }
             val dateText = if (item.pubDateSec > 0L) {
@@ -314,23 +309,29 @@ class VideoCardAdapter(
             binding.tvAvatarLetter.background = fallbackCircleDrawable
             binding.tvAvatarLetter.visibility = View.VISIBLE
 
-            binding.ivAvatar.dispose()
-            binding.ivAvatar.setImageDrawable(null)
-            if (item.avatarUrl.isNotBlank()) {
-                binding.ivAvatar.visibility = View.VISIBLE
-                binding.ivAvatar.load(ImageUrlOptimizer.forAvatar(item.avatarUrl)) {
-                    size(120, 120)
-                    allowRgb565(true)
-                    crossfade(false)
-                    memoryCachePolicy(CachePolicy.ENABLED)
-                    diskCachePolicy(CachePolicy.ENABLED)
-                    listener(
-                        onSuccess = { _, _ -> binding.tvAvatarLetter.visibility = View.GONE },
-                        onError = { _, _ -> binding.tvAvatarLetter.visibility = View.VISIBLE }
-                    )
+            val targetAvatar = if (item.avatarUrl.isNotBlank()) ImageUrlOptimizer.forAvatar(item.avatarUrl) else ""
+            if (targetAvatar != boundAvatarUrl) {
+                boundAvatarUrl = targetAvatar
+                binding.ivAvatar.dispose()
+                binding.ivAvatar.setImageDrawable(null)
+                if (targetAvatar.isNotBlank()) {
+                    binding.ivAvatar.visibility = View.VISIBLE
+                    binding.ivAvatar.load(targetAvatar) {
+                        size(120, 120)
+                        allowRgb565(true)
+                        crossfade(false)
+                        memoryCachePolicy(CachePolicy.ENABLED)
+                        diskCachePolicy(CachePolicy.ENABLED)
+                        listener(
+                            onSuccess = { _, _ -> binding.tvAvatarLetter.visibility = View.GONE },
+                            onError = { _, _ -> binding.tvAvatarLetter.visibility = View.VISIBLE }
+                        )
+                    }
+                } else {
+                    binding.ivAvatar.visibility = View.GONE
                 }
-            } else {
-                binding.ivAvatar.visibility = View.GONE
+            } else if (targetAvatar.isNotBlank() && binding.ivAvatar.drawable != null) {
+                binding.tvAvatarLetter.visibility = View.GONE
             }
 
             if (item.recommendReason.isNotBlank()) {
@@ -348,15 +349,19 @@ class VideoCardAdapter(
 
             bindWatchProgress(item)
 
-            binding.ivCover.load(ImageUrlOptimizer.forCardCover(item.coverUrl)) {
-                placeholder(com.bililitetv.R.drawable.skeleton_card_bg)
-                error(com.bililitetv.R.drawable.skeleton_card_bg)
-                fallback(com.bililitetv.R.drawable.skeleton_card_bg)
-                size(COVER_WIDTH, COVER_HEIGHT)
-                allowRgb565(true)
-                memoryCachePolicy(CachePolicy.ENABLED)
-                diskCachePolicy(CachePolicy.ENABLED)
-                crossfade(false)
+            val targetCover = ImageUrlOptimizer.forCardCover(item.coverUrl)
+            if (targetCover != boundCoverUrl || binding.ivCover.drawable == null) {
+                boundCoverUrl = targetCover
+                binding.ivCover.load(targetCover) {
+                    placeholder(com.bililitetv.R.drawable.skeleton_card_bg)
+                    error(com.bililitetv.R.drawable.skeleton_card_bg)
+                    fallback(com.bililitetv.R.drawable.skeleton_card_bg)
+                    size(COVER_WIDTH, COVER_HEIGHT)
+                    allowRgb565(true)
+                    memoryCachePolicy(CachePolicy.ENABLED)
+                    diskCachePolicy(CachePolicy.ENABLED)
+                    crossfade(false)
+                }
             }
             binding.root.setOnClickListener { onClick(item) }
             binding.root.setOnLongClickListener {
@@ -375,10 +380,12 @@ class VideoCardAdapter(
                     .setInterpolator(FOCUS_INTERPOLATOR)
                     .start()
                 binding.thumbContainer.isActivated = hasFocus
-                val useLargeFont = com.bililitetv.BiliApp.authStorage.largeFontModeEnabled
-                resetTitlePresentation(useLargeFont)
                 if (hasFocus) {
                     onItemFocused(item)
+                    val pos = bindingAdapterPosition
+                    if (pos != RecyclerView.NO_POSITION) {
+                        onItemFocusedAt?.invoke(item, pos)
+                    }
                     startHoverPreview(item)
                 } else {
                     stopHoverPreview(item.coverUrl)

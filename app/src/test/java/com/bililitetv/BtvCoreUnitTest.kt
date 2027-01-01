@@ -656,4 +656,50 @@ class BtvCoreUnitTest {
         assertNotNull(cache.take("BV1lru0000010", 210L, 80, nowMs = 6_000L))
         cache.clear()
     }
+
+    @Test
+    fun homeFeedDiskCache_roundTripAccountIsolationTtlAndCorruptFallback() {
+        val dir = java.nio.file.Files.createTempDirectory("btv_feed_cache_test").toFile()
+        try {
+            val sample = listOf(
+                com.bililitetv.model.VideoItem(
+                    bvid = "BV1disk000001",
+                    aid = 1001L,
+                    cid = 2002L,
+                    title = "标题含\t制表符与\n换行\\斜杠",
+                    coverUrl = "https://i0.hdslb.com/bfs/archive/a.jpg",
+                    author = "测试UP",
+                    durationSec = 315,
+                    viewCount = 98765L,
+                    progressSec = 42,
+                    roomId = 0L,
+                    seasonId = 0L,
+                    upMid = 778899L,
+                    avatarUrl = "https://i0.hdslb.com/bfs/face/u.jpg",
+                    recommendReason = "10万点赞",
+                    pubDateSec = 1700000000L
+                )
+            )
+            com.bililitetv.util.HomeFeedDiskCache.save(dir, "uid_42", sample, nowMs = 10_000L)
+
+            val hit = com.bililitetv.util.HomeFeedDiskCache.load(dir, "uid_42", nowMs = 20_000L)
+            assertNotNull(hit)
+            assertEquals(1, hit!!.items.size)
+            assertEquals(sample[0], hit.items[0])
+
+            // Account isolation: guest or different account must not see uid_42 snapshot
+            assertNull(com.bililitetv.util.HomeFeedDiskCache.load(dir, "guest", nowMs = 20_000L))
+            assertNull(com.bililitetv.util.HomeFeedDiskCache.load(dir, "uid_99", nowMs = 20_000L))
+
+            // TTL expiration (>24h)
+            val expiredMs = 10_000L + com.bililitetv.util.HomeFeedDiskCache.TTL_MS + 1L
+            assertNull(com.bililitetv.util.HomeFeedDiskCache.load(dir, "uid_42", nowMs = expiredMs))
+
+            // Corrupt payload resilience
+            java.io.File(dir, "home_recommend_snapshot.tsv").writeText("corrupt\tbad", Charsets.UTF_8)
+            assertNull(com.bililitetv.util.HomeFeedDiskCache.load(dir, "uid_42", nowMs = 20_000L))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

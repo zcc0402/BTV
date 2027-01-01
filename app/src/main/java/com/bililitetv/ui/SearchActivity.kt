@@ -171,6 +171,9 @@ class SearchActivity : AppCompatActivity() {
                 if (lastKeyword.isNotBlank() && !isSearching && hasMoreResults) {
                     doSearch(lastKeyword, reset = false, autoFocusResults = false)
                 }
+            },
+            onItemFocusedAt = { _, pos ->
+                prefetchResultCoversAhead(pos)
             }
         )
         val gridLm = TvGridLayoutManager(this, if (authStorage.largeFontModeEnabled) 2 else 3, trapHorizontalEdges = false)
@@ -429,22 +432,40 @@ class SearchActivity : AppCompatActivity() {
         return false
     }
 
+    private val prefetchedSearchCovers = LinkedHashSet<String>()
+
+    private fun enqueueSearchCoverPrefetch(rawUrl: String) {
+        val url = ImageUrlOptimizer.forCardCover(rawUrl)
+        if (url.isBlank() || !prefetchedSearchCovers.add(url)) return
+        if (prefetchedSearchCovers.size > 192) {
+            val it = prefetchedSearchCovers.iterator()
+            repeat(48) { if (it.hasNext()) { it.next(); it.remove() } }
+        }
+        Coil.imageLoader(this).enqueue(
+            ImageRequest.Builder(this)
+                .data(url)
+                .size(VideoCardAdapter.COVER_WIDTH, VideoCardAdapter.COVER_HEIGHT)
+                .allowRgb565(true)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .build()
+        )
+    }
+
     private fun prefetchResultCovers(list: List<VideoItem>) {
         if (list.isEmpty()) return
-        val loader = Coil.imageLoader(this)
-        list.take(12).forEach { item ->
-            val url = ImageUrlOptimizer.forCardCover(item.coverUrl)
-            if (url.isNotBlank()) {
-                loader.enqueue(
-                    ImageRequest.Builder(this)
-                        .data(url)
-                        .size(VideoCardAdapter.COVER_WIDTH, VideoCardAdapter.COVER_HEIGHT)
-                        .allowRgb565(true)
-                        .memoryCachePolicy(CachePolicy.ENABLED)
-                        .diskCachePolicy(CachePolicy.ENABLED)
-                        .build()
-                )
-            }
+        list.take(12).forEach { item -> enqueueSearchCoverPrefetch(item.coverUrl) }
+    }
+
+    private fun prefetchResultCoversAhead(focusedPos: Int) {
+        if (isFinishing || isDestroyed || focusedPos < 0) return
+        val items = resultAdapter.currentItems()
+        if (items.isEmpty()) return
+        val span = (binding.rvSearchResults.layoutManager as? GridLayoutManager)?.spanCount ?: 3
+        val start = focusedPos + 1
+        val end = (start + span * 2).coerceAtMost(items.size)
+        for (i in start until end) {
+            enqueueSearchCoverPrefetch(items[i].coverUrl)
         }
     }
 
