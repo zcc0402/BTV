@@ -1,3 +1,7 @@
+## v5.127.0 (2027-01-02)
+- **快进缩略图 3 页 LRU 缓存与 RGB_565 解码**：`VideoshotPreviewer` 由单页缓存升级为 3 页 LRU 缓存并使用 `Bitmap.Config.RGB_565` 解码雪碧图（单页内存减半），遥控器左右微调跨分片边界时 0ms 命中不再重复拉图/解码或闪烁空白。
+- **评论列表零分配绑定与快切优化**：`CommentAdapter` 在切换排序或切换视频时跳过无重叠主线程 `DiffUtil`，将头像/配图/卡片点击监听一次性绑定到 ViewHolder 并消除每项绑定时的临时集合与 `String.format` 分配，提升详情页与播放器评论侧边栏滚动流畅度。
+
 ## v5.126.0 (2027-01-02)
 - **首页焦点预取全链路 CDN 连接预热**：`MainActivity` 首页网格卡片（点播视频与直播间）焦点停留预取写入流缓存后，立即触发 `prewarmStreamConnections` / `prewarmMediaConnection` 提前完成 DNS + TCP + TLS 握手，缩短首页直达播放的首帧出画等待。
 - **首页氛围光 LRU 色彩缓存与零分配渐变**：`AmbientBackdropHelper` 新增 128 条封面主色 LRU 缓存（回看已聚焦卡片 0ms 命中，跳过重复的 Coil 软解与磁盘读取），新增色差阈值跳过视觉无差异的 4K 全屏渐变动画重建，并复用 `ArgbEvaluator` 与颜色数组减少每帧堆分配。
