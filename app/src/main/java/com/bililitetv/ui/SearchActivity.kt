@@ -50,6 +50,11 @@ class SearchActivity : AppCompatActivity() {
             if (total <= 1) return 0
             return (currentIdx + delta).mod(total)
         }
+        internal fun shouldFocusResultsAfterReset(
+            autoFocusResults: Boolean,
+            pendingFocusResults: Boolean,
+            focusOnTabBar: Boolean
+        ): Boolean = pendingFocusResults || (autoFocusResults && !focusOnTabBar)
         const val EXTRA_QUERY = "extra_query"
     }
 
@@ -90,6 +95,8 @@ class SearchActivity : AppCompatActivity() {
     private var lastKeyword = ""
     private var searchPage = 1
     private var isSearching = false
+    private var pendingFocusResults = false
+    private var lastFocusedResultPos = 0
     private var hasMoreResults = true
     private var totalLoaded = 0
     private var activeSearchRequestKey = ""
@@ -179,6 +186,7 @@ class SearchActivity : AppCompatActivity() {
                 }
             },
             onItemFocusedAt = { item, pos ->
+                lastFocusedResultPos = pos
                 prefetchResultCoversAhead(pos)
                 scheduleFocusStreamPrefetch(item)
             }
@@ -349,7 +357,8 @@ class SearchActivity : AppCompatActivity() {
                 if (opts.isNotEmpty()) {
                     sortIndex = (sortIndex + 1) % opts.size
                     updateSortButtonUi()
-                    doSearch(lastKeyword, reset = true, autoFocusResults = false)
+                    val wasInResults = findDirectRvChild(binding.rvSearchResults, currentFocus) != null
+                        doSearch(lastKeyword, reset = true, autoFocusResults = wasInResults)
                     TvToast.show(this, "排序 · ${opts[sortIndex].second}")
                     return true
                 }
@@ -365,7 +374,8 @@ class SearchActivity : AppCompatActivity() {
                     activeType = nextType
                     sortIndex = 0
                     updateSortButtonUi()
-                    doSearch(lastKeyword, reset = true, autoFocusResults = false)
+                    val wasInResults = findDirectRvChild(binding.rvSearchResults, currentFocus) != null
+                        doSearch(lastKeyword, reset = true, autoFocusResults = wasInResults)
                 }
                 return true
             }
@@ -385,7 +395,11 @@ class SearchActivity : AppCompatActivity() {
                         if (pos != RecyclerView.NO_POSITION) {
                             typeAdapter.commitFocusedOrPending(pos)
                         }
-                        if (resultAdapter.itemCount > 0) {
+                        if (isSearching) {
+                                    pendingFocusResults = true
+                                    return true
+                                }
+                                if (resultAdapter.itemCount > 0) {
                             binding.rvSearchResults.scrollToPosition(0)
                             binding.rvSearchResults.post {
                                 if (!isFinishing && !isDestroyed) {
@@ -430,7 +444,11 @@ class SearchActivity : AppCompatActivity() {
                         return true
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
-                        if (resultAdapter.itemCount > 0) {
+                        if (isSearching) {
+                                    pendingFocusResults = true
+                                    return true
+                                }
+                                if (resultAdapter.itemCount > 0) {
                             binding.rvSearchResults.scrollToPosition(0)
                             binding.rvSearchResults.post {
                                 if (!isFinishing && !isDestroyed) {
@@ -568,6 +586,7 @@ class SearchActivity : AppCompatActivity() {
         searchJob?.cancel()
         searchSeq++
         isSearching = false
+        pendingFocusResults = false
         activeSearchRequestKey = ""
         binding.layoutSearchDiscovery.visibility = View.VISIBLE
         binding.layoutSearchResults.visibility = View.GONE
@@ -874,6 +893,7 @@ class SearchActivity : AppCompatActivity() {
             searchPage = 1
             hasMoreResults = true
             totalLoaded = 0
+            lastFocusedResultPos = 0
             searchJob?.cancel()
         } else {
             searchPage += 1
@@ -903,17 +923,19 @@ class SearchActivity : AppCompatActivity() {
             prefetchResultCovers(list)
             val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
             imm?.hideSoftInputFromWindow(binding.etSearch.windowToken, 0)
+            val forceFromPending = pendingFocusResults
+            pendingFocusResults = false
             val focusOnTabBar = currentFocus?.let {
                 isDescendantOf(it, binding.rvSearchTypes) || it === binding.btnSearchSort
             } == true
-            if (autoFocusResults && !focusOnTabBar) {
+            if (shouldFocusResultsAfterReset(autoFocusResults, forceFromPending, focusOnTabBar)) {
                 if (list.isNotEmpty()) {
                     binding.rvSearchResults.post {
                         if (isFinishing || isDestroyed || mySearchSeq != searchSeq) return@post
                         val stillOnTabBar = currentFocus?.let {
                             isDescendantOf(it, binding.rvSearchTypes) || it === binding.btnSearchSort
                         } == true
-                        if (!stillOnTabBar) {
+                        if (forceFromPending || !stillOnTabBar) {
                             binding.rvSearchResults.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
                         }
                     }
@@ -975,10 +997,12 @@ class SearchActivity : AppCompatActivity() {
                         resultAdapter.submitNewList(emptyList())
                         binding.tvSearchStatus.text = "搜索失败: ${err.message}"
                         binding.btnSearchRetry.visibility = View.VISIBLE
-                        val focusOnTabBar = currentFocus?.let {
+                        val forceFromPending = pendingFocusResults
+            pendingFocusResults = false
+            val focusOnTabBar = currentFocus?.let {
                             isDescendantOf(it, binding.rvSearchTypes) || it === binding.btnSearchSort
                         } == true
-                        if (autoFocusResults && !focusOnTabBar) {
+                        if (shouldFocusResultsAfterReset(autoFocusResults, forceFromPending, focusOnTabBar)) {
                             binding.btnSearchRetry.requestFocus()
                         }
                     } else {
@@ -998,6 +1022,15 @@ class SearchActivity : AppCompatActivity() {
             resultAdapter.notifyDataSetChanged()
         }
         resultAdapter.syncWatchProgress()
+        if (binding.layoutSearchResults.visibility == View.VISIBLE && currentFocus == null && resultAdapter.itemCount > 0) {
+            val restorePos = lastFocusedResultPos.coerceIn(0, resultAdapter.itemCount - 1)
+            binding.rvSearchResults.scrollToPosition(restorePos)
+            binding.rvSearchResults.post {
+                if (isFinishing || isDestroyed || currentFocus != null) return@post
+                binding.rvSearchResults.findViewHolderForAdapterPosition(restorePos)?.itemView?.requestFocus()
+                    ?: binding.rvSearchResults.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+            }
+        }
     }
 
     private class KeypadAdapter(
