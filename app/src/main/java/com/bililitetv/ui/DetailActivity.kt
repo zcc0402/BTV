@@ -1285,7 +1285,7 @@ class DetailActivity : AppCompatActivity() {
         val intentSec = intent.getIntExtra(EXTRA_PROGRESS_SEC, 0)
         initialProgressSec = resolveResumeProgressSec(intentSec, stored)
         currentVideoFinished = stored?.isFinished == true
-        if (::binding.isInitialized && binding.btnPlayNow.hasFocus()) {
+        if (binding.btnPlayNow.hasFocus()) {
             binding.tvDetailActionHint.text = formatPlayActionHint(initialProgressSec, currentVideoFinished)
             binding.tvDetailActionHint.visibility = View.VISIBLE
         }
