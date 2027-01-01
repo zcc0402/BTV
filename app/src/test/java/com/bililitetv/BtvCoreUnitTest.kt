@@ -1144,4 +1144,26 @@ assertEquals(1, com.bililitetv.ui.SpaceActivity.nextVisibleHeaderIndex(0, 3, +1)
 assertEquals(2, com.bililitetv.ui.SpaceActivity.nextVisibleHeaderIndex(2, 3, +1))
 assertEquals(-1, com.bililitetv.ui.SpaceActivity.nextVisibleHeaderIndex(0, 0, +1))
 }
+
+    @Test
+    fun videoCardAdapter_fastFormatters() {
+        assertEquals("00:00", com.bililitetv.ui.VideoCardAdapter.formatDurationFast(0))
+        assertEquals("00:05", com.bililitetv.ui.VideoCardAdapter.formatDurationFast(5))
+        assertEquals("01:05", com.bililitetv.ui.VideoCardAdapter.formatDurationFast(65))
+        assertEquals("1:01:05", com.bililitetv.ui.VideoCardAdapter.formatDurationFast(3665))
+        assertEquals("0", com.bililitetv.ui.VideoCardAdapter.formatViewsFast(0))
+        assertEquals("999", com.bililitetv.ui.VideoCardAdapter.formatViewsFast(999))
+        assertEquals("1.0万", com.bililitetv.ui.VideoCardAdapter.formatViewsFast(10_000))
+        assertEquals("1.2万", com.bililitetv.ui.VideoCardAdapter.formatViewsFast(12_540))
+        assertEquals("1.0亿", com.bililitetv.ui.VideoCardAdapter.formatViewsFast(100_000_000))
+        assertEquals("1.2亿", com.bililitetv.ui.VideoCardAdapter.formatViewsFast(125_000_000))
+    }
+
+    @Test
+    fun searchActivity_shouldFocusResultsAfterReset() {
+        assertTrue(com.bililitetv.ui.SearchActivity.shouldFocusResultsAfterReset(autoFocusResults = false, pendingFocusResults = true, focusOnTabBar = true))
+        assertTrue(com.bililitetv.ui.SearchActivity.shouldFocusResultsAfterReset(autoFocusResults = true, pendingFocusResults = false, focusOnTabBar = false))
+        assertFalse(com.bililitetv.ui.SearchActivity.shouldFocusResultsAfterReset(autoFocusResults = true, pendingFocusResults = false, focusOnTabBar = true))
+        assertFalse(com.bililitetv.ui.SearchActivity.shouldFocusResultsAfterReset(autoFocusResults = false, pendingFocusResults = false, focusOnTabBar = false))
+    }
 }
