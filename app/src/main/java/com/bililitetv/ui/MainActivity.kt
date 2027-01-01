@@ -50,6 +50,11 @@ class MainActivity : AppCompatActivity() {
         private const val DEFAULT_CACHE_TTL_MS = 10L * 60_000L
         private const val PREFETCH_COVER_LIMIT = 12
         private val DYNAMIC_FILTER_CHIPS = listOf("全部")
+
+        internal fun nextSectionOrdinal(currentOrdinal: Int, totalSections: Int, delta: Int): Int {
+            if (totalSections <= 1) return 0
+            return (currentOrdinal + delta).mod(totalSections)
+        }
     }
 
     private enum class Section { RECOMMEND, DISCOVER, DYNAMIC, BANGUMI, LIVE, LIBRARY }
@@ -271,17 +276,20 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (item.seasonId > 0L) return
-        if (!item.bvid.startsWith("BV", ignoreCase = true) || item.cid <= 0L) return
+        if (!item.bvid.startsWith("BV", ignoreCase = true)) return
         val qn = authStorage.preferredQn
-        if (com.bililitetv.util.StreamPrefetchCache.containsFresh(item.bvid, item.cid, qn)) return
+        if (item.cid > 0L && com.bililitetv.util.StreamPrefetchCache.containsFresh(item.bvid, item.cid, qn)) return
+        if (item.cid <= 0L && com.bililitetv.util.StreamPrefetchCache.containsFreshForBvid(item.bvid, qn)) return
         focusStreamPrefetchJob = lifecycleScope.launch {
             kotlinx.coroutines.delay(450L)
             if (isFinishing || isDestroyed) return@launch
-            if (com.bililitetv.util.StreamPrefetchCache.containsFresh(item.bvid, item.cid, qn)) return@launch
             runCatching {
-                val info = biliApi.fetchPlayStream(item.bvid, item.cid, qn)
+                val resolvedCid = if (item.cid > 0L) item.cid else biliApi.fetchVideoDetail(item.bvid).cid
+                if (resolvedCid <= 0L || isFinishing || isDestroyed) return@runCatching
+                if (com.bililitetv.util.StreamPrefetchCache.containsFresh(item.bvid, resolvedCid, qn)) return@runCatching
+                val info = biliApi.fetchPlayStream(item.bvid, resolvedCid, qn)
                 if (!isFinishing && !isDestroyed) {
-                    com.bililitetv.util.StreamPrefetchCache.put(item.bvid, item.cid, qn, info)
+                    com.bililitetv.util.StreamPrefetchCache.put(item.bvid, resolvedCid, qn, info)
                 }
             }.onFailure { err ->
                 if (err is kotlinx.coroutines.CancellationException) throw err
@@ -1816,6 +1824,19 @@ class MainActivity : AppCompatActivity() {
         }
         if (keyCode == KeyEvent.KEYCODE_MEDIA_REWIND && currentSection == Section.RECOMMEND) {
             undoRecommendRefresh()
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_SEARCH) {
+            cancelPendingTopTabSwitch()
+            startActivity(Intent(this, SearchActivity::class.java))
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_CHANNEL_UP || keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN) {
+            cancelPendingTopTabSwitch()
+            val sections = Section.values()
+            val delta = if (keyCode == KeyEvent.KEYCODE_CHANNEL_UP) +1 else -1
+            val nextIdx = nextSectionOrdinal(currentSection.ordinal, sections.size, delta)
+            selectSection(sections[nextIdx])
             return true
         }
         return super.onKeyDown(keyCode, event)

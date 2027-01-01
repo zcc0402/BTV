@@ -1036,4 +1036,13 @@ class BtvCoreUnitTest {
         assertEquals(2, com.bililitetv.ui.LivePlayerActivity.nextLiveLineIndex(1, 3))
         assertEquals(0, com.bililitetv.ui.LivePlayerActivity.nextLiveLineIndex(2, 3))
     }
+
+    @Test
+    fun mainActivity_nextSectionOrdinalWrapsBothWays() {
+        assertEquals(0, com.bililitetv.ui.MainActivity.nextSectionOrdinal(0, 1, +1))
+        assertEquals(1, com.bililitetv.ui.MainActivity.nextSectionOrdinal(0, 6, +1))
+        assertEquals(0, com.bililitetv.ui.MainActivity.nextSectionOrdinal(5, 6, +1))
+        assertEquals(5, com.bililitetv.ui.MainActivity.nextSectionOrdinal(0, 6, -1))
+        assertEquals(4, com.bililitetv.ui.MainActivity.nextSectionOrdinal(5, 6, -1))
+    }
 }
