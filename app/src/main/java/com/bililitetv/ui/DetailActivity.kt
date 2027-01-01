@@ -389,7 +389,7 @@ class DetailActivity : AppCompatActivity() {
 
     private fun prefetchDetailStream(targetBvid: String, targetCid: Long) {
         if (!targetBvid.startsWith("BV", ignoreCase = true) || targetCid <= 0L) return
-        val qn = authStorage.preferredQn
+        val qn = BiliApp.authStorage.preferredQn
         if (com.bililitetv.util.StreamPrefetchCache.containsFresh(targetBvid, targetCid, qn)) return
         detailStreamPrefetchJob?.cancel()
         detailStreamPrefetchJob = lifecycleScope.launch {
