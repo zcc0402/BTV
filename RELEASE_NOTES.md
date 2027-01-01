@@ -1,3 +1,12 @@
+## v5.108.0 (2027-01-01)
+- **播放器全链路切换 OkHttpDataSource（HTTP/2 音视频复用 + 温连接池 + DNS 偏好生效）**：
+  - 引入 `media3-datasource-okhttp`，点播（`PlayerActivity`）与直播（`LivePlayerActivity`）全面替换原有 `HttpURLConnection`（`DefaultHttpDataSource`），DASH 音视频双轨在同一 CDN 节点共享单条 HTTP/2 TLS 连接并复用温连接池，显著减少起播、切集、快进与换台的重复握手延迟。
+  - 专用 `mediaHttpClient` 继承 `IpPreferenceDns`（用户在设置中选择的 IPv4/IPv6 策略首次对点播/直播视频流生效），同时隔离 B 站 Cookie 不向第三方 CDN 泄露。
+- **CDN 温连接预建连与卡顿快切**：
+  - 首页、搜索页、空间页、详情页及下一集/下一频道预热流地址完成后，后台自动向目标 CDN 节点发送 1 字节 `Range: bytes=0-0` 探测包预热 DNS/TCP/TLS 连接（按域名 45 秒冷却去重），点击播放或切集时直接复用热管道拉取首帧。
+  - 点播缓冲卡顿看门狗超时由 `8.5s` 缩短至 `5.5s`（-35% 卡顿死等），遇劣质 CDN 节点更快自动切至备用线路。
+- **单元测试补充**：新增 `BiliHttpClient.shouldPrewarmMediaHost` 冷却策略与 `StreamPrefetchCache.onStreamCached` 预热联动单元测试。
+
 ## v5.107.0 (2027-01-01)
 - **快进快退 / Seek 跟手与 4K 硬解定位提速**：
   - 遥控器长按左右键/快进快退键连续拖动后松手立即提交 `seekTo`（消除原有 450ms 松手死等）；单次/连按步进防抖由 `450ms` 缩短至 `260ms`（保留连按叠加窗口的同时响应提速 42%）。

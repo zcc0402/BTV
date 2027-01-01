@@ -59,6 +59,9 @@ class BiliApp : Application(), ImageLoaderFactory {
         }
         sponsorBlockApi = SponsorBlockApi(httpClient.sharedBaseClient)
         recommendEngine = RecommendFeedEngine(authStorage)
+        com.bililitetv.util.StreamPrefetchCache.onStreamCached = { info ->
+            info.videoUrls.firstOrNull()?.let { httpClient.prewarmMediaConnection(it) }
+        }
     }
 
     override fun newImageLoader(): ImageLoader {

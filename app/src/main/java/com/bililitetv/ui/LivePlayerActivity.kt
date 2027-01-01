@@ -19,7 +19,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
@@ -359,6 +358,7 @@ class LivePlayerActivity : AppCompatActivity() {
                         if (oldest != null) prefetchedLiveStreams.remove(oldest)
                     }
                     prefetchedLiveStreams[key] = System.currentTimeMillis() to info
+                    info.urls.firstOrNull()?.let { BiliApp.httpClient.prewarmMediaConnection(it, BiliHttpClient.LIVE_REFERER) }
                 }
             }.onFailure { err ->
                 if (err is kotlinx.coroutines.CancellationException) throw err
@@ -452,14 +452,7 @@ class LivePlayerActivity : AppCompatActivity() {
     private fun playStreamUrl(streamUrl: String) {
         val lineHint = if (liveStreamUrls.size > 1) "  ·  线路 ${activeLineIndex + 1}/${liveStreamUrls.size}" else ""
         binding.tvLiveMeta.text = "直播 · ${liveQnLabel(currentLiveQn)}$lineHint"
-        val dataSourceFactory = DefaultHttpDataSource.Factory()
-            .setDefaultRequestProperties(
-                mapOf(
-                    "Referer" to "https://live.bilibili.com/",
-                    "User-Agent" to BiliHttpClient.USER_AGENT
-                )
-            )
-            .setAllowCrossProtocolRedirects(true)
+        val dataSourceFactory = BiliApp.httpClient.createMediaDataSourceFactory(BiliHttpClient.LIVE_REFERER)
         val mediaItem = MediaItem.fromUri(streamUrl)
         val source = if (streamUrl.contains(".m3u8")) {
             HlsMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)

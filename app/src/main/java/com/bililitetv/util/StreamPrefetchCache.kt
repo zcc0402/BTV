@@ -33,10 +33,15 @@ object StreamPrefetchCache {
 
     fun key(bvid: String, cid: Long, qn: Int): String = "$bvid:$cid:$qn"
 
-    @Synchronized
+    @Volatile
+    var onStreamCached: ((PlayStreamInfo) -> Unit)? = null
+
     fun put(bvid: String, cid: Long, qn: Int, info: PlayStreamInfo, nowMs: Long = System.currentTimeMillis()) {
         if (bvid.isBlank() || cid <= 0L) return
-        cache[key(bvid, cid, qn)] = Entry(bvid, cid, qn, nowMs, info)
+        synchronized(this) {
+            cache[key(bvid, cid, qn)] = Entry(bvid, cid, qn, nowMs, info)
+        }
+        runCatching { onStreamCached?.invoke(info) }
     }
 
     @Synchronized

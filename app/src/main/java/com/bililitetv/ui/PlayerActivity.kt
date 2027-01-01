@@ -23,7 +23,6 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -163,7 +162,7 @@ class PlayerActivity : AppCompatActivity() {
     internal lateinit var danmakuCoordinator: com.bililitetv.ui.player.PlayerDanmakuCoordinator
     internal var commentsLoadJob: Job? = null
     internal var hasRefreshedExpiredStream = false
-    private val bufferingTimeoutMs = 8500L
+    private val bufferingTimeoutMs = 5500L
     private val bufferingWatchdogRunnable = Runnable {
         val exo = player ?: return@Runnable
         if (exo.playbackState != Player.STATE_BUFFERING || !exo.playWhenReady) return@Runnable
@@ -1285,14 +1284,7 @@ class PlayerActivity : AppCompatActivity() {
 
     internal fun startExoPlayback(streamInfo: PlayStreamInfo, resumeSec: Int, resumeMsOverride: Long = -1L, autoPlay: Boolean = true) {
         val exo = player ?: return
-        val dataSourceFactory = DefaultHttpDataSource.Factory()
-            .setDefaultRequestProperties(
-                mapOf(
-                    "Referer" to BiliHttpClient.REFERER,
-                    "User-Agent" to BiliHttpClient.USER_AGENT
-                )
-            )
-            .setAllowCrossProtocolRedirects(true)
+        val dataSourceFactory = BiliApp.httpClient.createMediaDataSourceFactory(BiliHttpClient.REFERER)
 
         val videoUrl = streamInfo.videoUrls.getOrElse(cdnIndex) { streamInfo.videoUrls.firstOrNull().orEmpty() }
         if (videoUrl.isBlank()) {
@@ -2415,6 +2407,7 @@ class PlayerActivity : AppCompatActivity() {
                     if (oldest != null) prefetchedStreams.remove(oldest)
                 }
                 prefetchedStreams[resolvedKey] = System.currentTimeMillis() to info
+                info.videoUrls.firstOrNull()?.let { BiliApp.httpClient.prewarmMediaConnection(it) }
             }.onFailure { err ->
                 if (err is kotlinx.coroutines.CancellationException) throw err
             }

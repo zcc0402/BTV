@@ -831,4 +831,36 @@ class BtvCoreUnitTest {
             dir.delete()
         }
     }
+
+    @Test
+    fun biliHttpClient_mediaPrewarmCooldownAndStreamPrefetchHook() {
+        val http = com.bililitetv.network.BiliHttpClient
+        assertFalse(http.shouldPrewarmMediaHost("", nowMs = 10_000L, lastWarmedMs = null))
+        assertTrue(http.shouldPrewarmMediaHost("upos-sz-mirrorcos.bilivideo.com", nowMs = 10_000L, lastWarmedMs = null))
+        assertFalse(http.shouldPrewarmMediaHost("upos-sz-mirrorcos.bilivideo.com", nowMs = 30_000L, lastWarmedMs = 10_000L))
+        assertTrue(http.shouldPrewarmMediaHost("upos-sz-mirrorcos.bilivideo.com", nowMs = 55_000L, lastWarmedMs = 10_000L))
+
+        val cache = com.bililitetv.util.StreamPrefetchCache
+        val prevHook = cache.onStreamCached
+        val captured = mutableListOf<String>()
+        try {
+            cache.clear()
+            cache.onStreamCached = { info -> captured += info.videoUrls.firstOrNull().orEmpty() }
+            val dummy = com.bililitetv.model.PlayStreamInfo(
+                videoUrls = listOf("https://upos-sz-mirrorcos.bilivideo.com/test.m4s"),
+                audioUrls = emptyList(),
+                isDash = true,
+                actualQn = 80,
+                qualityLabel = "1080P",
+                availableQns = listOf(80)
+            )
+            cache.put("", 100L, 80, dummy)
+            assertTrue(captured.isEmpty())
+            cache.put("BV1prewarm01", 100L, 80, dummy)
+            assertEquals(listOf("https://upos-sz-mirrorcos.bilivideo.com/test.m4s"), captured)
+        } finally {
+            cache.onStreamCached = prevHook
+            cache.clear()
+        }
+    }
 }
