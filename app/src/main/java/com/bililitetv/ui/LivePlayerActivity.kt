@@ -369,7 +369,7 @@ class LivePlayerActivity : AppCompatActivity() {
 
         livePrefetchJob?.cancel()
         livePrefetchJob = lifecycleScope.launch {
-            delay(2_500L)
+            delay(1_200L)
             for (targetRoomId in targetRoomIds) {
                 if (isFinishing || isDestroyed) return@launch
                 if (com.bililitetv.util.LiveStreamPrefetchCache.containsFresh(targetRoomId, qn)) continue
@@ -377,6 +377,7 @@ class LivePlayerActivity : AppCompatActivity() {
                     val info = biliApi.fetchLiveStreamInfo(targetRoomId, qn)
                     if (!isFinishing && !isDestroyed && info.liveStatus != 0) {
                         com.bililitetv.util.LiveStreamPrefetchCache.put(targetRoomId, qn, info)
+                        BiliApp.httpClient.prewarmMediaConnection(info.url, BiliHttpClient.LIVE_REFERER)
                     }
                 }.onFailure { err ->
                     if (err is kotlinx.coroutines.CancellationException) throw err

@@ -1,3 +1,7 @@
+## v5.125.0 (2027-01-02)
+- **「随心看」双步前瞻预取与 CDN 预热**：`TvChannelFeed` 换台预取由单步扩展至 2 步前瞻（`peekPrefetchTargets(lookahead = 2)`），连续按频道键切台不再二次冷等；移除缓存满时的整表清空改为逐出最旧条目，并在预取写入后立即触发 `prewarmStreamConnections` 预热音视频 CDN 连接。
+- **直播换台与空间/浮层起播全链路预热**：`LivePlayerActivity` 邻台预取延迟由 `2500ms` 缩短至 `1200ms` 并预热邻台直播 CDN 连接；同步补齐播放器底部推荐/选集浮层及 UP 主空间页（视频/直播）的 CDN 连接预热，缩短切台与点击起播的首帧等待。
+
 ## v5.124.0 (2027-01-01)
 - **高密度弹幕零抖动位图池**：`DanmakuOverlayView` 离屏位图池容量由 16 提升至 48，新增最佳适配（best-fit）近似尺寸位图复用策略（`selectReusableBitmapIndex`）并消除每条弹幕生成时的 `Triple` / `FontMetrics` 临时对象分配，显著降低高密度弹幕场景下的位图反复销毁重建与 4K 播放掉帧风险。
 - **详情页与搜索页全链路 CDN 连接预热**：详情页进页预取、分 P/合集选集聚焦预取、相关推荐聚焦预取以及搜索结果（视频/直播）聚焦预取在写入流地址缓存后立即触发 `prewarmStreamConnections` / `prewarmMediaConnection`，提前完成 DNS + TCP + TLS 握手，缩短从详情页/选集/搜索页点击起播的首帧出画等待。

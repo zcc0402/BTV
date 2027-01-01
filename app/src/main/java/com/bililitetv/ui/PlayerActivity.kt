@@ -2471,6 +2471,7 @@ class PlayerActivity : AppCompatActivity() {
                 val info = biliApi.fetchPlayStream(targetBvid, resolvedCid, qn, epId = epId)
                 if (!isFinishing && !isDestroyed) {
                     com.bililitetv.util.StreamPrefetchCache.put(targetBvid, resolvedCid, qn, info)
+                    BiliApp.httpClient.prewarmStreamConnections(info.videoUrls.firstOrNull(), info.audioUrls.firstOrNull())
                 }
             }.onFailure { err ->
                 if (err is kotlinx.coroutines.CancellationException) throw err

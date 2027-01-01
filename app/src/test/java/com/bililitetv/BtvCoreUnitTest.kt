@@ -1211,4 +1211,29 @@ assertEquals(-1, com.bililitetv.ui.SpaceActivity.nextVisibleHeaderIndex(0, 0, +1
         assertEquals(-1, com.bililitetv.ui.DanmakuOverlayView.selectReusableBitmapIndex(emptyList(), 256, 64))
         assertEquals(-1, com.bililitetv.ui.DanmakuOverlayView.selectReusableBitmapIndex(pool1, 0, 64))
     }
+
+    @Test
+fun tvChannelFeedLookaheadTargets() {
+val feed = com.bililitetv.util.TvChannelFeed()
+assertTrue(feed.peekPrefetchTargets(2).isEmpty())
+val items = listOf(
+com.bililitetv.model.VideoItem("BV1a", 1L, 10L, "t1", "", "up", 60, 100L),
+com.bililitetv.model.VideoItem("BV1b", 2L, 20L, "t2", "", "up", 60, 100L),
+com.bililitetv.model.VideoItem("BV1c", 3L, 30L, "t3", "", "up", 60, 100L),
+com.bililitetv.model.VideoItem("BV1d", 4L, 40L, "t4", "", "up", 60, 100L)
+)
+feed.seed(items, startIndex = 0, shuffleAll = false)
+val first2 = feed.peekPrefetchTargets(2)
+assertEquals(2, first2.size)
+assertEquals(2, first2.map { it.bvid }.toSet().size)
+assertTrue(first2.none { it.bvid == "BV1a" })
+assertTrue(feed.peekPrefetchTargets(0).isEmpty())
+// Advance to index 2 (only 1 item remains ahead)
+feed.step(+1)
+feed.step(+1)
+assertEquals(1, feed.peekPrefetchTargets(2).size)
+// Advance to last index (0 items remain ahead)
+feed.step(+1)
+assertTrue(feed.peekPrefetchTargets(2).isEmpty())
+}
 }

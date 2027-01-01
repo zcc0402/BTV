@@ -82,6 +82,15 @@ class TvChannelFeed {
     fun peekNext(): VideoItem? = queue.getOrNull(currentIndex + 1)
 
     @Synchronized
+    fun peekPrefetchTargets(lookahead: Int = 2): List<VideoItem> {
+        if (lookahead <= 0 || queue.isEmpty()) return emptyList()
+        val start = currentIndex + 1
+        if (start >= queue.size) return emptyList()
+        val endExclusive = (start + lookahead).coerceAtMost(queue.size)
+        return queue.subList(start, endExclusive).toList()
+    }
+
+    @Synchronized
     fun channelNumber(): Int = currentIndex + 1
 
     @Synchronized
@@ -185,29 +194,38 @@ class TvChannelFeed {
             }
         }
         if (mySeedGen != seedGen) return@withContext
-        val next = peekNext() ?: return@withContext
-        val existing = prefetchedStreams[next.bvid]
-        if (existing != null && System.currentTimeMillis() - existing.fetchedAtMs <= PREFETCH_TTL_MS) {
-            return@withContext
-        }
-        try {
-            var cid = next.cid
-            if (cid <= 0L) {
-                cid = biliApi.fetchVideoDetail(next.bvid).cid
+        val targets = peekPrefetchTargets(lookahead = 2)
+        for (next in targets) {
+            if (mySeedGen != seedGen) return@withContext
+            val existing = prefetchedStreams[next.bvid]
+            if (existing != null && System.currentTimeMillis() - existing.fetchedAtMs <= PREFETCH_TTL_MS) {
+                continue
             }
-            if (cid > 0L && mySeedGen == seedGen) {
-                if (prefetchedCids.size > 6) prefetchedCids.clear()
-                if (prefetchedStreams.size > 4) prefetchedStreams.clear()
-                prefetchedCids[next.bvid] = cid
-                val info = biliApi.fetchPlayStream(next.bvid, cid, preferredQn)
-                if (mySeedGen == seedGen) {
-                    prefetchedStreams[next.bvid] = PrefetchedStream(info, System.currentTimeMillis())
+            try {
+                var cid = if (next.cid > 0L) next.cid else (prefetchedCids[next.bvid] ?: 0L)
+                if (cid <= 0L) {
+                    cid = biliApi.fetchVideoDetail(next.bvid).cid
                 }
+                if (cid > 0L && mySeedGen == seedGen) {
+                    if (prefetchedCids.size >= 8) {
+                        prefetchedCids.keys.firstOrNull()?.let { prefetchedCids.remove(it) }
+                    }
+                    prefetchedCids[next.bvid] = cid
+                    val info = biliApi.fetchPlayStream(next.bvid, cid, preferredQn)
+                    if (mySeedGen == seedGen) {
+                        if (prefetchedStreams.size >= 6) {
+                            val oldestKey = prefetchedStreams.entries.minByOrNull { it.value.fetchedAtMs }?.key
+                            if (oldestKey != null) prefetchedStreams.remove(oldestKey)
+                        }
+                        prefetchedStreams[next.bvid] = PrefetchedStream(info, System.currentTimeMillis())
+                        BiliApp.httpClient.prewarmStreamConnections(info.videoUrls.firstOrNull(), info.audioUrls.firstOrNull())
+                    }
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                Unit
             }
-        } catch (ce: kotlinx.coroutines.CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            Unit
         }
     }
 }
