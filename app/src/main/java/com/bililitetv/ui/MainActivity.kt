@@ -320,10 +320,6 @@ class MainActivity : AppCompatActivity() {
                 pageIndex = 1
                 hasMore = true
                 saveCurrentTabCache()
-                if (snapSection == Section.RECOMMEND) {
-                    cachedRecommendItems = fresh
-                    com.bililitetv.util.HomeFeedDiskCache.saveAsync(cacheDir, currentAccountKey(), fresh)
-                }
             }
         }
     }
@@ -972,6 +968,10 @@ class MainActivity : AppCompatActivity() {
                 pageIndex = 1
                 hasMore = true
                 saveCurrentTabCache()
+                if (snapSection == Section.RECOMMEND) {
+                    cachedRecommendItems = fresh
+                    com.bililitetv.util.HomeFeedDiskCache.saveAsync(cacheDir, currentAccountKey(), fresh)
+                }
             }
         }
     }
