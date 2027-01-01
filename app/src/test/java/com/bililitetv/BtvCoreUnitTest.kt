@@ -896,4 +896,14 @@ class BtvCoreUnitTest {
             sc.clear()
         }
     }
+
+    @Test
+    fun detailActivity_lookaheadCoverRangeBounds() {
+        val fn = com.bililitetv.ui.DetailActivity.Companion::computeLookaheadCoverRange
+        assertEquals(1..8, fn(0, 20, 4))
+        assertEquals(15..19, fn(14, 20, 4))
+        assertTrue(fn(19, 20, 4).isEmpty())
+        assertTrue(fn(-1, 20, 4).isEmpty())
+        assertTrue(fn(0, 0, 4).isEmpty())
+    }
 }

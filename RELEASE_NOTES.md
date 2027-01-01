@@ -1,3 +1,11 @@
+## v5.110.0 (2027-01-01)
+- **视频详情页全链路并行加载与进页即预热播放流**（`DetailActivity`）：
+  - 进详情页时若携带 `cid` 立即启动 `prefetchDetailStream`（同步触发 CDN HTTP/2 温连接预建连），不再等待 `fetchVideoDetail` 返回；同时将仅依赖 `bvid` 的「相关推荐」与「视频标签」改为与 `fetchVideoDetail` 并发请求，消除整次串行网络往返延迟（约 250–450ms），并新增 `BTV_PERF detail_ready_ms` / `detail_related_ms` 性能打点。
+- **详情页相关推荐 2 行前瞻预取、焦点悬停秒播与长按直播**（`DetailActivity`）：
+  - 补齐详情页 4 列相关推荐网格的 `onItemFocusedAt` 2 行前瞻封面预取（去重上限 192）与 450ms 焦点悬停播放流预热，滚动翻页无白图闪烁、点击卡片即享秒播。
+  - 新增相关推荐卡片长按确定键直接进入播放器开播（省去进详情页再点播放的 2 次遥控器按键）。
+- **单元测试补充**：新增 `DetailActivity.computeLookaheadCoverRange` 边界单元测试。
+
 ## v5.109.0 (2027-01-01)
 - **搜索响应秒出与遥控键盘联想提速**（`SearchResultCache`、`SearchActivity`）：
   - 新增 3 分钟 TTL 内存 LRU 搜索结果缓存（按「关键词 + 分类 + 排序」隔离，上限 16 组），遥控器左右横扫「视频 / 专栏 / 影视 / 番剧 / UP 主 / 直播」或切换排序再回看时 `0ms` 秒出结果，消除重复网络等待与加载闪烁；再次点击「搜索」或「重试」自动绕过缓存强制刷新，并补充 `BTV_PERF search_ms` 打点。

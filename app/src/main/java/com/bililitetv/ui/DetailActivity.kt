@@ -5,6 +5,8 @@ import com.bililitetv.R
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.os.Bundle
+import android.os.SystemClock
+import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.widget.ImageButton
@@ -25,6 +27,7 @@ import com.bililitetv.model.VideoDetail
 import com.bililitetv.model.VideoItem
 import com.bililitetv.network.BiliApi
 import com.bililitetv.util.ImageUrlOptimizer
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class DetailActivity : AppCompatActivity() {
@@ -36,6 +39,14 @@ class DetailActivity : AppCompatActivity() {
         const val EXTRA_AUTHOR = "extra_author"
         const val EXTRA_COVER = "extra_cover"
         const val EXTRA_PROGRESS_SEC = "extra_progress_sec"
+
+        internal fun computeLookaheadCoverRange(focusedPos: Int, totalSize: Int, spanCount: Int): IntRange {
+            if (focusedPos < 0 || totalSize <= 0 || spanCount <= 0) return IntRange.EMPTY
+            val start = focusedPos + 1
+            if (start >= totalSize) return IntRange.EMPTY
+            val endInclusive = (start + spanCount * 2 - 1).coerceAtMost(totalSize - 1)
+            return start..endInclusive
+        }
     }
 
     private lateinit var binding: ActivityDetailBinding
@@ -63,6 +74,8 @@ class DetailActivity : AppCompatActivity() {
     private var lastRelatedSeedBvid = ""
     private var isLoadingRelated = false
     private var relatedHasMore = true
+    private val prefetchedRelatedCovers = LinkedHashSet<String>()
+    private var relatedFocusPrefetchJob: kotlinx.coroutines.Job? = null
     private val inFlightInteractActions = HashSet<String>()
     private var commentsPopupDialog: android.app.Dialog? = null
 
@@ -119,7 +132,12 @@ class DetailActivity : AppCompatActivity() {
 
         relatedAdapter = VideoCardAdapter(
             onClick = { item -> openRelated(item) },
-            onNearEnd = { loadMoreRelatedVideos() }
+            onLongClick = { item -> playRelatedDirectly(item) },
+            onNearEnd = { loadMoreRelatedVideos() },
+            onItemFocusedAt = { item, pos ->
+                prefetchRelatedCoversAhead(pos)
+                scheduleRelatedFocusStreamPrefetch(item)
+            }
         )
         binding.rvRelated.layoutManager = TvGridLayoutManager(this, 4, trapHorizontalEdges = true)
             .apply { initialPrefetchItemCount = 8 }
@@ -152,21 +170,58 @@ class DetailActivity : AppCompatActivity() {
         (binding.rvComments.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)?.supportsChangeAnimations = false
     }
 
+    private fun enqueueRelatedCoverPrefetch(rawUrl: String) {
+        val url = ImageUrlOptimizer.forCardCover(rawUrl)
+        if (url.isBlank() || !prefetchedRelatedCovers.add(url)) return
+        if (prefetchedRelatedCovers.size > 192) {
+            val iter = prefetchedRelatedCovers.iterator()
+            repeat(48) { if (iter.hasNext()) { iter.next(); iter.remove() } }
+        }
+        Coil.imageLoader(this).enqueue(
+            ImageRequest.Builder(this)
+                .data(url)
+                .size(VideoCardAdapter.COVER_WIDTH, VideoCardAdapter.COVER_HEIGHT)
+                .allowRgb565(true)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .build()
+        )
+    }
+
     private fun prefetchRelatedCovers(list: List<VideoItem>) {
         if (list.isEmpty()) return
-        val loader = Coil.imageLoader(this)
-        list.take(8).forEach { item ->
-            val url = ImageUrlOptimizer.forCardCover(item.coverUrl)
-            if (url.isNotBlank()) {
-                loader.enqueue(
-                    ImageRequest.Builder(this)
-                        .data(url)
-                        .size(VideoCardAdapter.COVER_WIDTH, VideoCardAdapter.COVER_HEIGHT)
-                        .allowRgb565(true)
-                        .memoryCachePolicy(CachePolicy.ENABLED)
-                        .diskCachePolicy(CachePolicy.ENABLED)
-                        .build()
-                )
+        list.take(8).forEach { item -> enqueueRelatedCoverPrefetch(item.coverUrl) }
+    }
+
+    private fun prefetchRelatedCoversAhead(focusedPos: Int) {
+        if (isFinishing || isDestroyed) return
+        val items = relatedAdapter.currentItems()
+        val span = (binding.rvRelated.layoutManager as? GridLayoutManager)?.spanCount ?: 4
+        val range = computeLookaheadCoverRange(focusedPos, items.size, span)
+        for (i in range) {
+            enqueueRelatedCoverPrefetch(items[i].coverUrl)
+        }
+    }
+
+    private fun scheduleRelatedFocusStreamPrefetch(item: VideoItem) {
+        relatedFocusPrefetchJob?.cancel()
+        if (!item.bvid.startsWith("BV", ignoreCase = true)) return
+        val qn = BiliApp.authStorage.preferredQn
+        if (item.cid > 0L && com.bililitetv.util.StreamPrefetchCache.containsFresh(item.bvid, item.cid, qn)) return
+        if (item.cid <= 0L && com.bililitetv.util.StreamPrefetchCache.containsFreshForBvid(item.bvid, qn)) return
+        relatedFocusPrefetchJob = lifecycleScope.launch {
+            delay(450L)
+            if (isFinishing || isDestroyed) return@launch
+            runCatching {
+                val cid = if (item.cid > 0L) item.cid else biliApi.fetchVideoDetail(item.bvid).cid
+                if (cid <= 0L || isFinishing || isDestroyed) return@runCatching
+                if (com.bililitetv.util.StreamPrefetchCache.containsFresh(item.bvid, cid, qn)) return@runCatching
+                val info = biliApi.fetchPlayStream(item.bvid, cid, qn)
+                if (!isFinishing && !isDestroyed) {
+                    com.bililitetv.util.StreamPrefetchCache.put(item.bvid, cid, qn, info)
+                }
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
             }
         }
     }
@@ -405,10 +460,45 @@ class DetailActivity : AppCompatActivity() {
     }
 
     private fun loadDetailData(bvid: String) {
+        val detailStartedAtMs = SystemClock.elapsedRealtime()
+        val initialCid = intent.getLongExtra(EXTRA_CID, 0L)
+        if (initialCid > 0L) {
+            prefetchDetailStream(bvid, initialCid)
+        }
+        // Launch bvid-only requests (related videos + tags) in parallel with fetchVideoDetail to cut 1 full RTT
+        lifecycleScope.launch {
+            relatedSeenBvids.clear()
+            relatedSeenBvids.add(bvid)
+            relatedHasMore = true
+            val firstBatch = runCatching {
+                biliApi.fetchRelatedVideos(bvid)
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+            }.getOrDefault(emptyList()).filter { relatedSeenBvids.add(it.bvid) }
+            if (isFinishing || isDestroyed) return@launch
+            Log.i("BTV_PERF", "detail_related_ms=${SystemClock.elapsedRealtime() - detailStartedAtMs} count=${firstBatch.size} bvid=$bvid")
+            lastRelatedSeedBvid = firstBatch.lastOrNull()?.bvid.orEmpty()
+            relatedAdapter.submitNewList(firstBatch)
+            prefetchRelatedCovers(firstBatch)
+        }
+        lifecycleScope.launch {
+            val tags = runCatching { biliApi.fetchVideoTags(bvid) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .getOrDefault(emptyList())
+            if (isFinishing || isDestroyed) return@launch
+            videoTags = tags
+            if (tags.isNotEmpty()) {
+                tagAdapter.submit(tags.map { "#$it" }, -1)
+                binding.rvDetailTags.visibility = View.VISIBLE
+            } else {
+                binding.rvDetailTags.visibility = View.GONE
+            }
+        }
         lifecycleScope.launch {
             runCatching { biliApi.fetchVideoDetail(bvid) }
                 .onSuccess { d ->
                     if (isFinishing || isDestroyed) return@onSuccess
+                    Log.i("BTV_PERF", "detail_ready_ms=${SystemClock.elapsedRealtime() - detailStartedAtMs} bvid=${d.bvid}")
                     detail = d
                     prefetchDetailStream(d.bvid, d.cid)
                     binding.tvDetailTitle.text = d.title
@@ -436,33 +526,6 @@ class DetailActivity : AppCompatActivity() {
                         pageAdapter.submit(d.seasonEpisodes.map { it.title }, selectedPartIndex)
                     }
 
-                    launch {
-                        relatedSeenBvids.clear()
-                        relatedSeenBvids.add(d.bvid)
-                        relatedHasMore = true
-                        val firstBatch = runCatching {
-                            biliApi.fetchRelatedVideos(d.bvid)
-                        }.onFailure { err ->
-                            if (err is kotlinx.coroutines.CancellationException) throw err
-                        }.getOrDefault(emptyList()).filter { relatedSeenBvids.add(it.bvid) }
-                        if (isFinishing || isDestroyed) return@launch
-                        lastRelatedSeedBvid = firstBatch.lastOrNull()?.bvid.orEmpty()
-                        relatedAdapter.submitNewList(firstBatch)
-                        prefetchRelatedCovers(firstBatch)
-                    }
-                    launch {
-                        val tags = runCatching { biliApi.fetchVideoTags(d.bvid) }
-                            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-                            .getOrDefault(emptyList())
-                        if (isFinishing || isDestroyed) return@launch
-                        videoTags = tags
-                        if (tags.isNotEmpty()) {
-                            tagAdapter.submit(tags.map { "#$it" }, -1)
-                            binding.rvDetailTags.visibility = View.VISIBLE
-                        } else {
-                            binding.rvDetailTags.visibility = View.GONE
-                        }
-                    }
                     launch {
                         val fetched = runCatching { biliApi.fetchVideoInteractState(d.aid, d.upMid) }
                             .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
@@ -1179,6 +1242,20 @@ class DetailActivity : AppCompatActivity() {
                 putExtra(EXTRA_TITLE, item.title)
                 putExtra(EXTRA_AUTHOR, item.author)
                 putExtra(EXTRA_COVER, item.coverUrl)
+            }
+        )
+    }
+
+    private fun playRelatedDirectly(item: VideoItem) {
+        startActivity(
+            Intent(this, PlayerActivity::class.java).apply {
+                putExtra(PlayerActivity.EXTRA_BVID, item.bvid)
+                putExtra(PlayerActivity.EXTRA_AID, item.aid)
+                putExtra(PlayerActivity.EXTRA_TITLE, item.title)
+                putExtra(PlayerActivity.EXTRA_AUTHOR, item.author)
+                if (item.cid > 0L) putExtra(PlayerActivity.EXTRA_CIDS, longArrayOf(item.cid))
+                putExtra(PlayerActivity.EXTRA_COVER, item.coverUrl)
+                putExtra(PlayerActivity.EXTRA_PUB_DATE_SEC, item.pubDateSec)
             }
         )
     }
