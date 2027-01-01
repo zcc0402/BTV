@@ -732,4 +732,55 @@ class BtvCoreUnitTest {
         assertNull(cache.takeByBvid("BV1search0002", 80, nowMs = 300_000L))
         cache.clear()
     }
+
+    @Test
+    fun danmakuHeatmap_preservesMergedBurstWeightAndAdaptsBucketsToDuration() {
+        assertEquals(40, com.bililitetv.util.DanmakuHeatmap.recommendedBucketCount(30.0))
+        assertEquals(72, com.bililitetv.util.DanmakuHeatmap.recommendedBucketCount(300.0))
+        assertEquals(96, com.bililitetv.util.DanmakuHeatmap.recommendedBucketCount(1200.0))
+        assertEquals(120, com.bililitetv.util.DanmakuHeatmap.recommendedBucketCount(3600.0))
+        assertEquals(50f, com.bililitetv.util.DanmakuHeatmap.extractMergedWeight("前方高能 ×50"), 0.001f)
+        assertEquals(1f, com.bililitetv.util.DanmakuHeatmap.extractMergedWeight("普通弹幕"), 0.001f)
+
+        // Merged burst ("×50") at t=60s must dominate 5 unmerged items at t=10s
+        val items = mutableListOf(
+            DanmakuItem(60.0, 1, 0xFFFFFF, "前方高能 ×50")
+        )
+        repeat(5) { i -> items.add(DanmakuItem(10.0 + i * 0.2, 1, 0xFFFFFF, "普通$i")) }
+        val curve = com.bililitetv.util.DanmakuHeatmap.computeNormalizedCurve(items, 120.0, bucketCount = 24)
+        assertEquals(24, curve.size)
+        assertTrue(curve[12] > curve[2] * 3f)
+        // Silent regions must remain 0f (no artificial 0.06f noise floor)
+        assertEquals(0f, curve[20], 0.0001f)
+    }
+
+    @Test
+    fun danmakuHeatmap_rawSegmentAggregationAndBackfillSelection() {
+        // 24-minute video (4 segments): seg 1 loaded -> backfill must request 2, 3, 4
+        assertEquals(
+            listOf(2, 3, 4),
+            com.bililitetv.util.DanmakuHeatmap.selectBackfillSegments(totalSegments = 4, loadedSegments = setOf(1))
+        )
+        // 3-hour video (30 segments): capped at 20 sampled segments, always covering start & end
+        val sampled = com.bililitetv.util.DanmakuHeatmap.selectBackfillSegments(totalSegments = 30, loadedSegments = setOf(1))
+        assertTrue(sampled.size <= 19)
+        assertTrue(30 in sampled)
+        assertFalse(1 in sampled)
+
+        // Raw multi-segment timestamps produce peaks in both early and late parts of a 24-min video
+        val seg1 = FloatArray(30) { 120f } // t = 2m
+        val seg4 = FloatArray(45) { 1320f } // t = 22m
+        val curve = com.bililitetv.util.DanmakuHeatmap.computeNormalizedCurveFromSegments(
+            listOf(seg1, seg4),
+            durationSec = 1440.0,
+            bucketCount = 48
+        )
+        assertEquals(48, curve.size)
+        val earlyPeak = curve[4]   // ~120s / 1440s * 48 = 4
+        val midQuiet = curve[24]   // ~720s
+        val latePeak = curve[44]   // ~1320s / 1440s * 48 = 44
+        assertTrue(earlyPeak > 0.3f)
+        assertTrue(latePeak > earlyPeak)
+        assertEquals(0f, midQuiet, 0.0001f)
+    }
 }

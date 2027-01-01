@@ -63,6 +63,7 @@ class PlayerDanmakuCoordinator(
         blockColorful: Boolean,
         mergeRepeats: Boolean,
         currentPosSecProvider: () -> Double,
+        onRawSegmentTimestamps: ((segIndex: Int, timestampsSec: FloatArray) -> Unit)? = null,
         onApplied: (items: List<DanmakuItem>, isFirstSegment: Boolean, posSec: Double) -> Unit
     ) {
         if (sessionGen != currentGen || cid <= 0L || segIndex < 1) return
@@ -78,6 +79,10 @@ class PlayerDanmakuCoordinator(
                 }
                 if (sessionGen != currentGen) return@launch
                 loadedSegs.add(segIndex)
+                if (onRawSegmentTimestamps != null && rawSeg.isNotEmpty()) {
+                    val rawTimestamps = FloatArray(rawSeg.size) { idx -> rawSeg[idx].timeSec.toFloat() }
+                    onRawSegmentTimestamps(segIndex, rawTimestamps)
+                }
                 val segItems = withContext(Dispatchers.Default) {
                     DanmakuFilter.filterAndMerge(
                         items = rawSeg,

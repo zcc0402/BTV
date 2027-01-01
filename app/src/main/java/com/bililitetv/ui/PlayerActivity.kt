@@ -105,8 +105,13 @@ class PlayerActivity : AppCompatActivity() {
     internal var chapters: List<VideoChapter> = emptyList()
     internal var relatedVideos: List<VideoItem> = emptyList()
     internal var latestDanmakuItems: List<com.bililitetv.model.DanmakuItem> = emptyList()
-    internal var heatmapComputedCount: Int = 0
-    internal var heatmapComputedDurSec: Double = 0.0
+    internal val heatmapRawSegments = LinkedHashMap<Int, FloatArray>()
+    internal var heatmapDataVersion: Long = 0L
+    internal var heatmapRenderedVersion: Long = -1L
+    internal var heatmapRenderedDurSec: Double = 0.0
+    internal var heatmapComputeJob: Job? = null
+    internal var heatmapBackfillJob: Job? = null
+    internal var heatmapBackfillStartedForGen: Long = -1L
     internal var isTempFastForwardActive: Boolean = false
     internal var speedBeforeTempFastForward: Float = 1.0f
     internal var okLongPressJob: Job? = null
@@ -740,6 +745,8 @@ class PlayerActivity : AppCompatActivity() {
                     if (currentPartIndex + 1 < cids.size && prefetchNextJob == null) {
                         scheduleNextStreamPrefetch(delayMs = 3_000L)
                     }
+                    maybeRefreshHeatmapCurve()
+                    startHeatmapBackfillIfNeeded()
                     if (pendingCloudResumeMs > 0L) {
                         val targetMs = pendingCloudResumeMs
                         pendingCloudResumeMs = 0L
@@ -912,8 +919,15 @@ class PlayerActivity : AppCompatActivity() {
         danmakuCoordinator.reset(sessionGen)
         latestDanmakuItems = emptyList()
         binding.danmakuView.setDanmakuList(emptyList())
-        heatmapComputedCount = 0
-        heatmapComputedDurSec = 0.0
+        heatmapComputeJob?.cancel()
+        heatmapComputeJob = null
+        heatmapBackfillJob?.cancel()
+        heatmapBackfillJob = null
+        heatmapBackfillStartedForGen = -1L
+        heatmapRawSegments.clear()
+        heatmapDataVersion = 0L
+        heatmapRenderedVersion = -1L
+        heatmapRenderedDurSec = 0.0
         binding.pbCtrlProgress.setHeatmapCurve(FloatArray(0))
         commentsLoadJob?.cancel()
         skippedSegmentKeys.clear()
@@ -1054,8 +1068,9 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     internal fun ensureDanmakuSegmentLoaded(cid: Long, segIndex: Int) {
+        val sessionGen = partSessionGen
         danmakuCoordinator.ensureSegmentLoaded(
-            sessionGen = partSessionGen,
+            sessionGen = sessionGen,
             aid = aid,
             cid = cid,
             segIndex = segIndex,
@@ -1063,7 +1078,10 @@ class PlayerActivity : AppCompatActivity() {
             cloudKeywords = if (authStorage.danmakuCloudBlockEnabled) cloudDanmakuFilters else emptyList(),
             blockColorful = authStorage.danmakuBlockColorful,
             mergeRepeats = authStorage.danmakuMergeRepeat,
-            currentPosSecProvider = { (player?.currentPosition ?: 0L) / 1000.0 }
+            currentPosSecProvider = { (player?.currentPosition ?: 0L) / 1000.0 },
+            onRawSegmentTimestamps = { seg, rawTs ->
+                recordHeatmapSegment(sessionGen, seg, rawTs)
+            }
         ) { mergedSorted, isFirstSegment, posSec ->
             latestDanmakuItems = mergedSorted
             if (isFirstSegment) {
@@ -1076,19 +1094,74 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
+    internal fun recordHeatmapSegment(sessionGen: Long, segIndex: Int, rawTimestamps: FloatArray) {
+        if (sessionGen != partSessionGen || rawTimestamps.isEmpty()) return
+        heatmapRawSegments[segIndex] = rawTimestamps
+        heatmapDataVersion += 1L
+        maybeRefreshHeatmapCurve()
+    }
+
+    internal fun startHeatmapBackfillIfNeeded() {
+        val sessionGen = partSessionGen
+        if (heatmapBackfillStartedForGen == sessionGen) return
+        val durSec = (player?.duration ?: 0L) / 1000.0
+        val cid = cids.getOrNull(currentPartIndex) ?: 0L
+        if (durSec <= 360.0 || cid <= 0L) return
+        val totalSegs = kotlin.math.ceil(durSec / 360.0).toInt()
+        if (totalSegs <= 1) return
+
+        heatmapBackfillStartedForGen = sessionGen
+        val targetAid = aid
+        heatmapBackfillJob?.cancel()
+        heatmapBackfillJob = lifecycleScope.launch {
+            delay(1_500L)
+            if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
+            val missingSegs = com.bililitetv.util.DanmakuHeatmap.selectBackfillSegments(
+                totalSegments = totalSegs,
+                loadedSegments = heatmapRawSegments.keys.toSet()
+            )
+            for (seg in missingSegs) {
+                if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
+                if (heatmapRawSegments.containsKey(seg)) continue
+                val rawSeg = runCatching { biliApi.fetchSegmentedDanmaku(targetAid, cid, seg) }
+                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                    .getOrNull()
+                if (sessionGen != partSessionGen || isFinishing || isDestroyed) return@launch
+                if (!rawSeg.isNullOrEmpty()) {
+                    val ts = FloatArray(rawSeg.size) { idx -> rawSeg[idx].timeSec.toFloat() }
+                    recordHeatmapSegment(sessionGen, seg, ts)
+                }
+                delay(120L)
+            }
+        }
+    }
+
     internal fun maybeRefreshHeatmapCurve() {
         val durSec = (player?.duration ?: 0L) / 1000.0
-        val items = latestDanmakuItems
-        if (durSec < 10.0 || items.size < 8) return
-        if (items.size == heatmapComputedCount && kotlin.math.abs(durSec - heatmapComputedDurSec) < 2.0) return
-        heatmapComputedCount = items.size
-        heatmapComputedDurSec = durSec
+        if (durSec < 10.0) return
+        val segSnapshots = if (heatmapRawSegments.isNotEmpty()) {
+            heatmapRawSegments.values.toList()
+        } else {
+            emptyList()
+        }
+        val fallbackItems = if (segSnapshots.isEmpty()) latestDanmakuItems else emptyList()
+        if (segSnapshots.isEmpty() && fallbackItems.size < 8) return
+
+        val dataVer = if (segSnapshots.isNotEmpty()) heatmapDataVersion else fallbackItems.size.toLong()
+        if (dataVer == heatmapRenderedVersion && kotlin.math.abs(durSec - heatmapRenderedDurSec) < 2.0) return
+        heatmapRenderedVersion = dataVer
+        heatmapRenderedDurSec = durSec
         val sessionGen = partSessionGen
-        lifecycleScope.launch {
+        heatmapComputeJob?.cancel()
+        heatmapComputeJob = lifecycleScope.launch {
             val curve = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                com.bililitetv.util.DanmakuHeatmap.computeNormalizedCurve(items, durSec)
+                if (segSnapshots.isNotEmpty()) {
+                    com.bililitetv.util.DanmakuHeatmap.computeNormalizedCurveFromSegments(segSnapshots, durSec)
+                } else {
+                    com.bililitetv.util.DanmakuHeatmap.computeNormalizedCurve(fallbackItems, durSec)
+                }
             }
-            if (sessionGen == partSessionGen) {
+            if (sessionGen == partSessionGen && !isFinishing && !isDestroyed) {
                 binding.pbCtrlProgress.setHeatmapCurve(curve)
             }
         }
@@ -2492,6 +2565,9 @@ class PlayerActivity : AppCompatActivity() {
         videoshotLoadJob?.cancel()
         sponsorLoadJob?.cancel()
         relatedLoadJob?.cancel()
+        heatmapComputeJob?.cancel()
+        heatmapBackfillJob?.cancel()
+        heatmapRawSegments.clear()
         if (::danmakuCoordinator.isInitialized) danmakuCoordinator.cancelAll()
         commentsLoadJob?.cancel()
         seekPreviewJob?.cancel()

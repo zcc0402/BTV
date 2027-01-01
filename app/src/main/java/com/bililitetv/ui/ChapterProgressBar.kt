@@ -51,18 +51,33 @@ class ChapterProgressBar @JvmOverloads constructor(
     private var skipSpans: List<SegmentSpan> = emptyList()
     private var heatmapCurve: FloatArray = FloatArray(0)
     private val heatmapFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#28FFFFFF")
+        color = Color.parseColor("#22FFFFFF")
         style = Paint.Style.FILL
     }
     private val heatmapStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#78FFFFFF")
+        color = Color.parseColor("#66FFFFFF")
         style = Paint.Style.STROKE
         strokeWidth = 1.25f * density
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
+    private val heatmapPlayedFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#4D22D3EE")
+        style = Paint.Style.FILL
+    }
+    private val heatmapPlayedStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#CC22D3EE")
+        style = Paint.Style.STROKE
+        strokeWidth = 1.35f * density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
     private val heatmapFillPath = Path()
     private val heatmapStrokePath = Path()
+    private var heatmapPathDirty = true
+    private var cachedHeatmapW = -1f
+    private var cachedHeatmapH = -1f
+    private var cachedHeatmapFocused = false
     private var abLoopStartFrac: Float = -1f
     private var abLoopEndFrac: Float = -1f
     private val abLoopPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -108,7 +123,45 @@ class ChapterProgressBar @JvmOverloads constructor(
     fun setHeatmapCurve(curve: FloatArray) {
         if (heatmapCurve.contentEquals(curve)) return
         heatmapCurve = curve
+        heatmapPathDirty = true
         invalidate()
+    }
+
+    private fun rebuildHeatmapPathsIfNeeded(w: Float, h: Float, focused: Boolean, curveBaseY: Float, curveMaxH: Float) {
+        if (!heatmapPathDirty && cachedHeatmapW == w && cachedHeatmapH == h && cachedHeatmapFocused == focused) return
+        heatmapPathDirty = false
+        cachedHeatmapW = w
+        cachedHeatmapH = h
+        cachedHeatmapFocused = focused
+
+        val n = heatmapCurve.size
+        heatmapStrokePath.reset()
+        heatmapFillPath.reset()
+        if (n < 4) return
+
+        // Align bucket i strictly to its timeline center ((i + 0.5) / n) * w so peaks match seekbar ticks
+        val bucketW = w / n.toFloat()
+        val x0 = bucketW * 0.5f
+        val y0 = curveBaseY - heatmapCurve[0] * curveMaxH
+        heatmapStrokePath.moveTo(0f, curveBaseY)
+        heatmapFillPath.moveTo(0f, curveBaseY)
+        heatmapStrokePath.quadTo(x0 * 0.5f, y0, x0, y0)
+        heatmapFillPath.quadTo(x0 * 0.5f, y0, x0, y0)
+
+        var prevX = x0
+        var prevY = y0
+        for (i in 1 until n) {
+            val cx = (i + 0.5f) * bucketW
+            val cy = curveBaseY - heatmapCurve[i] * curveMaxH
+            val ctrlX = (prevX + cx) * 0.5f
+            heatmapStrokePath.cubicTo(ctrlX, prevY, ctrlX, cy, cx, cy)
+            heatmapFillPath.cubicTo(ctrlX, prevY, ctrlX, cy, cx, cy)
+            prevX = cx
+            prevY = cy
+        }
+        heatmapStrokePath.quadTo((prevX + w) * 0.5f, prevY, w, curveBaseY)
+        heatmapFillPath.quadTo((prevX + w) * 0.5f, prevY, w, curveBaseY)
+        heatmapFillPath.close()
     }
 
     fun setChapterFractions(fractions: List<Float>) {
@@ -157,36 +210,28 @@ class ChapterProgressBar @JvmOverloads constructor(
         val bottom = (top + barH).coerceAtMost(h)
         val radius = barH / 2f
 
-        // Smooth Bilibili-style danmaku density heatmap curve above the seek track
+        val pw = w * (progress.toFloat() / max.toFloat())
+
+        // Smooth Bilibili-style danmaku density heatmap curve above the seek track (cached path + played highlight)
         if (hasHeatmapRoom && heatmapCurve.size >= 4) {
             val curveBaseY = top - 2.5f * density
             val curveMaxH = (curveBaseY - 2f * density).coerceAtLeast(4f * density)
-            val n = heatmapCurve.size
-            val stepX = w / (n - 1).toFloat()
-            heatmapStrokePath.reset()
-            heatmapFillPath.reset()
-            val y0 = curveBaseY - heatmapCurve[0] * curveMaxH
-            heatmapStrokePath.moveTo(0f, y0)
-            heatmapFillPath.moveTo(0f, curveBaseY)
-            heatmapFillPath.lineTo(0f, y0)
-            var prevX = 0f
-            var prevY = y0
-            for (i in 1 until n) {
-                val cx = i * stepX
-                val cy = curveBaseY - heatmapCurve[i] * curveMaxH
-                val midX = (prevX + cx) * 0.5f
-                val midY = (prevY + cy) * 0.5f
-                heatmapStrokePath.quadTo(prevX, prevY, midX, midY)
-                heatmapFillPath.quadTo(prevX, prevY, midX, midY)
-                prevX = cx
-                prevY = cy
+            rebuildHeatmapPathsIfNeeded(w, h, focused, curveBaseY, curveMaxH)
+            val clipBottom = curveBaseY + 1.5f * density
+            if (pw > 0f) {
+                val savePlayed = canvas.save()
+                canvas.clipRect(0f, 0f, pw.coerceAtMost(w), clipBottom)
+                canvas.drawPath(heatmapFillPath, heatmapPlayedFillPaint)
+                canvas.drawPath(heatmapStrokePath, heatmapPlayedStrokePaint)
+                canvas.restoreToCount(savePlayed)
             }
-            heatmapStrokePath.lineTo(w, prevY)
-            heatmapFillPath.lineTo(w, prevY)
-            heatmapFillPath.lineTo(w, curveBaseY)
-            heatmapFillPath.close()
-            canvas.drawPath(heatmapFillPath, heatmapFillPaint)
-            canvas.drawPath(heatmapStrokePath, heatmapStrokePaint)
+            if (pw < w) {
+                val saveUnplayed = canvas.save()
+                canvas.clipRect(pw.coerceAtLeast(0f), 0f, w, clipBottom)
+                canvas.drawPath(heatmapFillPath, heatmapFillPaint)
+                canvas.drawPath(heatmapStrokePath, heatmapStrokePaint)
+                canvas.restoreToCount(saveUnplayed)
+            }
         }
 
         // Background track
@@ -201,7 +246,6 @@ class ChapterProgressBar @JvmOverloads constructor(
         }
 
         // Active playback progress
-        val pw = w * (progress.toFloat() / max.toFloat())
         if (pw > 0f) {
             rect.set(0f, top, pw, bottom)
             canvas.drawRoundRect(rect, radius, radius, progressPaint)
