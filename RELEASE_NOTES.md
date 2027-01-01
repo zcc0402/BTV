@@ -1,3 +1,12 @@
+## v5.107.0 (2027-01-01)
+- **快进快退 / Seek 跟手与 4K 硬解定位提速**：
+  - 遥控器长按左右键/快进快退键连续拖动后松手立即提交 `seekTo`（消除原有 450ms 松手死等）；单次/连按步进防抖由 `450ms` 缩短至 `260ms`（保留连按叠加窗口的同时响应提速 42%）。
+  - `ExoPlayer` 配置 `SeekParameters(2.5s, 2.5s)` 就近关键帧定位，避免 4K/8K 硬解器每次 seek 从上一个完整 GOP 逐帧解码导致卡顿；提交 seek 时同步预拉目标 6 分钟分段弹幕并增加 `BTV_PERF seek_ready_ms` 性能打点。
+- **弹幕爆发期渲染防掉帧（Bitmap 复用池 + 单帧限流）**：
+  - `DanmakuOverlayView` 新增 64px×16px 分桶 Bitmap 复用池（上限 16 块）与复用离屏 `Canvas`，消除高密度弹幕下每秒数 MB 原生 Bitmap 反复创建/回收引发的 GC 卡顿；单次刷新周期新增 `MAX_SPAWN_PER_TICK = 4` 栅格化上限，防止高能爆发帧一次性阻塞主线程掉帧。
+- **更新包缓存复用修复**（`UpdateManager`）：修复国内 CDN 镜像检查更新返回 `assetSizeBytes = 0` 时，取消安装器重试会绕过已校验本地 APK 缓存并重复下载的问题；改为统一经由 ZIP 结构与 `AndroidManifest.xml` 完整性校验复用本地缓存包。
+- **单元测试补充**：新增 `PlayerKeyRouter` 快进提交策略、`DanmakuOverlayView.bucketBitmapDim` 与 `UpdateManager.isCachedApkReusable` 单元测试。
+
 ## v5.106.0 (2027-01-01)
 - **高能弹幕进度条全链路重构与修复**：
   - **补全长视频全片高能数据**：`PlayerActivity` 新增低优先级后台分段补全（起播稳定 1.5s 后补拉缺失的 6 分钟分段，仅提取轻量 `FloatArray` 时间戳，不缓存未播分段文本、不触碰 15,000 条渲染上限，超长视频自动均匀采样上限 20 段），彻底修复 >6 分钟视频后半段高能曲线归零的问题。

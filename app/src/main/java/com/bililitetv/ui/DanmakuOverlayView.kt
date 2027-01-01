@@ -25,6 +25,19 @@ class DanmakuOverlayView @JvmOverloads constructor(
     attrs: AttributeSet? = null
 ) : View(context, attrs) {
 
+    companion object {
+        private const val MAX_SPAWN_PER_TICK = 4
+        private const val MAX_POOLED_BITMAPS = 16
+        private const val WIDTH_BUCKET_PX = 64
+        private const val HEIGHT_BUCKET_PX = 16
+
+        internal fun bucketBitmapDim(px: Int, step: Int, maxDim: Int): Int {
+            val clamped = px.coerceIn(1, maxDim)
+            val rounded = ((clamped + step - 1) / step) * step
+            return rounded.coerceAtMost(maxDim)
+        }
+    }
+
     private data class ActiveDanmaku(
         val item: DanmakuItem,
         val row: Int,
@@ -48,6 +61,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
         color = Color.BLACK
     }
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val offscreenCanvas = Canvas()
+    private val bitmapPool = ArrayDeque<Bitmap>(MAX_POOLED_BITMAPS)
 
     private var allItems: List<DanmakuItem> = emptyList()
     private val active = mutableListOf<ActiveDanmaku>()
@@ -162,6 +177,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
     override fun onDetachedFromWindow() {
         stopVsync()
         clearActive()
+        clearBitmapPool()
         choreographer = null
         super.onDetachedFromWindow()
     }
@@ -187,10 +203,37 @@ class DanmakuOverlayView @JvmOverloads constructor(
         }
     }
 
+    private fun clearBitmapPool() {
+        while (bitmapPool.isNotEmpty()) {
+            val bmp = bitmapPool.removeFirst()
+            if (!bmp.isRecycled) bmp.recycle()
+        }
+    }
+
+    private fun acquireBitmap(bw: Int, bh: Int): Bitmap {
+        val iter = bitmapPool.iterator()
+        while (iter.hasNext()) {
+            val cand = iter.next()
+            if (cand.isRecycled) {
+                iter.remove()
+                continue
+            }
+            if (cand.width == bw && cand.height == bh && cand.isMutable) {
+                iter.remove()
+                cand.eraseColor(Color.TRANSPARENT)
+                return cand
+            }
+        }
+        return Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+    }
+
     private fun recycleDanmakuBitmap(d: ActiveDanmaku) {
         val bmp = d.bitmap
         d.bitmap = null
-        if (bmp != null && !bmp.isRecycled) {
+        if (bmp == null || bmp.isRecycled) return
+        if (bmp.isMutable && bmp.width <= 1920 && bmp.height <= 256 && bitmapPool.size < MAX_POOLED_BITMAPS) {
+            bitmapPool.addLast(bmp)
+        } else {
             bmp.recycle()
         }
     }
@@ -207,17 +250,18 @@ class DanmakuOverlayView @JvmOverloads constructor(
         val pad = if (drawStroke) ceil(strokePaint.strokeWidth).toInt() + 2 else 2
         val fm = textPaint.fontMetrics
         val textHeight = (fm.descent - fm.ascent).coerceAtLeast(1f)
-        val bw = (ceil(textWidth).toInt() + pad * 2).coerceIn(1, 3840)
-        val bh = (ceil(textHeight).toInt() + pad * 2).coerceIn(1, 512)
+        val bw = bucketBitmapDim(ceil(textWidth).toInt() + pad * 2, WIDTH_BUCKET_PX, 3840)
+        val bh = bucketBitmapDim(ceil(textHeight).toInt() + pad * 2, HEIGHT_BUCKET_PX, 512)
         val baseline = pad - fm.ascent
         return try {
-            val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-            val c = Canvas(bmp)
+            val bmp = acquireBitmap(bw, bh)
+            offscreenCanvas.setBitmap(bmp)
             if (drawStroke) {
-                c.drawText(text, pad.toFloat(), baseline, strokePaint)
+                offscreenCanvas.drawText(text, pad.toFloat(), baseline, strokePaint)
             }
             textPaint.color = color
-            c.drawText(text, pad.toFloat(), baseline, textPaint)
+            offscreenCanvas.drawText(text, pad.toFloat(), baseline, textPaint)
+            offscreenCanvas.setBitmap(null)
             Triple(bmp, pad.toFloat(), baseline)
         } catch (_: Throwable) {
             Triple(null, pad.toFloat(), baseline)
@@ -378,9 +422,9 @@ class DanmakuOverlayView @JvmOverloads constructor(
         val maxRows = ((height * areaRatio) / lineHeight).toInt().coerceAtLeast(3)
 
         var rowMapsBuilt = false
-        var spawnedAny = false
+        var spawnedCount = 0
 
-        while (nextIndex < allItems.size && allItems[nextIndex].timeSec <= positionSec) {
+        while (nextIndex < allItems.size && allItems[nextIndex].timeSec <= positionSec && spawnedCount < MAX_SPAWN_PER_TICK) {
             val item = allItems[nextIndex]
             nextIndex++
             if (positionSec - item.timeSec > 1.0 || active.size >= maxOnScreen) continue
@@ -429,13 +473,13 @@ class DanmakuOverlayView @JvmOverloads constructor(
                     )
                     scrollRowBusy[row] = true
                 }
-                spawnedAny = true
+                spawnedCount++
             }
         }
 
         if (active.isNotEmpty()) {
             startVsyncIfNeeded()
-            if (spawnedAny) invalidate()
+            if (spawnedCount > 0) invalidate()
         }
     }
 

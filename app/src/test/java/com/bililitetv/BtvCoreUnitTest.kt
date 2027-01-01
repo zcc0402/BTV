@@ -783,4 +783,52 @@ class BtvCoreUnitTest {
         assertTrue(latePeak > earlyPeak)
         assertEquals(0f, midQuiet, 0.0001f)
     }
+
+    @Test
+    fun playerKeyRouter_scrubCommitRulesAndDanmakuBitmapBucketing() {
+        val router = com.bililitetv.ui.player.PlayerKeyRouter
+        // Single-tap debounce is snappy (260ms) and does NOT commit prematurely on key-up so multi-tap still stacks
+        assertEquals(260L, router.scrubCommitDelayMs(wasHeldRepeat = false))
+        assertFalse(router.shouldCommitScrubOnKeyUp(android.view.KeyEvent.KEYCODE_DPAD_RIGHT, isScrubbing = true, wasHeldRepeat = false))
+        // Held continuous scrub commits immediately on key-up (eliminating 450ms dead lag)
+        assertTrue(router.shouldCommitScrubOnKeyUp(android.view.KeyEvent.KEYCODE_DPAD_RIGHT, isScrubbing = true, wasHeldRepeat = true))
+        assertTrue(router.shouldCommitScrubOnKeyUp(android.view.KeyEvent.KEYCODE_DPAD_LEFT, isScrubbing = true, wasHeldRepeat = true))
+        assertTrue(router.shouldCommitScrubOnKeyUp(android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, isScrubbing = true, wasHeldRepeat = true))
+        assertFalse(router.shouldCommitScrubOnKeyUp(android.view.KeyEvent.KEYCODE_DPAD_UP, isScrubbing = true, wasHeldRepeat = true))
+        assertFalse(router.shouldCommitScrubOnKeyUp(android.view.KeyEvent.KEYCODE_DPAD_RIGHT, isScrubbing = false, wasHeldRepeat = true))
+
+        // Danmaku Bitmap dimension bucketing aligns cleanly and respects max bounds
+        assertEquals(64, com.bililitetv.ui.DanmakuOverlayView.bucketBitmapDim(1, 64, 3840))
+        assertEquals(64, com.bililitetv.ui.DanmakuOverlayView.bucketBitmapDim(64, 64, 3840))
+        assertEquals(128, com.bililitetv.ui.DanmakuOverlayView.bucketBitmapDim(65, 64, 3840))
+        assertEquals(3840, com.bililitetv.ui.DanmakuOverlayView.bucketBitmapDim(5000, 64, 3840))
+        assertEquals(48, com.bililitetv.ui.DanmakuOverlayView.bucketBitmapDim(36, 16, 512))
+    }
+
+    @Test
+    fun updateManager_reusesVerifiedCachedApkWhenMirrorSizeUnknown() {
+        val dir = java.io.File(System.getProperty("java.io.tmpdir"), "btv_update_cache_test_${System.nanoTime()}")
+        dir.mkdirs()
+        val validApk = java.io.File(dir, "update_5.107.0.apk")
+        val corruptApk = java.io.File(dir, "corrupt.apk")
+        try {
+            java.util.zip.ZipOutputStream(validApk.outputStream()).use { zos ->
+                zos.putNextEntry(java.util.zip.ZipEntry("AndroidManifest.xml"))
+                zos.write(ByteArray(256) { 0x42 })
+                zos.closeEntry()
+            }
+            // Mirror-based version check yields assetSizeBytes = 0L; valid cached APK must still be reused
+            assertTrue(com.bililitetv.util.UpdateManager.isCachedApkReusable(validApk, expectedSizeBytes = 0L, minBytes = 64L))
+            // Exact size match succeeds; mismatch rejects stale/wrong-size file
+            assertTrue(com.bililitetv.util.UpdateManager.isCachedApkReusable(validApk, expectedSizeBytes = validApk.length(), minBytes = 64L))
+            assertFalse(com.bililitetv.util.UpdateManager.isCachedApkReusable(validApk, expectedSizeBytes = validApk.length() + 10L, minBytes = 64L))
+            // Truncated/corrupt file is rejected even when expectedSizeBytes == 0L
+            corruptApk.writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04) + ByteArray(128))
+            assertFalse(com.bililitetv.util.UpdateManager.isCachedApkReusable(corruptApk, expectedSizeBytes = 0L, minBytes = 64L))
+        } finally {
+            validApk.delete()
+            corruptApk.delete()
+            dir.delete()
+        }
+    }
 }

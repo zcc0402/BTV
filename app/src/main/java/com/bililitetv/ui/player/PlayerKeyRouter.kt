@@ -37,6 +37,21 @@ object PlayerKeyRouter {
         else -> AudioOnlyKeyAction.PASSTHROUGH_SYSTEM
     }
 
+    const val TAP_SCRUB_COMMIT_DELAY_MS = 260L
+    const val HELD_SCRUB_FALLBACK_DELAY_MS = 380L
+
     fun shouldSeekToStartOnPlay(isPlaying: Boolean, isEnded: Boolean): Boolean =
         !isPlaying && isEnded
+
+    fun isScrubKey(keyCode: Int): Boolean =
+        keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
+            keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ||
+            keyCode == KeyEvent.KEYCODE_MEDIA_REWIND ||
+            keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+
+    fun scrubCommitDelayMs(wasHeldRepeat: Boolean): Long =
+        if (wasHeldRepeat) HELD_SCRUB_FALLBACK_DELAY_MS else TAP_SCRUB_COMMIT_DELAY_MS
+
+    fun shouldCommitScrubOnKeyUp(keyCode: Int, isScrubbing: Boolean, wasHeldRepeat: Boolean): Boolean =
+        isScrubbing && wasHeldRepeat && isScrubKey(keyCode)
 }

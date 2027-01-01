@@ -471,9 +471,7 @@ object UpdateManager {
                 runCatching { it.delete() }
             }
 
-            val cachedApkValid = release.assetSizeBytes > 0L &&
-                apkFile.exists() &&
-                runCatching { verifyApkIntegrity(apkFile, expectedSizeBytes = release.assetSizeBytes) }.isSuccess
+            val cachedApkValid = isCachedApkReusable(apkFile, expectedSizeBytes = release.assetSizeBytes)
 
             if (!cachedApkValid) {
             val candidates = orderCandidatesWithVerified(release)
@@ -806,6 +804,17 @@ object UpdateManager {
             }
             verifyApkIntegrity(tmpFile, expectedSizeBytes = verifyExpectedSize)
         }
+    }
+
+    internal fun isCachedApkReusable(
+        apkFile: File,
+        expectedSizeBytes: Long,
+        minBytes: Long = MIN_VALID_APK_BYTES
+    ): Boolean {
+        if (!apkFile.exists()) return false
+        return runCatching {
+            verifyApkIntegrity(apkFile, expectedSizeBytes = expectedSizeBytes, minBytes = minBytes)
+        }.isSuccess
     }
 
     internal fun verifyApkIntegrity(

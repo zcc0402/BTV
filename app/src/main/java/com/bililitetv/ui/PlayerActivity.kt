@@ -27,6 +27,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.recyclerview.widget.GridLayoutManager
@@ -138,6 +139,9 @@ class PlayerActivity : AppCompatActivity() {
     internal var isScrubbing = false
     internal var scrubTargetMs = 0L
     internal var scrubAccumDeltaSec = 0L
+    internal var scrubKeyHeld = false
+    private var seekPerfStartMs: Long = 0L
+    private var seekPerfTargetSec: Int = 0
     internal var isTvChannelMode = false
     internal var pendingSkipIntroSec = 0
     internal var pendingCloudResumeMs = 0L
@@ -719,6 +723,8 @@ class PlayerActivity : AppCompatActivity() {
             .setHandleAudioBecomingNoisy(true)
             .build().apply {
                 videoChangeFrameRateStrategy = C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
+                // Snap seek to nearest keyframe within 2.5s so 4K/8K HW decoders don't decode full GOPs
+                setSeekParameters(SeekParameters(2_500_000L, 2_500_000L))
             }
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -738,6 +744,11 @@ class PlayerActivity : AppCompatActivity() {
                         perfLoggedReadyForGen = partSessionGen
                         val readyMs = SystemClock.elapsedRealtime() - loadPartStartedAtMs
                         Log.i("BTV_PERF", "play_ready_ms=$readyMs bvid=$bvid qn=$currentQn")
+                    }
+                    if (seekPerfStartMs > 0L) {
+                        val seekMs = SystemClock.elapsedRealtime() - seekPerfStartMs
+                        seekPerfStartMs = 0L
+                        Log.i("BTV_PERF", "seek_ready_ms=$seekMs target_sec=$seekPerfTargetSec bvid=$bvid")
                     }
                     binding.layoutPlayerLoading.visibility = View.GONE
                     hideChannelBackdrop()
@@ -1685,9 +1696,11 @@ class PlayerActivity : AppCompatActivity() {
         }
         if (!isScrubbing) {
             isScrubbing = true
+            scrubKeyHeld = false
             scrubTargetMs = exo.currentPosition.coerceAtLeast(0L)
             scrubAccumDeltaSec = 0L
         }
+        if (repeat > 0) scrubKeyHeld = true
         val raw = scrubTargetMs + direction * stepSec * 1000L
         scrubTargetMs = if (dur > 0L) raw.coerceIn(0L, dur) else raw.coerceAtLeast(0L)
         scrubAccumDeltaSec += direction * stepSec
@@ -1697,7 +1710,8 @@ class PlayerActivity : AppCompatActivity() {
         updateCustomControllerProgress()
         showSeekPreview(scrubTargetMs, deltaLabel)
         binding.layoutCustomController.removeCallbacks(commitSeekRunnable)
-        binding.layoutCustomController.postDelayed(commitSeekRunnable, 450L)
+        val commitDelay = com.bililitetv.ui.player.PlayerKeyRouter.scrubCommitDelayMs(scrubKeyHeld)
+        binding.layoutCustomController.postDelayed(commitSeekRunnable, commitDelay)
     }
 
     internal fun commitScrubSeek() {
@@ -1705,10 +1719,21 @@ class PlayerActivity : AppCompatActivity() {
         if (!isScrubbing) return
         val target = scrubTargetMs
         isScrubbing = false
+        scrubKeyHeld = false
         scrubAccumDeltaSec = 0L
         val exo = player ?: return
+        val targetSec = (target / 1000L).toInt().coerceAtLeast(0)
+        seekPerfStartMs = SystemClock.elapsedRealtime()
+        seekPerfTargetSec = targetSec
         exo.seekTo(target)
         binding.danmakuView.onSeekTo(target / 1000.0)
+        val curCid = cids.getOrNull(currentPartIndex) ?: 0L
+        if (curCid > 0L) {
+            val targetSeg = (targetSec / 360) + 1
+            if (!danmakuCoordinator.isSegmentLoaded(targetSeg)) {
+                ensureDanmakuSegmentLoaded(curCid, targetSeg)
+            }
+        }
         updateCustomControllerProgress()
         if (exo.isPlaying) {
             binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
@@ -1720,6 +1745,7 @@ class PlayerActivity : AppCompatActivity() {
         binding.layoutCustomController.removeCallbacks(commitSeekRunnable)
         if (!isScrubbing) return
         isScrubbing = false
+        scrubKeyHeld = false
         scrubAccumDeltaSec = 0L
         binding.layoutSeekPreview.removeCallbacks(hideSeekPreviewRunnable)
         binding.layoutSeekPreview.visibility = View.GONE
@@ -2251,6 +2277,10 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (com.bililitetv.ui.player.PlayerKeyRouter.shouldCommitScrubOnKeyUp(keyCode, isScrubbing, scrubKeyHeld)) {
+            commitScrubSeek()
+            return true
+        }
         if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
             okLongPressJob?.cancel()
             okLongPressJob = null
