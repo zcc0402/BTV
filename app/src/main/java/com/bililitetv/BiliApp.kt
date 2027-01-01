@@ -60,7 +60,7 @@ class BiliApp : Application(), ImageLoaderFactory {
         sponsorBlockApi = SponsorBlockApi(httpClient.sharedBaseClient)
         recommendEngine = RecommendFeedEngine(authStorage)
         com.bililitetv.util.StreamPrefetchCache.onStreamCached = { info ->
-            info.videoUrls.firstOrNull()?.let { httpClient.prewarmMediaConnection(it) }
+            httpClient.prewarmStreamConnections(info.videoUrls.firstOrNull(), info.audioUrls.firstOrNull())
         }
         com.bililitetv.util.LiveStreamPrefetchCache.onLiveStreamCached = { info ->
             val targetUrl = info.urls.firstOrNull().orEmpty().ifBlank { info.url }

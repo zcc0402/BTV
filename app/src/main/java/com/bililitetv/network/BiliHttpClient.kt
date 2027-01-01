@@ -37,7 +37,21 @@ class BiliHttpClient(private val authStorage: AuthStorage) {
             if (host.isBlank()) return false
             if (lastWarmedMs == null) return true
             return nowMs < lastWarmedMs || (nowMs - lastWarmedMs) >= cooldownMs
+        } 
+        internal fun collectDistinctPrewarmUrls(videoUrl: String?, audioUrl: String?): List<String> {
+            val result = ArrayList<String>(2)
+            val seenHosts = HashSet<String>(2)
+            for (raw in listOf(videoUrl, audioUrl)) {
+                val trimmed = raw?.trim().orEmpty()
+if (trimmed.isEmpty()) continue
+val host = trimmed.toHttpUrlOrNull()?.host?.lowercase() ?: continue
+                if (seenHosts.add(host)) {
+                    result.add(trimmed)
+                }
+            }
+            return result
         }
+        
     }
 
     /**
@@ -113,6 +127,12 @@ class BiliHttpClient(private val authStorage: AuthStorage) {
         })
     }
 
+    fun prewarmStreamConnections(videoUrl: String?, audioUrl: String?, referer: String = REFERER) {
+        collectDistinctPrewarmUrls(videoUrl, audioUrl).forEach { url ->
+            prewarmMediaConnection(url, referer)
+        }
+    }
+    
     val okHttpClient: OkHttpClient = sharedBaseClient.newBuilder()
         .addInterceptor { chain ->
             val original = chain.request()

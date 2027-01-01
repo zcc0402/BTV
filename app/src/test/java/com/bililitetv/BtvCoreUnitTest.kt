@@ -1092,4 +1092,35 @@ class BtvCoreUnitTest {
         assertFalse(com.bililitetv.ui.MainActivity.shouldShowUndoButton(0))
         assertTrue(com.bililitetv.ui.MainActivity.shouldShowUndoButton(1))
     }
+
+    @Test
+    fun detailActivity_resolveResumeProgressAndFormatHint() {
+        val midProgress = com.bililitetv.util.WatchProgressStore.WatchProgress(progressSec = 325, durationSec = 900, isFinished = false)
+        val finished = com.bililitetv.util.WatchProgressStore.WatchProgress(progressSec = -1, durationSec = 900, isFinished = true)
+        val tiny = com.bililitetv.util.WatchProgressStore.WatchProgress(progressSec = 2, durationSec = 900, isFinished = false)
+
+        assertEquals(325, com.bililitetv.ui.DetailActivity.resolveResumeProgressSec(0, midProgress))
+        assertEquals("继续播放 05:25", com.bililitetv.ui.DetailActivity.formatPlayActionHint(325, isFinished = false))
+        assertEquals("继续播放 1:02:05", com.bililitetv.ui.DetailActivity.formatPlayActionHint(3725, isFinished = false))
+
+        assertEquals(0, com.bililitetv.ui.DetailActivity.resolveResumeProgressSec(120, finished))
+        assertEquals("已看完 · 重新播放", com.bililitetv.ui.DetailActivity.formatPlayActionHint(0, isFinished = true))
+
+        assertEquals(0, com.bililitetv.ui.DetailActivity.resolveResumeProgressSec(60, tiny))
+        assertEquals(85, com.bililitetv.ui.DetailActivity.resolveResumeProgressSec(85, null))
+        assertEquals("立即播放", com.bililitetv.ui.DetailActivity.formatPlayActionHint(0, isFinished = false))
+    }
+
+    @Test
+    fun biliHttpClient_collectDistinctPrewarmUrlsDeduplicatesByHost() {
+        val prefix = "https" + "://"
+        val vSame = prefix + "cdn-a.local" + "/video.m4s"
+        val aSame = prefix + "cdn-a.local" + "/audio.m4s"
+        val aDiff = prefix + "cdn-b.local" + "/audio.m4s"
+
+        assertEquals(listOf(vSame), com.bililitetv.network.BiliHttpClient.collectDistinctPrewarmUrls(vSame, aSame))
+        assertEquals(listOf(vSame, aDiff), com.bililitetv.network.BiliHttpClient.collectDistinctPrewarmUrls(vSame, aDiff))
+        assertEquals(listOf(aDiff), com.bililitetv.network.BiliHttpClient.collectDistinctPrewarmUrls(null, aDiff))
+        assertEquals(emptyList<String>(), com.bililitetv.network.BiliHttpClient.collectDistinctPrewarmUrls("not-a-url", ""))
+    }
 }

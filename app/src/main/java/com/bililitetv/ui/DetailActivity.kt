@@ -47,6 +47,28 @@ class DetailActivity : AppCompatActivity() {
             val endInclusive = (start + spanCount * 2 - 1).coerceAtMost(totalSize - 1)
             return start..endInclusive
         }
+
+        internal fun resolveResumeProgressSec(
+            intentProgressSec: Int,
+            stored: com.bililitetv.util.WatchProgressStore.WatchProgress?
+        ): Int {
+            if (stored != null) {
+                return if (stored.isFinished || stored.progressSec <= 3) 0 else stored.progressSec
+            }
+            return if (intentProgressSec > 3) intentProgressSec else 0
+        }
+
+        internal fun formatPlayActionHint(resumeSec: Int, isFinished: Boolean): String {
+            if (resumeSec > 3) {
+                val h = resumeSec / 3600
+                val m = (resumeSec % 3600) / 60
+                val s = resumeSec % 60
+                val ts = if (h > 0) String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, s)
+                else String.format(java.util.Locale.US, "%02d:%02d", m, s)
+                return "继续播放 $ts"
+            }
+            return if (isFinished) "已看完 · 重新播放" else "立即播放"
+        }
     }
 
     private lateinit var binding: ActivityDetailBinding
@@ -61,6 +83,7 @@ class DetailActivity : AppCompatActivity() {
     private var hasLaunchedPlayer = false
     private var selectedPartIndex = 0
     private var initialProgressSec = 0
+    private var currentVideoFinished = false
     private var commentCursor = 0
     private var commentSortMode = 3 // 3=热度, 2=时间
     private var interactState = com.bililitetv.model.VideoInteractState()
@@ -87,11 +110,11 @@ class DetailActivity : AppCompatActivity() {
         biliApi = BiliApp.biliApi
 
         val bvid = intent.getStringExtra(EXTRA_BVID).orEmpty()
-        initialProgressSec = intent.getIntExtra(EXTRA_PROGRESS_SEC, 0)
         if (bvid.isBlank()) {
             finish()
             return
         }
+        syncCurrentVideoProgress(bvid)
 
         binding.tvDetailTitle.text = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         binding.btnUpSpace.text = intent.getStringExtra(EXTRA_AUTHOR).orEmpty()
@@ -238,7 +261,7 @@ class DetailActivity : AppCompatActivity() {
             }
         }
         val actionHintPairs: List<Pair<View, () -> String>> = listOf(
-            binding.btnPlayNow to { "立即播放" },
+            binding.btnPlayNow to { formatPlayActionHint(initialProgressSec, currentVideoFinished) },
             binding.btnLike to { if (interactState.liked) "已点赞（点击取消）" else "点赞" },
             binding.btnCoin to { if (interactState.coins > 0) "已投币 (${interactState.coins}/2)" else "投币" },
             binding.btnFav to { if (interactState.favoured) "已收藏（点击管理/取消）" else "收藏" },
@@ -1257,8 +1280,20 @@ class DetailActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    private fun syncCurrentVideoProgress(bvid: String = detail?.bvid ?: intent.getStringExtra(EXTRA_BVID).orEmpty()) {
+        val stored = com.bililitetv.util.WatchProgressStore.get(bvid)
+        val intentSec = intent.getIntExtra(EXTRA_PROGRESS_SEC, 0)
+        initialProgressSec = resolveResumeProgressSec(intentSec, stored)
+        currentVideoFinished = stored?.isFinished == true
+        if (::binding.isInitialized && binding.btnPlayNow.hasFocus()) {
+            binding.tvDetailActionHint.text = formatPlayActionHint(initialProgressSec, currentVideoFinished)
+            binding.tvDetailActionHint.visibility = View.VISIBLE
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        syncCurrentVideoProgress()
         relatedAdapter.syncWatchProgress()
         val cur = detail
         if (hasLaunchedPlayer && cur != null && cur.aid > 0L) {

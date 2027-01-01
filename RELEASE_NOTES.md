@@ -1,3 +1,7 @@
+## v5.119.0 (versionCode 168)
+- **修复从播放器返回详情页再点播放重头开始（真机续播 Bug）**：定位根因——`DetailActivity` 仅在 `onCreate` 读取 Intent 中的初始进度，从 `PlayerActivity` 按返回键回到详情页后未同步 `WatchProgressStore` 最新进度，导致再点播放（或按遥控器播放键）仍传入 `startSec = 0` 从 00:00 重播。现于 `onCreate` / `onResume` 实时同步会话内观看进度，播放按钮提示动态展示「继续播放 MM:SS」或「已看完 · 重新播放」，再次点击精准续播。
+- **DASH 音视频双轨 CDN 连接预热（起播与切集首帧提速）**：`BiliHttpClient.prewarmStreamConnections` 按域名去重后并行预热 `videoUrls` 与 `audioUrls` 首个 CDN 节点的 DNS/TCP/TLS 连接，覆盖首页/搜索/UP空间/详情页/播放器推荐架悬停预热及下一集预热全链路，消除音视频跨 CDN 节点时的音频轨冷握手等待（同域名零额外请求）。
+
 ## v5.118.0 (versionCode 167)
 - **修复进视频点播放需按两次才起播（真机核心 Bug）**：定位根因——预取缓存命中时 `PlayerActivity.startExoPlayback` 在 `onCreate` 阶段（`onStart` 尚未执行、`lifecycle < STARTED`）即被调用，导致 `playWhenReady` 设为 `false` 且未标记 `wasPlayingBeforeStop = true`，`onStart` 到达后播放器一直停在首帧暂停态。现通过 `resolveAutoPlayStart` 在 `onCreate` 提前就绪时自动挂起并在 `onStart` 立即起播与音频淡入，同时修复 `onStop` 缓冲期切后台未记录 `playWhenReady` 的同类问题（同步覆盖直播页）。
 - **修复首页刷新后焦点误跳到「随心看」（真机核心 Bug）**：定位根因——在卡片网格内按菜单键刷新时，`fetchPage(reset=true)` 先将 `rvVideos` 设为 `INVISIBLE`，导致系统将焦点强行甩给顶部最左的「随心看」按钮并清空待恢复标记。现改为隐藏列表前先将焦点稳妥停靠至当前激活分区标签，刷新完成后自动恢复至目标卡片位置（推荐刷新回第 1 张新卡，其他分区保留原位索引）。
