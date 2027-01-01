@@ -27,10 +27,35 @@ class DanmakuOverlayView @JvmOverloads constructor(
 
     companion object {
         private const val MAX_SPAWN_PER_TICK = 4
-        private const val MAX_POOLED_BITMAPS = 16
+        internal const val MAX_POOLED_BITMAPS = 48
         private const val WIDTH_BUCKET_PX = 64
         private const val HEIGHT_BUCKET_PX = 16
-
+        private const val MAX_REUSE_WIDTH_SLACK_PX = WIDTH_BUCKET_PX * 2
+        private const val MAX_REUSE_HEIGHT_SLACK_PX = HEIGHT_BUCKET_PX
+        internal fun selectReusableBitmapIndex(
+            poolDims: List<Pair<Int, Int>>,
+            requiredW: Int,
+            requiredH: Int
+        ): Int {
+            if (requiredW <= 0 || requiredH <= 0) return -1
+            var bestIdx = -1
+            var bestArea = Int.MAX_VALUE
+            val maxW = requiredW + MAX_REUSE_WIDTH_SLACK_PX
+            val maxH = requiredH + MAX_REUSE_HEIGHT_SLACK_PX
+            for (i in 0 until poolDims.size) {
+                val (w, h) = poolDims[i]
+                if (w in requiredW..maxW && h in requiredH..maxH) {
+                    if (w == requiredW && h == requiredH) return i
+                    val area = w * h
+                    if (area < bestArea) {
+                        bestArea = area
+                        bestIdx = i
+                    }
+                }
+            }
+            return bestIdx
+        }
+        
         internal fun bucketBitmapDim(px: Int, step: Int, maxDim: Int): Int {
             val clamped = px.coerceIn(1, maxDim)
             val rounded = ((clamped + step - 1) / step) * step
@@ -63,6 +88,22 @@ class DanmakuOverlayView @JvmOverloads constructor(
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val offscreenCanvas = Canvas()
     private val bitmapPool = ArrayDeque<Bitmap>(MAX_POOLED_BITMAPS)
+    private var cachedDrawStroke = true
+    private var cachedPad = 5
+    private var cachedTextHeight = 1f
+    private var cachedBaseline = 1f
+
+    init {
+        refreshTextMetrics()
+    }
+
+    private fun refreshTextMetrics() {
+        cachedDrawStroke = strokePaint.strokeWidth >= 1.2f
+        cachedPad = if (cachedDrawStroke) ceil(strokePaint.strokeWidth).toInt() + 2 else 2
+        val fm = textPaint.fontMetrics
+        cachedTextHeight = (fm.descent - fm.ascent).coerceAtLeast(1f)
+        cachedBaseline = cachedPad - fm.ascent
+    }
 
     private var allItems: List<DanmakuItem> = emptyList()
     private val active = mutableListOf<ActiveDanmaku>()
@@ -211,18 +252,36 @@ class DanmakuOverlayView @JvmOverloads constructor(
     }
 
     private fun acquireBitmap(bw: Int, bh: Int): Bitmap {
-        val iter = bitmapPool.iterator()
-        while (iter.hasNext()) {
-            val cand = iter.next()
-            if (cand.isRecycled) {
-                iter.remove()
+        var bestIdx = -1
+        var bestArea = Int.MAX_VALUE
+        val maxW = bw + MAX_REUSE_WIDTH_SLACK_PX
+        val maxH = bh + MAX_REUSE_HEIGHT_SLACK_PX
+        var i = 0
+        while (i < bitmapPool.size) {
+            val cand = bitmapPool[i]
+            if (cand.isRecycled || !cand.isMutable) {
+                bitmapPool.removeAt(i)
                 continue
             }
-            if (cand.width == bw && cand.height == bh && cand.isMutable) {
-                iter.remove()
-                cand.eraseColor(Color.TRANSPARENT)
-                return cand
+            val w = cand.width
+            val h = cand.height
+            if (w == bw && h == bh) {
+                bestIdx = i
+                break
             }
+            if (w in bw..maxW && h in bh..maxH) {
+                val area = w * h
+                if (area < bestArea) {
+                    bestArea = area
+                    bestIdx = i
+                }
+            }
+            i++
+        }
+        if (bestIdx >= 0) {
+            val reused = bitmapPool.removeAt(bestIdx)
+            reused.eraseColor(Color.TRANSPARENT)
+            return reused
         }
         return Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
     }
@@ -245,26 +304,22 @@ class DanmakuOverlayView @JvmOverloads constructor(
         active.clear()
     }
 
-    private fun renderDanmakuBitmap(text: String, color: Int, textWidth: Float): Triple<Bitmap?, Float, Float> {
-        val drawStroke = strokePaint.strokeWidth >= 1.2f
-        val pad = if (drawStroke) ceil(strokePaint.strokeWidth).toInt() + 2 else 2
-        val fm = textPaint.fontMetrics
-        val textHeight = (fm.descent - fm.ascent).coerceAtLeast(1f)
+    private fun renderDanmakuBitmap(text: String, color: Int, textWidth: Float): Bitmap? {
+        val pad = cachedPad
         val bw = bucketBitmapDim(ceil(textWidth).toInt() + pad * 2, WIDTH_BUCKET_PX, 3840)
-        val bh = bucketBitmapDim(ceil(textHeight).toInt() + pad * 2, HEIGHT_BUCKET_PX, 512)
-        val baseline = pad - fm.ascent
+        val bh = bucketBitmapDim(ceil(cachedTextHeight).toInt() + pad * 2, HEIGHT_BUCKET_PX, 512)
         return try {
             val bmp = acquireBitmap(bw, bh)
             offscreenCanvas.setBitmap(bmp)
-            if (drawStroke) {
-                offscreenCanvas.drawText(text, pad.toFloat(), baseline, strokePaint)
+            if (cachedDrawStroke) {
+                offscreenCanvas.drawText(text, pad.toFloat(), cachedBaseline, strokePaint)
             }
             textPaint.color = color
-            offscreenCanvas.drawText(text, pad.toFloat(), baseline, textPaint)
+            offscreenCanvas.drawText(text, pad.toFloat(), cachedBaseline, textPaint)
             offscreenCanvas.setBitmap(null)
-            Triple(bmp, pad.toFloat(), baseline)
+            bmp
         } catch (_: Throwable) {
-            Triple(null, pad.toFloat(), baseline)
+            null
         }
     }
 
@@ -292,6 +347,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
         textPaint.textSize = px
         strokePaint.textSize = px
         strokePaint.strokeWidth = strokeWidthPx.coerceIn(1f, 8f)
+        refreshTextMetrics()
 
         // Keep View.alpha = 1f to avoid full-screen 4K offscreen FBO allocation; apply alpha on Paint instead
         val clampedAlpha = alphaRatio.coerceIn(0.2f, 1.0f)
@@ -318,13 +374,13 @@ class DanmakuOverlayView @JvmOverloads constructor(
             } else {
                 recycleDanmakuBitmap(d)
                 val tw = textPaint.measureText(d.item.text)
-                val (bmp, pad, baseline) = renderDanmakuBitmap(d.item.text, d.item.color, tw)
+                val bmp = renderDanmakuBitmap(d.item.text, d.item.color, tw)
                 d.textWidth = tw
                 if ((d.item.mode == 4 || d.item.mode == 5) && width > 0) {
                     d.x = (width - tw) / 2f
                 }
-                d.padPx = pad
-                d.baselineOffsetY = baseline
+                d.padPx = cachedPad.toFloat()
+                d.baselineOffsetY = cachedBaseline
                 d.bitmap = bmp
             }
         }
@@ -373,7 +429,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
         val candSpeed = if (isFixed) 0f else (width + tw) / durationSec
         val row = pickAvailableRowFast(item.mode, maxRows, candSpeed)
         if (row >= 0) {
-            val (bmp, pad, baseline) = renderDanmakuBitmap(item.text, item.color, tw)
+            val bmp = renderDanmakuBitmap(item.text, item.color, tw)
             active.add(
                 ActiveDanmaku(
                     item = item,
@@ -383,8 +439,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
                     speedPxPerSec = candSpeed,
                     remainingSec = durationSec,
                     bitmap = bmp,
-                    padPx = pad,
-                    baselineOffsetY = baseline
+                    padPx = cachedPad.toFloat(),
+                    baselineOffsetY = cachedBaseline
                 )
             )
             isPlayingState = true
@@ -439,7 +495,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
             val candSpeed = if (item.mode == 4 || item.mode == 5) 0f else (width + tw) / candDurationSec
             val row = pickAvailableRowFast(item.mode, maxRows, candSpeed)
             if (row >= 0) {
-                val (bmp, pad, baseline) = renderDanmakuBitmap(item.text, item.color, tw)
+                val bmp = renderDanmakuBitmap(item.text, item.color, tw)
                 if (item.mode == 4 || item.mode == 5) {
                     active.add(
                         ActiveDanmaku(
@@ -450,8 +506,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
                             speedPxPerSec = 0f,
                             remainingSec = 3.6f / speedFactor.coerceAtMost(1.3f),
                             bitmap = bmp,
-                            padPx = pad,
-                            baselineOffsetY = baseline
+                            padPx = cachedPad.toFloat(),
+                            baselineOffsetY = cachedBaseline
                         )
                     )
                     if (item.mode == 5) topRowBusy[row] = true else bottomRowBusy[row] = true
@@ -467,8 +523,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
                             speedPxPerSec = speed,
                             remainingSec = durationSec,
                             bitmap = bmp,
-                            padPx = pad,
-                            baselineOffsetY = baseline
+                            padPx = cachedPad.toFloat(),
+                            baselineOffsetY = cachedBaseline
                         )
                     )
                     scrollRowBusy[row] = true

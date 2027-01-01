@@ -1194,4 +1194,21 @@ assertEquals(-1, com.bililitetv.ui.SpaceActivity.nextVisibleHeaderIndex(0, 0, +1
         // Near end of a 350s video (no segment 2 exists) -> null
         assertNull(com.bililitetv.ui.PlayerActivity.danmakuLookaheadSegment(340.0, 350.0))
     }
+
+    @Test
+    fun danmakuBitmapPoolBestFitReuse() {
+        assertEquals(48, com.bililitetv.ui.DanmakuOverlayView.MAX_POOLED_BITMAPS)
+        // Exact match takes precedence over slightly oversized candidates
+        val pool1 = listOf(384 to 64, 256 to 64, 320 to 64)
+        assertEquals(1, com.bililitetv.ui.DanmakuOverlayView.selectReusableBitmapIndex(pool1, 256, 64))
+        // Best-fit smallest area within slack (width +128, height +16)
+        val pool2 = listOf(384 to 80, 320 to 64, 384 to 64)
+        assertEquals(1, com.bililitetv.ui.DanmakuOverlayView.selectReusableBitmapIndex(pool2, 256, 64))
+        // Reject smaller than required or exceeding slack
+        val pool3 = listOf(192 to 64, 256 to 48, 448 to 64, 256 to 96)
+        assertEquals(-1, com.bililitetv.ui.DanmakuOverlayView.selectReusableBitmapIndex(pool3, 256, 64))
+        // Empty pool or invalid dims
+        assertEquals(-1, com.bililitetv.ui.DanmakuOverlayView.selectReusableBitmapIndex(emptyList(), 256, 64))
+        assertEquals(-1, com.bililitetv.ui.DanmakuOverlayView.selectReusableBitmapIndex(pool1, 0, 64))
+    }
 }
