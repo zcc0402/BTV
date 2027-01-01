@@ -2499,7 +2499,7 @@ class PlayerActivity : AppCompatActivity() {
                     if (oldest != null) prefetchedStreams.remove(oldest)
                 }
                 prefetchedStreams[resolvedKey] = System.currentTimeMillis() to info
-                info.videoUrls.firstOrNull()?.let { BiliApp.httpClient.prewarmMediaConnection(it) }
+                BiliApp.httpClient.prewarmStreamConnections(info.videoUrls.firstOrNull(), info.audioUrls.firstOrNull())
             }.onFailure { err ->
                 if (err is kotlinx.coroutines.CancellationException) throw err
             }
