@@ -1182,4 +1182,16 @@ assertEquals(-1, com.bililitetv.ui.SpaceActivity.nextVisibleHeaderIndex(0, 0, +1
         assertEquals(0, com.bililitetv.ui.SettingsActivity.nextPartitionFocusIndex(editedIndex = 4, action = 1))
         assertEquals(0, com.bililitetv.ui.SettingsActivity.nextPartitionFocusIndex(editedIndex = -2, action = 0))
     }
+
+    @Test
+    fun playerActivity_danmakuLookaheadSegment() {
+        assertNull(com.bililitetv.ui.PlayerActivity.danmakuLookaheadSegment(-1.0, 900.0))
+        assertNull(com.bililitetv.ui.PlayerActivity.danmakuLookaheadSegment(120.0, 900.0))
+        assertNull(com.bililitetv.ui.PlayerActivity.danmakuLookaheadSegment(329.9, 900.0))
+        assertEquals(2, com.bililitetv.ui.PlayerActivity.danmakuLookaheadSegment(330.0, 900.0))
+        assertEquals(2, com.bililitetv.ui.PlayerActivity.danmakuLookaheadSegment(359.0, 900.0))
+        assertEquals(3, com.bililitetv.ui.PlayerActivity.danmakuLookaheadSegment(690.0, 1200.0))
+        // Near end of a 350s video (no segment 2 exists) -> null
+        assertNull(com.bililitetv.ui.PlayerActivity.danmakuLookaheadSegment(340.0, 350.0))
+    }
 }

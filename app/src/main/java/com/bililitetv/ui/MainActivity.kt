@@ -48,7 +48,7 @@ class MainActivity : AppCompatActivity() {
         private var cachedRecommendItems: List<VideoItem> = emptyList()
         private const val LIVE_CACHE_TTL_MS = 3L * 60_000L
         private const val DEFAULT_CACHE_TTL_MS = 10L * 60_000L
-        private const val PREFETCH_COVER_LIMIT = 12
+        private const val PREFETCH_COVER_LIMIT = 16
         private val DYNAMIC_FILTER_CHIPS = listOf("全部")
 
         internal fun nextSectionOrdinal(currentOrdinal: Int, totalSections: Int, delta: Int): Int {
@@ -216,7 +216,9 @@ class MainActivity : AppCompatActivity() {
             lifecycleScope.launch { biliApi.ensureBuvid() }
         }
         val diskSnap = if (cachedRecommendItems.isEmpty()) {
-            com.bililitetv.util.HomeFeedDiskCache.load(cacheDir, currentAccountKey())
+            val accountKey = currentAccountKey()
+            val (preloaded, snap) = BiliApp.awaitPreloadedHomeFeed(accountKey)
+            if (preloaded) snap else com.bililitetv.util.HomeFeedDiskCache.load(cacheDir, accountKey)
         } else null
         if (cachedRecommendItems.isNotEmpty() || diskSnap != null) {
             val perfSource = if (cachedRecommendItems.isNotEmpty()) "memory_cache" else "disk_cache"

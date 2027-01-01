@@ -60,6 +60,15 @@ import kotlinx.coroutines.launch
 class PlayerActivity : AppCompatActivity() {
 
     companion object {
+        internal fun danmakuLookaheadSegment(posSec: Double, durationSec: Double): Int? {
+            if (posSec < 0.0) return null
+            val posInt = posSec.toInt()
+            val curSeg = (posInt / 360) + 1
+            if (posInt % 360 < 330) return null
+            val nextSeg = curSeg + 1
+            if (durationSec > 0.0 && (nextSeg - 1) * 360.0 >= durationSec) return null
+            return nextSeg
+        }
         /**
          * Resolves whether ExoPlayer should start immediately or defer play() to onStart().
          * Prevents cached/prefetched streams resolved during onCreate (before STARTED) from
@@ -1429,6 +1438,10 @@ class PlayerActivity : AppCompatActivity() {
                     val segIdx = (posSec.toInt() / 360) + 1
                     if (cid > 0L && !danmakuCoordinator.isSegmentLoaded(segIdx)) {
                         ensureDanmakuSegmentLoaded(cid, segIdx)
+                    }
+                    val nextSegIdx = danmakuLookaheadSegment(posSec, durMsLoop / 1000.0)
+                    if (cid > 0L && nextSegIdx != null && !danmakuCoordinator.isSegmentLoaded(nextSegIdx)) {
+                        ensureDanmakuSegmentLoaded(cid, nextSegIdx)
                     }
 
                     if (authStorage.sponsorBlockEnabled && exo.isPlaying && sponsorSegments.isNotEmpty()) {
