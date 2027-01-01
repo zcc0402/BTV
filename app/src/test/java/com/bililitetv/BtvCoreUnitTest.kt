@@ -1123,4 +1123,25 @@ class BtvCoreUnitTest {
         assertEquals(listOf(aDiff), com.bililitetv.network.BiliHttpClient.collectDistinctPrewarmUrls(null, aDiff))
         assertEquals(emptyList<String>(), com.bililitetv.network.BiliHttpClient.collectDistinctPrewarmUrls("not-a-url", ""))
     }
+
+    @Test
+    fun playerActivity_shouldUseRightSheetForSpeed() {
+        assertTrue(com.bililitetv.ui.PlayerActivity.shouldUseRightSheetForSpeed(fromQuickMenu = true, isControllerVisible = false))
+        assertTrue(com.bililitetv.ui.PlayerActivity.shouldUseRightSheetForSpeed(fromQuickMenu = true, isControllerVisible = true))
+        assertTrue(com.bililitetv.ui.PlayerActivity.shouldUseRightSheetForSpeed(fromQuickMenu = false, isControllerVisible = false))
+        assertFalse(com.bililitetv.ui.PlayerActivity.shouldUseRightSheetForSpeed(fromQuickMenu = false, isControllerVisible = true))
+    }
+
+    @Test
+fun spaceActivity_focusClampAndHeaderNavigation() {
+assertEquals(-1, com.bililitetv.ui.SpaceActivity.clampSpaceFocusPos(0, 0))
+assertEquals(0, com.bililitetv.ui.SpaceActivity.clampSpaceFocusPos(-3, 8))
+assertEquals(4, com.bililitetv.ui.SpaceActivity.clampSpaceFocusPos(4, 8))
+assertEquals(7, com.bililitetv.ui.SpaceActivity.clampSpaceFocusPos(20, 8))
+
+assertEquals(0, com.bililitetv.ui.SpaceActivity.nextVisibleHeaderIndex(0, 3, -1))
+assertEquals(1, com.bililitetv.ui.SpaceActivity.nextVisibleHeaderIndex(0, 3, +1))
+assertEquals(2, com.bililitetv.ui.SpaceActivity.nextVisibleHeaderIndex(2, 3, +1))
+assertEquals(-1, com.bililitetv.ui.SpaceActivity.nextVisibleHeaderIndex(0, 0, +1))
+}
 }
