@@ -1,3 +1,12 @@
+## v5.121.0 (versionCode 170)
+- **首页 / 搜索 / UP 空间 / 详情推荐卡片滚屏流畅度优化（`VideoCardAdapter` 热路径零正则零重绑）**：
+  - 将 `OnClickListener`、`OnLongClickListener`、`OnFocusChangeListener` 从 `bind()` 提至 `VideoViewHolder.init` 一次性绑定复用，消除快速方向键滚屏时每次卡片复用的闭包分配与监听器重建；
+  - 将 `formatDuration` 与 `formatViews` 从每次构造 `Formatter` + 正则解析的 `String.format` 改为纯整数运算拼装，降低快速翻页时的主线程耗时与 GC 抖动。
+- **修复搜索结果页切排序、切分类与返回时焦点丢失（`SearchActivity` 遥控交互 Bug）**：
+  - 修复在搜索结果网格内按 `MENU` 切排序或按 `CHANNEL_UP / DOWN` 切分类时因 `autoFocusResults = false` 导致列表刷新后焦点丢回左侧键盘的问题；
+  - 修复在分类栏或排序按钮切换新分类后立刻按 `DPAD_DOWN` 时焦点误落到旧分类卡片并在新结果到达后丢失的问题（加载中按下键标记 `pendingFocusResults`，新结果到达自动落焦第 1 张卡片）；
+  - 记录 `lastFocusedResultPos`，从视频/详情页返回搜索结果页若焦点悬空自动恢复至原卡片位置。
+
 ## v5.120.0 (versionCode 169)
 - **修复播放时按菜单键进「播放倍速」面板在底部展开与焦点回位异常（真机交互 Bug）**：定位根因——从右侧快捷菜单（`btnQuickSpeed`）进入倍速时未收起右侧菜单且 `layoutCustomController` 不可见，导致 `showSpeedPicker` 无锚点并回落到屏幕正下方弹出横向胶囊，与右侧菜单冲突且关闭不回焦点。现改为从右侧菜单进入倍速时收起主菜单并在右侧原位展开统一风格的 `showRightSheet` 倍速列表（与画质/字幕/音轨/章节完全一致）：选定即生效回视频，按返回或左键取消则自动回到菜单栏原按钮（同步为画质/字幕补齐取消回位）；从底部快捷条点击倍速仍保留在按钮正上方弹出并精准回位。
 - **全面修复 UP 主空间页（`SpaceActivity`）焦点路径、切标签/切排序丢焦点与返回焦点恢复（真机交互 Bug）**：
