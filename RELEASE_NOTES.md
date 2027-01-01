@@ -1,3 +1,7 @@
+## v5.117.0 (versionCode 166)
+- **UP 主空间开播自动预热直播流 + 一键排序与切栏**：`SpaceActivity` 检测到 UP 主正在直播时立即异步预取直播流写入 `LiveStreamPrefetchCache` 并预热 CDN 连接（点击「直播中」即秒开）；同时支持 `MENU` 键一键轮切投稿排序、`CHANNEL_UP / DOWN` 直接切换空间标签（5–10 步减为 1 步）。
+- **搜索结果页一键排序与频道键切分类**：`SearchActivity` 结果页支持任意行按 `MENU` 键一键轮切排序方式、按 `CHANNEL_UP / DOWN` 直接循环切换视频 / 番剧 / 直播 / UP 主分类（命中 `SearchResultCache` 时 0ms 瞬切）。
+
 ## v5.116.0 (versionCode 165)
 - **动态 / 收藏频道补齐悬停流预热（秒开起播）**：修复 `MainActivity` 聚焦悬停预取因 `cid == 0` 提前返回的问题，对动态、收藏夹等不含初始 `cid` 的视频卡片自动解析 `cid` 并预取流地址 + 预热 CDN 连接，点击起播解析耗时由 ~600–1000ms（两次串行 RTT）降至 ~1–2ms（缓存命中）。
 - **首页遥控器快捷直达（少按 3–6 次键）**：首页任意位置按遥控器搜索键（`KEYCODE_SEARCH`）一键直达搜索页；按频道加/减键（`CHANNEL_UP` / `CHANNEL_DOWN`）直接循环切换顶部分区（推荐 / 发现 / 动态 / 番剧 / 直播 / 我的），无需先退回顶部导航栏。

@@ -46,6 +46,10 @@ import kotlinx.coroutines.withContext
 class SearchActivity : AppCompatActivity() {
 
     companion object {
+        internal fun nextTypeIndex(currentIdx: Int, total: Int, delta: Int): Int {
+            if (total <= 1) return 0
+            return (currentIdx + delta).mod(total)
+        }
         const val EXTRA_QUERY = "extra_query"
     }
 
@@ -336,6 +340,37 @@ class SearchActivity : AppCompatActivity() {
                 }
             }
         })
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (binding.layoutSearchResults.visibility == View.VISIBLE && lastKeyword.isNotBlank()) {
+            if (keyCode == KeyEvent.KEYCODE_MENU) {
+                val opts = currentSortOptions()
+                if (opts.isNotEmpty()) {
+                    sortIndex = (sortIndex + 1) % opts.size
+                    updateSortButtonUi()
+                    doSearch(lastKeyword, reset = true, autoFocusResults = false)
+                    TvToast.show(this, "排序 · ${opts[sortIndex].second}")
+                    return true
+                }
+            }
+            if (keyCode == KeyEvent.KEYCODE_CHANNEL_UP || keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN) {
+                val curIdx = searchTypes.indexOfFirst { it.first == activeType }.coerceAtLeast(0)
+                val delta = if (keyCode == KeyEvent.KEYCODE_CHANNEL_UP) +1 else -1
+                val nextIdx = nextTypeIndex(curIdx, searchTypes.size, delta)
+                val nextType = searchTypes.getOrNull(nextIdx)?.first
+                if (nextType != null && nextType != activeType) {
+                    typeAdapter.setSelected(nextIdx)
+                    binding.rvSearchTypes.smoothScrollToPosition(nextIdx)
+                    activeType = nextType
+                    sortIndex = 0
+                    updateSortButtonUi()
+                    doSearch(lastKeyword, reset = true, autoFocusResults = false)
+                }
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

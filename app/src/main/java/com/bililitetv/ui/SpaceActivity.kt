@@ -254,6 +254,20 @@ class SpaceActivity : AppCompatActivity() {
             if (st.isLive && st.roomId > 0L) {
                 binding.btnUpLive.text = if (st.title.isNotBlank()) "直播中 · ${st.title.take(14)}" else "直播中 · 进入直播间"
                 binding.btnUpLive.visibility = View.VISIBLE
+                val targetRoomId = st.roomId
+                val liveQn = 10000
+                if (!com.bililitetv.util.LiveStreamPrefetchCache.containsFresh(targetRoomId, liveQn)) {
+                    lifecycleScope.launch {
+                        runCatching {
+                            val info = biliApi.fetchLiveStreamInfo(targetRoomId, liveQn)
+                            if (!isFinishing && !isDestroyed && info.liveStatus != 0) {
+                                com.bililitetv.util.LiveStreamPrefetchCache.put(targetRoomId, liveQn, info)
+                            }
+                        }.onFailure { err ->
+                            if (err is kotlinx.coroutines.CancellationException) throw err
+                        }
+                    }
+                }
             }
         }
         loadPage(reset = true)
@@ -275,6 +289,34 @@ class SpaceActivity : AppCompatActivity() {
                 }
             }
         })
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_MENU && currentTab == SpaceTab.VIDEOS) {
+            sortIndex = (sortIndex + 1) % sortOptions.size
+            binding.btnSortSpace.text = "排序 · ${sortOptions[sortIndex].second}"
+            focusGridAfterInitialLoad = false
+            loadTabWithCache()
+            TvToast.show(this, "排序 · ${sortOptions[sortIndex].second}")
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_CHANNEL_UP || keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN) {
+            val tabs = SpaceTab.entries
+            val delta = if (keyCode == KeyEvent.KEYCODE_CHANNEL_UP) +1 else -1
+            val nextIdx = MainActivity.nextSectionOrdinal(currentTab.ordinal, tabs.size, delta)
+            val target = tabs[nextIdx]
+            if (target != currentTab) {
+                saveCurrentCache()
+                currentTab = target
+                focusGridAfterInitialLoad = false
+                tabAdapter.setSelected(nextIdx)
+                binding.rvSpaceTabs.smoothScrollToPosition(nextIdx)
+                binding.btnSortSpace.visibility = if (currentTab == SpaceTab.VIDEOS) View.VISIBLE else View.GONE
+                loadTabWithCache()
+            }
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     private fun saveCurrentCache() {

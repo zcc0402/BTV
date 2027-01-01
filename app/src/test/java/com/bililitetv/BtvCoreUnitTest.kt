@@ -1045,4 +1045,13 @@ class BtvCoreUnitTest {
         assertEquals(5, com.bililitetv.ui.MainActivity.nextSectionOrdinal(0, 6, -1))
         assertEquals(4, com.bililitetv.ui.MainActivity.nextSectionOrdinal(5, 6, -1))
     }
+
+    @Test
+    fun searchActivity_nextTypeIndexWrapsBothWays() {
+        assertEquals(0, com.bililitetv.ui.SearchActivity.nextTypeIndex(0, 1, +1))
+        assertEquals(1, com.bililitetv.ui.SearchActivity.nextTypeIndex(0, 4, +1))
+        assertEquals(0, com.bililitetv.ui.SearchActivity.nextTypeIndex(3, 4, +1))
+        assertEquals(3, com.bililitetv.ui.SearchActivity.nextTypeIndex(0, 4, -1))
+        assertEquals(2, com.bililitetv.ui.SearchActivity.nextTypeIndex(3, 4, -1))
+    }
 }
