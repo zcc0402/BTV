@@ -564,6 +564,7 @@ class PlayerActivity : AppCompatActivity() {
                     binding.tvCtrlFocusHint.text = dynamicLabel
                     binding.tvCtrlFocusHint.visibility = View.VISIBLE
                     binding.tvCtrlFocusHint.post {
+                        if (isFinishing || isDestroyed || !v.isAttachedToWindow) return@post
                         val anchorParent = binding.layoutCtrlHintAnchor
                         if (anchorParent.width > 0 && v.width > 0) {
                             val parentLoc = IntArray(2)
@@ -1454,6 +1455,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         target.requestFocus()
         binding.layoutCtrlQuickBar.post {
+            if (isFinishing || isDestroyed || !target.isAttachedToWindow) return@post
             if (isCustomControllerVisible() &&
                 binding.layoutCtrlQuickBar.descendantFocusability != ViewGroup.FOCUS_BLOCK_DESCENDANTS &&
                 !target.hasFocus()
@@ -2424,10 +2426,12 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         binding.ivChannelBackdrop.animate().cancel()
+        binding.tvSponsorNotice.animate().cancel()
         binding.tvSponsorNotice.removeCallbacks(hideNoticeRunnable)
         binding.layoutTopHud.removeCallbacks(hideHudRunnable)
         binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
         binding.layoutCustomController.removeCallbacks(hideQuickBarIdleRunnable)
+        binding.layoutCustomController.removeCallbacks(commitSeekRunnable)
         binding.layoutSeekPreview.removeCallbacks(hideSeekPreviewRunnable)
         binding.root.removeCallbacks(bufferingWatchdogRunnable)
         partSessionGen += 1L

@@ -59,13 +59,31 @@ echo "PID after remote nav: ${PID2}"
 adb logcat -d -v time > "${ARTIFACTS_DIR}/logcat.txt"
 
 echo "=== [6/6] Scanning logcat for crashes / ANRs ==="
+# Scope crash detection strictly to BTV (com.bililitetv or its observed PIDs) so unrelated
+# Android TV emulator system-service boot exceptions do not cause false positives.
+BTV_PID_REGEX=""
+for p in ${PID1} ${PID2}; do
+  if [[ "${p}" =~ ^[0-9]+$ ]]; then
+    if [ -z "${BTV_PID_REGEX}" ]; then
+      BTV_PID_REGEX="${p}"
+    elif [[ "|${BTV_PID_REGEX}|" != *"|${p}|"* ]]; then
+      BTV_PID_REGEX="${BTV_PID_REGEX}|${p}"
+    fi
+  fi
+done
+
+BTV_CRASH_PATTERN="ANR in com\.bililitetv|Process: com\.bililitetv, PID:|(FATAL EXCEPTION|JNI DETECTED ERROR|Fatal signal).*com\.bililitetv"
+if [ -n "${BTV_PID_REGEX}" ]; then
+  BTV_CRASH_PATTERN="${BTV_CRASH_PATTERN}|(\([[:space:]]*(${BTV_PID_REGEX})\)|pid[[:space:]]+(${BTV_PID_REGEX})\b).*(FATAL EXCEPTION|JNI DETECTED ERROR|Fatal signal)"
+fi
+
 {
   echo "PID_AFTER_LAUNCH=${PID1}"
   echo "PID_AFTER_NAV=${PID2}"
   echo "--- SCREENSHOT SIZES ---"
   ls -lh "${ARTIFACTS_DIR}"/*.png || true
-  echo "--- FATAL / CRASH / ANR MATCHES ---"
-  grep -nE "FATAL EXCEPTION|ANR in com\.bililitetv|Process: com\.bililitetv, PID:|JNI DETECTED ERROR|Fatal signal" "${ARTIFACTS_DIR}/logcat.txt" || true
+  echo "--- BTV FATAL / CRASH / ANR MATCHES ---"
+  grep -nE "${BTV_CRASH_PATTERN}" "${ARTIFACTS_DIR}/logcat.txt" || true
 } | tee "${ARTIFACTS_DIR}/crash_check.txt"
 
 if [ -z "${PID1}" ] || [ -z "${PID2}" ]; then
@@ -80,8 +98,8 @@ for img in 01_home_launch.png 02_dpad_nav.png 03_after_ok.png 04_after_back.png;
   fi
 done
 
-if grep -qE "FATAL EXCEPTION|ANR in com\.bililitetv|Process: com\.bililitetv, PID:|JNI DETECTED ERROR|Fatal signal" "${ARTIFACTS_DIR}/logcat.txt"; then
-  echo "::error::Crash or ANR detected in logcat! See ${ARTIFACTS_DIR}/logcat.txt"
+if grep -qE "${BTV_CRASH_PATTERN}" "${ARTIFACTS_DIR}/logcat.txt"; then
+  echo "::error::Crash or ANR detected in logcat for com.bililitetv! See ${ARTIFACTS_DIR}/logcat.txt"
   exit 1
 fi
 

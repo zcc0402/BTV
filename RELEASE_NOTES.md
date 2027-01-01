@@ -1,3 +1,8 @@
+## v5.100.0 (2027-01-01)
+- 修复 CI 模拟器冒烟脚本误报：将 `scripts/emulator_smoke.sh` 中 `FATAL EXCEPTION` / `JNI DETECTED ERROR` / `Fatal signal` 崩溃检测精确收紧至 `com.bililitetv` 包名及实测进程号（`PID1`/`PID2`），避免 Android TV 模拟器无关系统服务启动期异常造成误伤，同时完整保留对 BTV Java/Native/JNI 崩溃与 ANR 的拦截。
+- 修复播放器退出态清理遗漏：`PlayerActivity.onDestroy()` 补齐 `tvSponsorNotice.animate().cancel()` 与 `commitSeekRunnable` 移除，并为 `tvCtrlFocusHint.post` 和 `layoutCtrlQuickBar.post` 补齐退出态与挂载态护栏。
+- 加固首页延迟聚焦生命周期防护：`MainActivity` 新增 `postFocusIfAlive` 辅助方法，统一为 12 处 `rvVideos.post` / `rvFavFolders.post` 延迟聚焦回调增加 `!isFinishing && !isDestroyed && isAttachedToWindow` 校验。
+
 ## v5.99.0 (versionCode 148)
 - **详情页评论侧边弹窗延迟首焦护栏**（`DetailActivity`）：为 `showCommentsPopupDialog` 加载完成与命中缓存后的两处 `rv.post` 首焦回调补齐 `isFinishing || isDestroyed || !dialog.isShowing` 校验。
 - **首页顶部导航栏防抖切页与失焦恢复退出态护栏**（`MainActivity`）：为 110ms 焦点防抖 `Runnable` 与失焦恢复 `v.post` 补齐 `isFinishing || isDestroyed`、`v.isAttachedToWindow` 校验并及时清空 `pendingTopTabRunnable`。

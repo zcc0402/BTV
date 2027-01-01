@@ -200,7 +200,7 @@ class MainActivity : AppCompatActivity() {
                 binding.tvSectionHint.text = "推荐 · 菜单键刷新"
                 adapter.submitNewList(cachedRecommendItems)
                 prefetchCovers(cachedRecommendItems)
-                binding.rvVideos.post {
+                postFocusIfAlive(binding.rvVideos) {
                     binding.rvVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
                         ?: binding.navRecommend.requestFocus()
                 }
@@ -671,7 +671,7 @@ class MainActivity : AppCompatActivity() {
         val safeIdx = selectedIdx.coerceIn(0, (chips.size - 1).coerceAtLeast(0))
         subTabAdapter.submit(chips, safeIdx)
         if (wasFocusedInSubTabs && chips.isNotEmpty()) {
-            binding.rvFavFolders.post {
+            postFocusIfAlive(binding.rvFavFolders) {
                 binding.rvFavFolders.findViewHolderForAdapterPosition(safeIdx)?.itemView?.requestFocus()
             }
         }
@@ -783,7 +783,7 @@ class MainActivity : AppCompatActivity() {
             binding.rvVideos.scrollToPosition(targetPos)
             if ((pendingFocusContentAfterLoad || !isFocusInTopBar()) && !isFocusOnUtilityTopButton()) {
                 pendingFocusContentAfterLoad = false
-                binding.rvVideos.post {
+                postFocusIfAlive(binding.rvVideos) {
                     binding.rvVideos.findViewHolderForAdapterPosition(targetPos)?.itemView?.requestFocus()
                 }
             }
@@ -834,7 +834,7 @@ class MainActivity : AppCompatActivity() {
             binding.rvVideos.scrollToPosition(targetPos)
             if (pendingFocusContentAfterLoad && !isFocusOnUtilityTopButton()) {
                 pendingFocusContentAfterLoad = false
-                binding.rvVideos.post {
+                postFocusIfAlive(binding.rvVideos) {
                     binding.rvVideos.findViewHolderForAdapterPosition(targetPos)?.itemView?.requestFocus()
                         ?: getActiveNavView().requestFocus()
                 }
@@ -1072,7 +1072,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     } else if (pendingFocusContentAfterLoad && !isFocusOnUtilityTopButton()) {
                         pendingFocusContentAfterLoad = false
-                        binding.rvVideos.post {
+                        postFocusIfAlive(binding.rvVideos) {
                             binding.rvVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
                                 ?: getActiveNavView().requestFocus()
                         }
@@ -1087,7 +1087,7 @@ class MainActivity : AppCompatActivity() {
                     val wasEmpty = cachedRecommendItems.isEmpty()
                     cachedRecommendItems = adapter.currentItems()
                     if (wasEmpty && currentSection == Section.RECOMMEND && currentFocus === binding.navRecommend) {
-                        binding.rvVideos.post {
+                        postFocusIfAlive(binding.rvVideos) {
                             binding.rvVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
                         }
                     }
@@ -1414,7 +1414,7 @@ class MainActivity : AppCompatActivity() {
         adapter.submitNewList(prev)
         cachedRecommendItems = prev
         binding.rvVideos.scrollToPosition(0)
-        binding.rvVideos.post { binding.rvVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
+        postFocusIfAlive(binding.rvVideos) { binding.rvVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
         updateUndoButton()
         TvToast.show(this, "已回溯到上次刷新前的推荐（剩余可回溯 ${recommendHistory.size} 次）")
     }
@@ -1535,7 +1535,7 @@ class MainActivity : AppCompatActivity() {
                             if (binding.rvFavFolders.visibility == View.VISIBLE && subTabAdapter.itemCount > 0) {
                                 val sel = subTabAdapter.getSelectedPos().coerceIn(0, subTabAdapter.itemCount - 1)
                                 binding.rvFavFolders.scrollToPosition(sel)
-                                binding.rvFavFolders.post {
+                                postFocusIfAlive(binding.rvFavFolders) {
                                     binding.rvFavFolders.findViewHolderForAdapterPosition(sel)?.itemView?.requestFocus()
                                         ?: getActiveNavView().requestFocus()
                                 }
@@ -1562,7 +1562,7 @@ class MainActivity : AppCompatActivity() {
                         if (binding.rvFavFolders.visibility == View.VISIBLE && subTabAdapter.itemCount > 0) {
                             val sel = subTabAdapter.getSelectedPos().coerceIn(0, subTabAdapter.itemCount - 1)
                             binding.rvFavFolders.scrollToPosition(sel)
-                            binding.rvFavFolders.post {
+                            postFocusIfAlive(binding.rvFavFolders) {
                                 binding.rvFavFolders.findViewHolderForAdapterPosition(sel)?.itemView?.requestFocus()
                                     ?: focusCurrentGridRemembered()
                             }
@@ -1624,7 +1624,7 @@ class MainActivity : AppCompatActivity() {
                         if (isLeft) return true
                         if (isRight && binding.rvFavFolders.visibility == View.VISIBLE && subTabAdapter.itemCount > 0) {
                             binding.rvFavFolders.scrollToPosition(0)
-                            binding.rvFavFolders.post {
+                            postFocusIfAlive(binding.rvFavFolders) {
                                 binding.rvFavFolders.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
                             }
                             return true
@@ -1653,12 +1653,20 @@ class MainActivity : AppCompatActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    private fun postFocusIfAlive(targetView: View, action: () -> Unit) {
+        targetView.post {
+            if (!isFinishing && !isDestroyed && targetView.isAttachedToWindow) {
+                action()
+            }
+        }
+    }
+
     private fun focusCurrentGridRemembered() {
         val count = adapter.itemCount
         if (count <= 0) return
         val saved = (tabCache[currentTabCacheKey()]?.lastFocusedPos ?: 0).coerceIn(0, count - 1)
         binding.rvVideos.scrollToPosition(saved)
-        binding.rvVideos.post {
+        postFocusIfAlive(binding.rvVideos) {
             binding.rvVideos.findViewHolderForAdapterPosition(saved)?.itemView?.requestFocus()
                 ?: binding.rvVideos.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
         }
@@ -1671,7 +1679,7 @@ class MainActivity : AppCompatActivity() {
             val newCount = adapter.itemCount
             if (newCount > 0) {
                 val target = prevIdx.coerceAtMost(newCount - 1)
-                binding.rvVideos.post {
+                postFocusIfAlive(binding.rvVideos) {
                     binding.rvVideos.findViewHolderForAdapterPosition(target)?.itemView?.requestFocus()
                 }
             } else {
