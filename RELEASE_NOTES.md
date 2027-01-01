@@ -1,3 +1,7 @@
+## v5.126.0 (2027-01-02)
+- **首页焦点预取全链路 CDN 连接预热**：`MainActivity` 首页网格卡片（点播视频与直播间）焦点停留预取写入流缓存后，立即触发 `prewarmStreamConnections` / `prewarmMediaConnection` 提前完成 DNS + TCP + TLS 握手，缩短首页直达播放的首帧出画等待。
+- **首页氛围光 LRU 色彩缓存与零分配渐变**：`AmbientBackdropHelper` 新增 128 条封面主色 LRU 缓存（回看已聚焦卡片 0ms 命中，跳过重复的 Coil 软解与磁盘读取），新增色差阈值跳过视觉无差异的 4K 全屏渐变动画重建，并复用 `ArgbEvaluator` 与颜色数组减少每帧堆分配。
+
 ## v5.125.0 (2027-01-02)
 - **「随心看」双步前瞻预取与 CDN 预热**：`TvChannelFeed` 换台预取由单步扩展至 2 步前瞻（`peekPrefetchTargets(lookahead = 2)`），连续按频道键切台不再二次冷等；移除缓存满时的整表清空改为逐出最旧条目，并在预取写入后立即触发 `prewarmStreamConnections` 预热音视频 CDN 连接。
 - **直播换台与空间/浮层起播全链路预热**：`LivePlayerActivity` 邻台预取延迟由 `2500ms` 缩短至 `1200ms` 并预热邻台直播 CDN 连接；同步补齐播放器底部推荐/选集浮层及 UP 主空间页（视频/直播）的 CDN 连接预热，缩短切台与点击起播的首帧等待。
