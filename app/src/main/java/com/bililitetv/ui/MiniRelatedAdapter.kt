@@ -20,7 +20,22 @@ class MiniRelatedAdapter(
     companion object {
         const val MINI_COVER_WIDTH = 320
         const val MINI_COVER_HEIGHT = 180
-
+        internal fun formatDurationFast(sec: Int): String {
+            if (sec <= 0) return ""
+                        val h = sec / 3600
+            val m = (sec % 3600) / 60
+            val s = sec % 60
+            val sb = StringBuilder(8)
+            if (h > 0) {
+                sb.append(h).append(':')
+            }
+            if (m < 10) sb.append('0')
+            sb.append(m).append(':')
+            if (s < 10) sb.append('0')
+            sb.append(s)
+            return sb.toString()
+        }
+        
         internal fun isDisjointSwap(oldKeys: List<String>, newKeys: List<String>): Boolean {
             if (oldKeys.isEmpty() || newKeys.isEmpty()) return true
             val oldSet = oldKeys.toHashSet()
@@ -42,6 +57,12 @@ class MiniRelatedAdapter(
     }
 
     fun submit(list: List<VideoItem>) {
+       if (items.isEmpty() || list.isEmpty()) {
+           items.clear()
+           items.addAll(list)
+           notifyDataSetChanged()
+           return
+       }
         val oldList = items.toList()
         val oldKeys = oldList.map { "${it.bvid}:${it.cid}" }
         val newKeys = list.map { "${it.bvid}:${it.cid}" }
@@ -124,7 +145,7 @@ class MiniRelatedAdapter(
             boundItem = item
             binding.tvMiniTitle.text = item.title
             binding.tvMiniSub.text = item.author.ifBlank { "哔哩哔哩" }
-            val badge = if (item.durationSec > 0) formatDuration(item.durationSec) else ""
+           val badge = formatDurationFast(item.durationSec)
             binding.tvMiniBadge.text = badge
             binding.tvMiniBadge.visibility = if (badge.isNotEmpty()) View.VISIBLE else View.GONE
             val coverUrl = if (item.coverUrl.isNotBlank()) ImageUrlOptimizer.forMiniCover(item.coverUrl) else ""
@@ -148,10 +169,4 @@ class MiniRelatedAdapter(
         }
     }
 
-    private fun formatDuration(sec: Int): String {
-        val h = sec / 3600
-        val m = (sec % 3600) / 60
-        val s = sec % 60
-        return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
-    }
 }
