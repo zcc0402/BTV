@@ -17,12 +17,17 @@ object ImageUrlOptimizer {
     fun forReaderImage(url: String): String = appendBiliResize(url, "@960w_1l.webp")
 
     internal fun appendBiliResize(rawUrl: String, suffix: String): String {
-        val url = rawUrl.trim()
-        if (url.isBlank()) return url
-        val lower = url.lowercase()
-        val isBiliCdn = lower.contains("hdslb.com/") || lower.contains("biliimg.com/")
+        if (rawUrl.isEmpty()) return rawUrl
+        val url = if (rawUrl[0] <= ' ' || rawUrl[rawUrl.length - 1] <= ' ') rawUrl.trim() else rawUrl
+        if (url.isEmpty()) return url
+        val isBiliCdn = url.contains("hdslb.com/", ignoreCase = true) ||
+            url.contains("biliimg.com/", ignoreCase = true)
         if (!isBiliCdn) return url
-        if (lower.contains(".gif") || url.contains("@") || url.contains("?") || url.contains("#")) return url
+        if (url.contains(".gif", ignoreCase = true) ||
+            url.indexOf('@') >= 0 ||
+            url.indexOf('?') >= 0 ||
+            url.indexOf('#') >= 0
+        ) return url
         return "$url$suffix"
     }
 }
