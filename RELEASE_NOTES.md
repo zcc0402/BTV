@@ -1,3 +1,7 @@
+## v5.134.0 (183)
+- **评论链接解析零正则快速路径（CommentLinkParser）**：对无 `jumpUrl`、无链接/BV/cv/冒号的普通评论直接零分配返回空列表，并按需触发对应正则，加快详情页与播放器侧栏评论翻页解析速度。
+- **HTML 实体解码快速路径（BiliHtmlParser）**：`unescapeHtml()` 对不含 `&` 的普通标题与正文直接原串返回，且仅在含 `&#` 时执行数字/十六进制实体正则，减少搜索结果、动态与专栏解析分配。
+
 ## v5.133.0 (182)
 - **播放器字幕轨缓存与零分配查找（SubtitleManager）**：新增 8 条 LRU 已解析字幕轨内存缓存，开关字幕或双语字幕切回 0ms 命中无需重复下载解析 JSON；`resolveCueAt()` 改为单/零字幕零 `ArrayList` 分配实现，降低 4K/8K 播放轮询 GC 压力。
 - **冷启动首页磁盘快照编解码减分配（HomeFeedDiskCache）**：`escape()` 增加无转义字符快速返回，`decode()` 改用索引逐行扫描替代 `lineSequence().filter().toList()` 中间集合分配。
