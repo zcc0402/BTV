@@ -1,3 +1,7 @@
+## v5.141.0 (190)
+- 弹幕轨道碰撞检测降至 O(1)/行：`DanmakuOverlayView` 在 `rebuildRowBusyMaps` 单次遍历中缓存每行最右滚动弹幕尾端与速度，将 `canFitScrollInRow` 由 `O(maxRows * active)` 降至 `O(maxRows)`，显著降低高弹幕密度下主线程开销。
+- 长视频弹幕分段有序归并：`PlayerDanmakuCoordinator` 新增 `mergeSortedDanmaku` 顺序追加快路径与 `O(N+M)` 双指针归并并直接截断上限，消除每次切段或跳转时对最多 15,000 条弹幕的全量 `sortBy` 重排与二次拷贝，并补充单元测试。
+
 ## v5.140.0 (189)
 - 直播弹幕热路径降载：`LiveDanmakuClient` 在构造 `JSONObject` 前先做 `isLikelyDanmuCommand` 预检直接跳过非弹幕大 JSON 指令包，包头改用无分配大端字节解析并预估 zlib 解压缓冲；`AuthStorage` 对弹幕与标题屏蔽词列表新增内存缓存，消除高人气直播间逐条弹幕过滤的重复分词分配，并补充单元测试。
 - 首页环境光采样零冗余请求：`AmbientBackdropHelper` 复用首页卡片已预取的 `forCardCover` 封面缓存，新增 64 条封面主题色 `LruCache` 并复用渐变色数组，减少焦点浏览时的重复网络请求与逐帧分配。
