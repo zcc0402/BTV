@@ -1,3 +1,7 @@
+## v5.151.0
+- **首页/搜索/空间网格滚动流畅度优化**：VideoCardAdapter 用线程局部 Calendar + StringBuilder 替代每张卡片 bind 时的 Date/SimpleDateFormat 分配，去除首字提取的 String.trim() 拷贝，改为 ViewHolder 初始化一次性绑定头像占位 Drawable 并按色值变化增量更新，非预览态短路 stopHoverPreview
+- **分页触底回调去重**：onBindViewHolder 按列表长度对 onNearEnd 去重，避免快速滚到底部 6 张卡片区间时连续重复触发 6 次分页回调
+
 ## v5.150.0
 - **搜索邻近分类 Tab 并行预取**：SearchActivity 在当前分类结果展示 350ms 后，通过 coroutineScope 并行预取左右邻近两个分类（如视频页预取专栏与直播，支持循环边界）写入 SearchResultCache，按方向键或 CH+/CH- 切分类直接命中 0ms 缓存
 
