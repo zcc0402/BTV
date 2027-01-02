@@ -36,6 +36,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 @OptIn(UnstableApi::class)
 class LivePlayerActivity : AppCompatActivity() {
@@ -89,6 +92,7 @@ class LivePlayerActivity : AppCompatActivity() {
     private var roomQueueUnames: Array<String> = emptyArray()
     private var roomQueueIndex: Int = 0
     private var anchorUid = 0L
+    private var followCheckedForUid: Long = 0L
     private var anchorName = ""
     private var currentLiveQn = 10000
     private var availableLiveQns: List<Int> = listOf(10000, 400, 250, 150)
@@ -371,9 +375,12 @@ class LivePlayerActivity : AppCompatActivity() {
         livePrefetchJob?.cancel()
         livePrefetchJob = lifecycleScope.launch {
             delay(1_000L)
-            for (targetRoomId in targetRoomIds) {
-                if (isFinishing || isDestroyed) return@launch
-                if (com.bililitetv.util.LiveStreamPrefetchCache.containsFresh(targetRoomId, qn)) continue
+            if (isFinishing || isDestroyed) return@launch
+            coroutineScope {
+                targetRoomIds.map { targetRoomId ->
+                    async {
+                if (isFinishing || isDestroyed) return@async
+                if (com.bililitetv.util.LiveStreamPrefetchCache.containsFresh(targetRoomId, qn)) return@async
                 runCatching {
                     val info = biliApi.fetchLiveStreamInfo(targetRoomId, qn)
                     if (!isFinishing && !isDestroyed && info.liveStatus != 0) {
@@ -383,6 +390,8 @@ class LivePlayerActivity : AppCompatActivity() {
                 }.onFailure { err ->
                     if (err is kotlinx.coroutines.CancellationException) throw err
                 }
+            }
+                }.awaitAll()
             }
         }
     }
@@ -415,11 +424,16 @@ class LivePlayerActivity : AppCompatActivity() {
                     if (info.uid > 0L) {
                         anchorUid = info.uid
                         val checkUid = info.uid
+                        if (checkUid != followCheckedForUid) {
                         lifecycleScope.launch {
                             val following = runCatching { biliApi.checkFollowing(checkUid) }
                                 .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-                                .getOrDefault(false)
-                            if (!isFinishing && !isDestroyed && targetRoomId == roomId) isFollowingAnchor = following
+                               .getOrNull()
+                          if (following != null && !isFinishing && !isDestroyed && anchorUid == checkUid) {
+                                    followCheckedForUid = checkUid
+                                    isFollowingAnchor = following
+                          }
+                        }
                         }
                     }
                     if (info.uname.isNotBlank()) anchorName = info.uname
