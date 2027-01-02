@@ -27,7 +27,8 @@ class WbiSigner(
         const val KEY_TTL_MS = 6L * 60L * 60L * 1000L
         private const val CST_OFFSET_MS = 8L * 60L * 60L * 1000L
         private const val DAY_MS = 24L * 60L * 60L * 1000L
-
+        private val HEX_CHARS = "0123456789abcdef".toCharArray()
+        
         /**
          * Bilibili rotates WBI keys daily at 00:00 CST (UTC+8). Reuse a cached key only when
          * it is 32 chars, within [KEY_TTL_MS], and was fetched on the same UTC+8 calendar day.
@@ -79,7 +80,10 @@ class WbiSigner(
             refreshLock.unlock()
         }
     }
-
+    fun prewarm() {
+        runCatching { getMixinKey() }
+    }
+    
     private fun getMixinKey(): String {
         val now = System.currentTimeMillis()
         val fast = cachedMixinKey
@@ -173,6 +177,12 @@ class WbiSigner(
 
     private fun md5Hex(input: String): String {
         val digest = MessageDigest.getInstance("MD5").digest(input.toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }
+              val out = CharArray(digest.size * 2)
+        for (i in digest.indices) {
+            val v = digest[i].toInt() and 0xFF
+            out[i * 2] = HEX_CHARS[v ushr 4]
+            out[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+        }
+        return String(out)
     }
 }
