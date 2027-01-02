@@ -58,6 +58,21 @@ class DetailActivity : AppCompatActivity() {
             return if (intentProgressSec > 3) intentProgressSec else 0
         }
 
+        internal fun formatCompactStat(count: Long): String {
+            val safe = count.coerceAtLeast(0L)
+            return when {
+                safe >= 100_000_000L -> {
+                    val tenths = (safe + 5_000_000L) / 10_000_000L
+                    "${tenths / 10}.${tenths % 10}亿"
+                }
+                safe >= 10_000L -> {
+                    val tenths = (safe + 500L) / 1_000L
+                    "${tenths / 10}.${tenths % 10}万"
+                }
+                else -> safe.toString()
+            }
+        }
+
         internal fun formatPlayActionHint(resumeSec: Int, isFinished: Boolean): String {
             if (resumeSec > 3) {
                 val h = resumeSec / 3600
@@ -101,6 +116,7 @@ class DetailActivity : AppCompatActivity() {
     private var relatedFocusPrefetchJob: kotlinx.coroutines.Job? = null
     private val inFlightInteractActions = HashSet<String>()
     private var commentsPopupDialog: android.app.Dialog? = null
+    private var boundDetailCoverUrl: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -118,8 +134,14 @@ class DetailActivity : AppCompatActivity() {
 
         binding.tvDetailTitle.text = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         binding.btnUpSpace.text = intent.getStringExtra(EXTRA_AUTHOR).orEmpty()
-        binding.ivDetailCover.load(ImageUrlOptimizer.forCardCover(intent.getStringExtra(EXTRA_COVER).orEmpty())) {
-            size(640, 360)
+        val initCover = ImageUrlOptimizer.forCardCover(intent.getStringExtra(EXTRA_COVER).orEmpty())
+        boundDetailCoverUrl = initCover
+        if (initCover.isNotBlank()) {
+            binding.ivDetailCover.load(initCover) {
+                size(VideoCardAdapter.COVER_WIDTH, VideoCardAdapter.COVER_HEIGHT)
+                allowRgb565(true)
+                crossfade(false)
+            }
         }
 
         setupLists()
@@ -571,10 +593,16 @@ class DetailActivity : AppCompatActivity() {
                         java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date(d.pubDateSec * 1000L)) + "  ·  "
                     } else ""
                     binding.tvDetailMeta.text =
-                        "${dateStr}播放 ${d.viewCount}  ·  弹幕 ${d.danmakuCount}  ·  赞 ${d.likeCount}"
+                        "${dateStr}播放 ${formatCompactStat(d.viewCount)}  ·  弹幕 ${formatCompactStat(d.danmakuCount)}  ·  赞 ${formatCompactStat(d.likeCount)}"
                     binding.tvDetailDesc.text = if (d.desc.isBlank()) "暂无简介（按确定查看详情）" else "${d.desc.replace("\n", " ")}  ·  展开全文"
-                    binding.ivDetailCover.load(ImageUrlOptimizer.forCardCover(d.coverUrl)) {
-                        size(640, 360)
+                    val nextCover = ImageUrlOptimizer.forCardCover(d.coverUrl)
+                    if (nextCover.isNotBlank() && nextCover != boundDetailCoverUrl) {
+                        boundDetailCoverUrl = nextCover
+                        binding.ivDetailCover.load(nextCover) {
+                            size(VideoCardAdapter.COVER_WIDTH, VideoCardAdapter.COVER_HEIGHT)
+                            allowRgb565(true)
+                            crossfade(false)
+                        }
                     }
 
                     if (d.pages.size > 1) {
