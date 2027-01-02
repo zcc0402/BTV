@@ -29,6 +29,15 @@ object CommentLinkParser {
         if (rawBv.length >= 2) "BV" + rawBv.substring(2) else rawBv
 
     fun parse(message: String, jumpUrlObj: JSONObject? = null): List<CommentLink> {
+        val hasJumpUrl = jumpUrlObj != null && jumpUrlObj.length() > 0
+        val hasUrl = message.contains("://")
+        val hasBv = message.contains("bv", ignoreCase = true)
+        val hasCv = message.contains("cv", ignoreCase = true)
+        val hasColon = message.indexOf(':') >= 0
+        if (!hasJumpUrl && !hasUrl && !hasBv && !hasCv && !hasColon) {
+            return emptyList()
+        }
+        
         val result = mutableListOf<CommentLink>()
         val seen = HashSet<String>()
 
@@ -39,7 +48,7 @@ object CommentLinkParser {
         }
 
         // 1. Parse Bilibili structured content.jump_url map first (richest titles)
-        if (jumpUrlObj != null) {
+        if (hasJumpUrl && jumpUrlObj != null) {
             val keys = jumpUrlObj.keys()
             while (keys.hasNext()) {
                 val rawKey = keys.next()
@@ -51,13 +60,13 @@ object CommentLinkParser {
         }
 
         // 2. Parse inline URLs in message text
-        urlRegex.findAll(message).forEach { m ->
+        if (hasUrl) urlRegex.findAll(message).forEach { m ->
             val rawUrl = m.value.trimEnd('.', ',', ';', ')', ']', '}', '!', '?')
             classifyRaw(rawUrl, "")?.let { addUnique(it) }
         }
 
         // 3. Parse bare BV IDs (e.g. "看这个 BV1xx411c7mD")
-        bvRegex.findAll(message).forEach { m ->
+        if (hasBv) bvRegex.findAll(message).forEach { m ->
             val bv = normalizeBv(m.groupValues[1])
             addUnique(
                 CommentLink(
@@ -70,7 +79,7 @@ object CommentLinkParser {
         }
 
         // 4. Parse bare cv article IDs (e.g. "cv29481022")
-        cvRegex.findAll(message).forEach { m ->
+        if (hasCv) cvRegex.findAll(message).forEach { m ->
             val cvId = m.groupValues[1]
             addUnique(
                 CommentLink(
@@ -83,7 +92,7 @@ object CommentLinkParser {
         }
 
         // 5. Parse timestamps (03:45 or 1:02:10) for instant player seek
-        timeRegex.findAll(message).forEach { m ->
+        if (hasColon) timeRegex.findAll(message).forEach { m ->
             val g1 = m.groupValues[1].toIntOrNull() ?: return@forEach
             val g2 = m.groupValues[2].toIntOrNull() ?: return@forEach
             val g3 = m.groupValues[3].toIntOrNull()
