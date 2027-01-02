@@ -204,6 +204,7 @@ internal fun PlayerActivity.showCustomController() {
     updateCustomControllerProgress()
     binding.layoutCustomController.animate().cancel()
     binding.layoutCustomController.removeCallbacks(hideControllerRunnable)
+    val wasVisible = binding.layoutCustomController.visibility == View.VISIBLE
     if (binding.layoutCustomController.visibility != View.VISIBLE) {
         // Keep quick bar non-focusable on passive show (OK pause/play, Left/Right seek, first Down)
         // so Android ViewRootImpl does not auto-focus btnCtrlQuality on layout.
@@ -214,8 +215,10 @@ internal fun PlayerActivity.showCustomController() {
     } else {
         binding.layoutCustomController.alpha = 1f
     }
-    binding.tvSubtitle.animate().cancel()
-    binding.tvSubtitle.animate().translationY(-76f * resources.displayMetrics.density).setDuration(150L).start()
+    if (!wasVisible) {
+        binding.tvSubtitle.animate().cancel()
+        binding.tvSubtitle.animate().translationY(-76f * resources.displayMetrics.density).setDuration(150L).start()
+    }
     if (player?.isPlaying != false && !isScrubbing) {
         binding.layoutCustomController.postDelayed(hideControllerRunnable, 3600L)
     }
