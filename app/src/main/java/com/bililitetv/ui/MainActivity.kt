@@ -41,6 +41,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 
@@ -52,6 +53,8 @@ class MainActivity : AppCompatActivity() {
         private const val DEFAULT_CACHE_TTL_MS = 10L * 60_000L
         private const val PREFETCH_COVER_LIMIT = 16
         private val DYNAMIC_FILTER_CHIPS = listOf("全部")
+
+internal fun limitPrefetchTargets(targets: List<Pair<Int, Int>>, maxCount: Int = 3): List<Pair<Int, Int>> = targets.distinct().take(maxCount.coerceAtLeast(0))
 
         internal fun nextSectionOrdinal(currentOrdinal: Int, totalSections: Int, delta: Int): Int {
             if (totalSections <= 1) return 0
@@ -397,6 +400,7 @@ class MainActivity : AppCompatActivity() {
             when (snapSection) {
                 Section.RECOMMEND -> {
                     targets.add(Section.DISCOVER to 0)
+if (loggedIn) targets.add(Section.DYNAMIC to snapDynamicIdx)
                     targets.add(Section.LIVE to 0)
                 }
                 Section.DISCOVER -> {
@@ -442,14 +446,16 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            for ((sec, subIdx) in targets.distinct().take(3)) {
+            coroutineScope {
+                targets.distinct().take(3).map { (sec, subIdx) ->
+                    async {
                 ensureActive()
                 val key = tabCacheKeyFor(sec, subIdx)
                 val existing = tabCache[key]
                 val now = SystemClock.elapsedRealtime()
                 if (existing != null && existing.items.isNotEmpty() && now - existing.cachedAtMs < cacheTtlFor(sec)) {
                     prefetchCovers(existing.items, limit = 8)
-                    continue
+                    return@async
                 }
                 val fetched = runCatching { fetchFirstPageForPrefetch(sec, subIdx) }
                     .onFailure { if (it is CancellationException) throw it }
@@ -471,6 +477,8 @@ class MainActivity : AppCompatActivity() {
                         prefetchCovers(fetched, limit = PREFETCH_COVER_LIMIT)
                     }
                 }
+            }
+                }.awaitAll()
             }
         }
     }
