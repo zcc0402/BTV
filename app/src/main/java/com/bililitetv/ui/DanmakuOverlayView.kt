@@ -61,6 +61,23 @@ class DanmakuOverlayView @JvmOverloads constructor(
             val rounded = ((clamped + step - 1) / step) * step
             return rounded.coerceAtMost(maxDim)
         }
+
+        internal fun canFitScrollTail(
+            tailX: Float,
+            prevSpeedPxPerSec: Float,
+            viewWidth: Float,
+            newSpeedPxPerSec: Float
+        ): Boolean {
+            if (tailX < 0f) return true
+            if (tailX >= viewWidth) return false
+            if (newSpeedPxPerSec > prevSpeedPxPerSec) {
+                val distPx = (viewWidth - tailX).coerceAtLeast(0f)
+                val catchUpSec = distPx / (newSpeedPxPerSec - prevSpeedPxPerSec)
+                val prevExitSec = (tailX - 28f).coerceAtLeast(0f) / prevSpeedPxPerSec.coerceAtLeast(1f)
+                if (catchUpSec < prevExitSec) return false
+            }
+            return true
+        }
     }
 
     private data class ActiveDanmaku(
@@ -130,6 +147,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
     private var scrollRowBusy = BooleanArray(32)
     private var topRowBusy = BooleanArray(32)
     private var bottomRowBusy = BooleanArray(32)
+    private var scrollRowRightmostTailX = FloatArray(0)
+    private var scrollRowRightmostSpeed = FloatArray(0)
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -551,6 +570,13 @@ i--
             topRowBusy.fill(false, 0, maxRows)
             bottomRowBusy.fill(false, 0, maxRows)
         }
+        if (scrollRowRightmostTailX.size < maxRows) {
+            scrollRowRightmostTailX = FloatArray(maxRows) { -1f }
+            scrollRowRightmostSpeed = FloatArray(maxRows)
+        } else {
+            scrollRowRightmostTailX.fill(-1f, 0, maxRows)
+            scrollRowRightmostSpeed.fill(0f, 0, maxRows)
+        }
         val thresholdX = width * 0.85f
         for (i in 0 until active.size) {
             val d = active[i]
@@ -558,28 +584,26 @@ i--
             when (d.item.mode) {
                 5 -> topRowBusy[d.row] = true
                 4 -> bottomRowBusy[d.row] = true
-                else -> if (d.x + d.textWidth > thresholdX) scrollRowBusy[d.row] = true
+                else -> {
+                    if (d.x + d.textWidth > thresholdX) scrollRowBusy[d.row] = true
+                    val tailX = d.x + d.textWidth + 28f
+                    if (tailX > scrollRowRightmostTailX[d.row]) {
+                        scrollRowRightmostTailX[d.row] = tailX
+                        scrollRowRightmostSpeed[d.row] = d.speedPxPerSec
+                    }
+                }
             }
         }
     }
 
     private fun canFitScrollInRow(row: Int, newSpeedPxPerSec: Float): Boolean {
         if (scrollRowBusy[row]) return false
-        val w = width.toFloat()
-        val gapPx = 28f
-        for (i in 0 until active.size) {
-            val d = active[i]
-            if (d.row != row || d.item.mode == 4 || d.item.mode == 5) continue
-            val tailX = d.x + d.textWidth + gapPx
-            if (tailX >= w) return false
-            if (newSpeedPxPerSec > d.speedPxPerSec) {
-                val distPx = (w - tailX).coerceAtLeast(0f)
-                val catchUpSec = distPx / (newSpeedPxPerSec - d.speedPxPerSec)
-                val prevExitSec = (d.x + d.textWidth) / d.speedPxPerSec.coerceAtLeast(1f)
-                if (catchUpSec < prevExitSec) return false
-            }
-        }
-        return true
+        return canFitScrollTail(
+            scrollRowRightmostTailX[row],
+            scrollRowRightmostSpeed[row],
+            width.toFloat(),
+            newSpeedPxPerSec
+        )
     }
 
     private fun pickAvailableRowFast(mode: Int, maxRows: Int, newSpeedPxPerSec: Float = 0f): Int {
