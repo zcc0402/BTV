@@ -1,3 +1,6 @@
+## v5.147.0 (196)
+- 首页相邻分区并发预取：`MainActivity.scheduleNeighborTabPrefetch` 将最多 3 个相邻分区/子标签的预取由串行循环改为 `coroutineScope` 内 `async`/`awaitAll` 并行拉取，总预热耗时由 `3 × RTT` 降至 `1 × RTT`；登录态下在「推荐」页同时并行预取「热门 / 动态 / 直播」并补充单元测试。
+
 ## v5.146.0 (195)
 - 直播相邻台并行预取与关注状态去重：`LivePlayerActivity.scheduleNextLiveRoomPrefetch` 将上一台与下一台直播流预取由串行改为 `coroutineScope` 并行拉取，缩短双相邻房间预热耗时；同主播切清晰度/刷新线路时跳过重复 `checkFollowing` 请求。
 - UP 主空间排序切回焦点恢复与封面预取去重：`SpaceActivity` 在点击排序按钮或按菜单键切换排序前先保存当前列表与焦点位置，修复切排序再切回时焦点重置到第 1 项的问题；提取 `enqueueSpaceCoverPrefetch` 统一去重封面预取队列。
