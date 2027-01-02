@@ -1521,4 +1521,16 @@ assertFalse(com.bililitetv.ui.MainActivity.shouldRefreshMetaCache(true, 1_000L, 
 assertTrue(com.bililitetv.ui.MainActivity.shouldRefreshMetaCache(true, 1_000L, 301_000L, 300_000L))
 assertTrue(com.bililitetv.ui.MainActivity.shouldRefreshMetaCache(true, 5_000L, 4_000L, 300_000L))
 }
+
+    @Test
+    fun mainActivity_limitPrefetchTargets_deduplicatesAndCaps() {
+        assertEquals(
+            listOf(1 to 0, 2 to 0, 4 to 0),
+            com.bililitetv.ui.MainActivity.limitPrefetchTargets(listOf(1 to 0, 2 to 0, 1 to 0, 4 to 0, 5 to 0), 3)
+        )
+        assertEquals(
+            emptyList<Pair<Int, Int>>(),
+            com.bililitetv.ui.MainActivity.limitPrefetchTargets(listOf(1 to 0, 2 to 0), 0)
+        )
+    }
 }
