@@ -11,8 +11,8 @@ android {
         applicationId = "com.bililitetv"
         minSdk = 24
         targetSdk = 34
-        versionCode = 197
-        versionName = "5.148.0"
+        versionCode = 198
+        versionName = "5.149.0"
     }
 
     signingConfigs {
