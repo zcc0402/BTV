@@ -1,3 +1,7 @@
+## v5.138.0 (187)
+- 直播起播首帧优先与换台提速（`LivePlayerActivity` 改为先拉流再延迟 `450ms` 连接弹幕 WebSocket，避免首帧带宽竞争与快速连按换台时的无效弹幕握手；相邻直播间预取延迟从 `1200ms` 缩短至 `1000ms`）
+- 详情页与 UP 主个人空间焦点流预取统一提速（`DetailActivity` 相关视频与 `SpaceActivity` 投稿卡片防抖由 `450ms` 缩短至 `260ms`，分 P/合集选集由 `300ms` 缩短至 `200ms`）
+
 ## v5.137.0 (186)
 - 自动连播相关推荐 0ms 瞬切 & 命中预取流（`PlayerActivity` 优先复用已加载的 `relatedVideos`，避免播完重复请求接口）
 - 遥控快进消除重复 HUD 刷新与字幕动画重启（`PlayerActivity.stepScrub` / `PlayerOverlays.showCustomController`）
