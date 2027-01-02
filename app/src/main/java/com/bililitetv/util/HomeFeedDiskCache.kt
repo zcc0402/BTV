@@ -104,23 +104,40 @@ object HomeFeedDiskCache {
         nowMs: Long = System.currentTimeMillis()
     ): Snapshot? {
         if (raw.isBlank()) return null
-        val lines = raw.lineSequence().filter { it.isNotEmpty() }.toList()
-        if (lines.size < 2) return null
-        val header = lines[0].split('\t')
-        if (header.size != 3 || header[0] != FORMAT_VERSION) return null
-        val storedAccount = unescape(header[1])
+        val len = raw.length
+        var pos = 0
+        var savedAtMs = 0L
+        var headerParsed = false
         val normalizedExpected = expectedAccountKey.ifBlank { "guest" }
-        if (storedAccount != normalizedExpected) return null
-        val savedAtMs = header[2].toLongOrNull() ?: return null
-        if (savedAtMs <= 0L || nowMs < savedAtMs - 60_000L || nowMs - savedAtMs > TTL_MS) return null
+        var result: ArrayList<VideoItem>? = null
 
-        val result = ArrayList<VideoItem>(lines.size - 1)
-        for (i in 1 until lines.size) {
-            val cols = lines[i].split('\t')
+        while (pos < len) {
+            val nl = raw.indexOf('\n', pos)
+            val lineStart = pos
+            val rawEnd = if (nl >= 0) nl else len
+            pos = if (nl >= 0) nl + 1 else len
+            val lineEnd = if (rawEnd > lineStart && raw[rawEnd - 1] == '\r') rawEnd - 1 else rawEnd
+            if (lineEnd == lineStart) continue
+            val line = raw.substring(lineStart, lineEnd)
+
+            if (!headerParsed) {
+                val header = line.split('\t')
+                if (header.size != 3 || header[0] != FORMAT_VERSION) return null
+                val storedAccount = unescape(header[1])
+                if (storedAccount != normalizedExpected) return null
+                savedAtMs = header[2].toLongOrNull() ?: return null
+                if (savedAtMs <= 0L || nowMs < savedAtMs - 60_000L || nowMs - savedAtMs > TTL_MS) return null
+                headerParsed = true
+                result = ArrayList(MAX_ITEMS)
+                continue
+            }
+
+            val cols = line.split('\t')
             if (cols.size != 15) continue
             val bvid = unescape(cols[0])
             if (bvid.isBlank()) continue
-            result.add(
+            val list = result ?: return null
+            list.add(
                 VideoItem(
                     bvid = bvid,
                     aid = cols[1].toLongOrNull() ?: 0L,
@@ -139,15 +156,26 @@ object HomeFeedDiskCache {
                     pubDateSec = cols[14].toLongOrNull() ?: 0L
                 )
             )
-            if (result.size >= MAX_ITEMS) break
+            if (list.size >= MAX_ITEMS) break
         }
-        return if (result.isEmpty()) null else Snapshot(items = result, savedAtMs = savedAtMs)
+        val items = result ?: return null
+        return if (items.isEmpty()) null else Snapshot(items = items, savedAtMs = savedAtMs)
     }
 
     private fun escape(value: String): String {
         if (value.isEmpty()) return ""
-        val sb = StringBuilder(value.length)
-        for (ch in value) {
+        var needsEscape = false
+        for (i in value.indices) {
+            val ch = value[i]
+            if (ch == '\\' || ch == '\t' || ch == '\n' || ch == '\r') {
+                needsEscape = true
+                break
+            }
+        }
+        if (!needsEscape) return value
+        val sb = StringBuilder(value.length + 4)
+        for (i in value.indices) {
+            val ch = value[i]
             when (ch) {
                 '\\' -> sb.append("\\\\")
                 '\t' -> sb.append("\\t")
