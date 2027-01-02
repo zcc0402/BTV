@@ -1334,4 +1334,20 @@ assertTrue(feed.peekPrefetchTargets(2).isEmpty())
         assertEquals("1.0亿", com.bililitetv.ui.DetailActivity.formatCompactStat(100_000_000L))
         assertEquals("2.4亿", com.bililitetv.ui.DetailActivity.formatCompactStat(235_000_000L))
     }
+
+    @Test
+    fun ipPreferenceDns_appliesModeAndCacheTtlAndLiveCacheCapacity() {
+        assertEquals(16, com.bililitetv.util.LiveStreamPrefetchCache.MAX_ENTRIES)
+        assertTrue(com.bililitetv.network.IpPreferenceDns.isCacheFresh(1_000L, 60_999L))
+        assertFalse(com.bililitetv.network.IpPreferenceDns.isCacheFresh(1_000L, 61_000L))
+        assertFalse(com.bililitetv.network.IpPreferenceDns.isCacheFresh(2_000L, 1_999L))
+
+        val ipv4 = java.net.InetAddress.getByAddress("demo", byteArrayOf(127, 0, 0, 1))
+        val ipv6 = java.net.InetAddress.getByAddress("demo", ByteArray(16) { if (it == 15) 1 else 0 })
+        val mixed = listOf(ipv6, ipv4)
+        assertEquals(listOf(ipv6, ipv4), com.bililitetv.network.IpPreferenceDns.applyIpPreference(mixed, 0))
+        assertEquals(listOf(ipv4, ipv6), com.bililitetv.network.IpPreferenceDns.applyIpPreference(mixed, 1))
+        assertEquals(listOf(ipv4), com.bililitetv.network.IpPreferenceDns.applyIpPreference(mixed, 2))
+        assertEquals(listOf(ipv6), com.bililitetv.network.IpPreferenceDns.applyIpPreference(listOf(ipv6), 2))
+    }
 }
