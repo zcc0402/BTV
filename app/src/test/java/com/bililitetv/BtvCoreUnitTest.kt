@@ -1424,4 +1424,38 @@ assertEquals("1:01:01", com.bililitetv.ui.PlayerActivity.formatMsFast(3_661_000L
         assertEquals(16, com.bililitetv.network.LiveDanmakuClient.readShortBE(byteArrayOf(0x00, 0x10, 0x00, 0x02), 0))
         assertEquals(2, com.bililitetv.network.LiveDanmakuClient.readShortBE(byteArrayOf(0x00, 0x10, 0x00, 0x02), 2))
     }
+
+@Test
+fun danmakuOverlayView_canFitScrollTail_checksCollisionAndCatchUp() {
+assertTrue(com.bililitetv.ui.DanmakuOverlayView.canFitScrollTail(-1f, 0f, 1920f, 300f))
+assertFalse(com.bililitetv.ui.DanmakuOverlayView.canFitScrollTail(1920f, 200f, 1920f, 200f))
+assertTrue(com.bililitetv.ui.DanmakuOverlayView.canFitScrollTail(1000f, 200f, 1920f, 180f))
+assertFalse(com.bililitetv.ui.DanmakuOverlayView.canFitScrollTail(1600f, 100f, 1920f, 300f))
+assertTrue(com.bililitetv.ui.DanmakuOverlayView.canFitScrollTail(200f, 200f, 1920f, 250f))
+}
+
+@Test
+fun playerDanmakuCoordinator_mergeSortedDanmaku_mergesAndCapsCorrectly() {
+fun dm(t: Double) = com.bililitetv.model.DanmakuItem(t, 1, 0xFFFFFFFF.toInt(), "t$t")
+val appended = com.bililitetv.ui.player.PlayerDanmakuCoordinator.mergeSortedDanmaku(
+listOf(dm(1.0), dm(2.0)),
+listOf(dm(3.0), dm(4.0)),
+maxCount = 3
+)
+assertEquals(listOf(2.0, 3.0, 4.0), appended.map { it.timeSec })
+
+val merged = com.bililitetv.ui.player.PlayerDanmakuCoordinator.mergeSortedDanmaku(
+listOf(dm(1.0), dm(5.0)),
+listOf(dm(4.0), dm(2.0)),
+maxCount = 10
+)
+assertEquals(listOf(1.0, 2.0, 4.0, 5.0), merged.map { it.timeSec })
+
+val capped = com.bililitetv.ui.player.PlayerDanmakuCoordinator.mergeSortedDanmaku(
+listOf(dm(1.0), dm(5.0)),
+listOf(dm(2.0), dm(4.0), dm(6.0)),
+maxCount = 3
+)
+assertEquals(listOf(4.0, 5.0, 6.0), capped.map { it.timeSec })
+}
 }
