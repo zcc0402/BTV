@@ -1,3 +1,7 @@
+## v5.129.0 (178)
+- **播放器关联列表滚动优化（MiniRelatedAdapter）**：用零 `String.format` 分配的 `formatDurationFast` 替代正则格式化，并在 `submit()` 增加空列表快速路径，避免首次打开关联列表时构造临时键集合。
+- **首页/搜索卡片与图片 URL 零分配优化（VideoCardAdapter / ImageUrlOptimizer）**：`VideoCardAdapter` 复用单个圆角 `ViewOutlineProvider` 实例；`ImageUrlOptimizer.appendBiliResize` 移除每张封面与头像绑定时的 `lowercase()` 与多余 `trim()` 临时字符串分配。
+
 ## v5.128.0 (177)
 - **标签栏焦点防抖与零分配绑定（ChipAdapter）**：当标签列表不变仅切换选中项时改为 `setSelected` 局部 payload 刷新，避免 `notifyDataSetChanged()` 引发遥控器焦点跳动；点击与焦点监听移至 ViewHolder 初始化一次性注册。
 - **评论表情同步 LRU 缓存（CommentEmoteRenderer）**：新增 64 条表情 Drawable LRU 缓存，热门表情在单次 `SpannableStringBuilder` 渲染中同步命中，消除滚动评论时的文字跳图标闪烁与重复重排。
