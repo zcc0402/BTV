@@ -1533,4 +1533,64 @@ assertTrue(com.bililitetv.ui.MainActivity.shouldRefreshMetaCache(true, 5_000L, 4
             com.bililitetv.ui.MainActivity.limitPrefetchTargets(listOf(1 to 0, 2 to 0), 0)
         )
     }
+
+    @Test
+    fun biliVideoApi_isDetailCacheFresh_checksTtlAndBounds() {
+        assertTrue(com.bililitetv.network.BiliVideoApi.isDetailCacheFresh(1_000L, 61_000L, 60_000L))
+        assertFalse(com.bililitetv.network.BiliVideoApi.isDetailCacheFresh(1_000L, 61_001L, 60_000L))
+        assertFalse(com.bililitetv.network.BiliVideoApi.isDetailCacheFresh(0L, 1_000L, 60_000L))
+        assertFalse(com.bililitetv.network.BiliVideoApi.isDetailCacheFresh(5_000L, 4_999L, 60_000L))
+    }
+
+    @Test
+    fun biliVideoApi_coalesceInFlight_sharesConcurrentCallAndRecoversAfterError() {
+        kotlinx.coroutines.runBlocking {
+            val scope = kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default
+            )
+            val inFlight = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<String>>()
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val calls = java.util.concurrent.atomic.AtomicInteger(0)
+
+            val first = kotlinx.coroutines.async {
+                com.bililitetv.network.BiliVideoApi.coalesceInFlight(scope, inFlight, "k1") {
+                    calls.incrementAndGet()
+                    gate.await()
+                    "ok"
+                }
+            }
+            val second = kotlinx.coroutines.async {
+                while (!inFlight.containsKey("k1")) {
+                    kotlinx.coroutines.delay(5L)
+                }
+                com.bililitetv.network.BiliVideoApi.coalesceInFlight(scope, inFlight, "k1") {
+                    calls.incrementAndGet()
+                    "duplicate"
+                }
+            }
+            while (!inFlight.containsKey("k1")) {
+                kotlinx.coroutines.delay(5L)
+            }
+            gate.complete(Unit)
+            assertEquals("ok", first.await())
+            assertEquals("ok", second.await())
+            assertEquals(1, calls.get())
+            assertTrue(inFlight.isEmpty())
+
+            var failed = false
+            try {
+                com.bililitetv.network.BiliVideoApi.coalesceInFlight(scope, inFlight, "k_err") {
+                    throw IllegalStateException("boom")
+                }
+            } catch (_: IllegalStateException) {
+                failed = true
+            }
+            assertTrue(failed)
+            assertTrue(inFlight.isEmpty())
+            val recovered = com.bililitetv.network.BiliVideoApi.coalesceInFlight(scope, inFlight, "k_err") {
+                "recovered"
+            }
+            assertEquals("recovered", recovered)
+        }
+    }
 }
