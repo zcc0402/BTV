@@ -1,3 +1,7 @@
+## v5.142.0 (191)
+- 弹幕批量过滤与直播防刷屏减分配：`DanmakuFilter.filterAndMerge` 对已排序分段跳过重复 `sortedBy`，5 秒重复合并改用单个 `HashMap` + 原始 `IntArray` 延迟拼接 `×N`；`LiveAntiSpamFilter.normalizeForSpam` 移除每条弹幕的正则替换，改为单遍字符扫描并补充单元测试。
+- 弹幕文本测量与绘制指标缓存：`DanmakuOverlayView` 新增 128 条 `textWidthCache` 减少高频重复弹幕的 `measureText` 调用，并在 `onDraw` 中直接复用缓存的行高、顶边距与描边状态。
+
 ## v5.141.0 (190)
 - 弹幕轨道碰撞检测降至 O(1)/行：`DanmakuOverlayView` 在 `rebuildRowBusyMaps` 单次遍历中缓存每行最右滚动弹幕尾端与速度，将 `canFitScrollInRow` 由 `O(maxRows * active)` 降至 `O(maxRows)`，显著降低高弹幕密度下主线程开销。
 - 长视频弹幕分段有序归并：`PlayerDanmakuCoordinator` 新增 `mergeSortedDanmaku` 顺序追加快路径与 `O(N+M)` 双指针归并并直接截断上限，消除每次切段或跳转时对最多 15,000 条弹幕的全量 `sortBy` 重排与二次拷贝，并补充单元测试。
