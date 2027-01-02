@@ -1613,4 +1613,22 @@ assertTrue(com.bililitetv.ui.MainActivity.shouldRefreshMetaCache(true, 5_000L, 4
         assertEquals(emptyList<String>(), com.bililitetv.ui.SearchActivity.neighborSearchTypes("video", listOf("video")))
         assertEquals(emptyList<String>(), com.bililitetv.ui.SearchActivity.neighborSearchTypes("video", types, maxCount = 0))
     }
+
+@Test
+fun videoCardAdapter_scrollBindHelpers_formatAndDeduplicateCorrectly() {
+assertTrue(com.bililitetv.ui.VideoCardAdapter.shouldTriggerNearEnd(14, 20, -1))
+assertFalse(com.bililitetv.ui.VideoCardAdapter.shouldTriggerNearEnd(15, 20, 20))
+assertFalse(com.bililitetv.ui.VideoCardAdapter.shouldTriggerNearEnd(10, 20, -1))
+assertFalse(com.bililitetv.ui.VideoCardAdapter.shouldTriggerNearEnd(0, 0, -1))
+
+val utc = java.util.TimeZone.getTimeZone("UTC")
+assertEquals(
+"影视飓风 · 2024-01-01",
+com.bililitetv.ui.VideoCardAdapter.formatAuthorWithDate("影视飓风", 1_704_067_200L, utc)
+)
+assertEquals("影视飓风", com.bililitetv.ui.VideoCardAdapter.formatAuthorWithDate("影视飓风", 0L, utc))
+
+assertEquals("影", com.bililitetv.ui.VideoCardAdapter.firstAvatarLetter("  影视飓风"))
+assertEquals("B", com.bililitetv.ui.VideoCardAdapter.firstAvatarLetter("   "))
+}
 }
