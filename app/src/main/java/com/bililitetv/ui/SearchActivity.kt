@@ -42,6 +42,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 class SearchActivity : AppCompatActivity() {
 
@@ -49,6 +52,21 @@ class SearchActivity : AppCompatActivity() {
         internal fun nextTypeIndex(currentIdx: Int, total: Int, delta: Int): Int {
             if (total <= 1) return 0
             return (currentIdx + delta).mod(total)
+        }
+        internal fun neighborSearchTypes(
+            currentType: String,
+            allTypes: List<String>,
+            maxCount: Int = 2
+        ): List<String> {
+            if (maxCount <= 0 || allTypes.size <= 1) return emptyList()
+            val curIdx = allTypes.indexOf(currentType)
+            if (curIdx < 0) return allTypes.take(maxCount)
+            val candidates = linkedSetOf<String>()
+            val nextIdx = nextTypeIndex(curIdx, allTypes.size, +1)
+            if (nextIdx != curIdx) candidates.add(allTypes[nextIdx])
+            val prevIdx = nextTypeIndex(curIdx, allTypes.size, -1)
+            if (prevIdx != curIdx) candidates.add(allTypes[prevIdx])
+            return candidates.take(maxCount)
         }
         internal fun shouldFocusResultsAfterReset(
             autoFocusResults: Boolean,
@@ -103,6 +121,7 @@ class SearchActivity : AppCompatActivity() {
     private var hotWords: List<String> = emptyList()
     private var suggestJob: Job? = null
     private var searchJob: Job? = null
+    private var tabPrefetchJob: Job? = null
     private var bangumiOpenJob: Job? = null
     private var searchSeq: Long = 0L
     private var lanSearchServer: LanSearchServer? = null
@@ -593,8 +612,39 @@ if (!cachedHot.isNullOrEmpty()) {
         }
     }
 
+    private fun scheduleNeighborSearchTabPrefetch(keyword: String, currentType: String) {
+        tabPrefetchJob?.cancel()
+        if (keyword.isBlank()) return
+        val targets = neighborSearchTypes(currentType, searchTypes.map { it.first }, maxCount = 2)
+            .filter { com.bililitetv.util.SearchResultCache.getResults(keyword, it, "totalrank") == null }
+        if (targets.isEmpty()) return
+        tabPrefetchJob = lifecycleScope.launch {
+            delay(350L)
+            if (isFinishing || isDestroyed || keyword != lastKeyword) return@launch
+            coroutineScope {
+                targets.map { targetType ->
+                    async {
+                        if (isFinishing || isDestroyed || keyword != lastKeyword) return@async
+                        if (com.bililitetv.util.SearchResultCache.getResults(keyword, targetType, "totalrank") != null) return@async
+                        runCatching {
+                            val list = biliApi.searchByType(keyword, targetType, page = 1, order = "totalrank")
+                            if (!isFinishing && !isDestroyed && list.isNotEmpty()) {
+                                com.bililitetv.util.SearchResultCache.putResults(
+                                    keyword, targetType, "totalrank", list, list.size >= 15
+                                )
+                            }
+                        }.onFailure { err ->
+                            if (err is kotlinx.coroutines.CancellationException) throw err
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+    }
+
     private fun showDiscoveryPane() {
         searchJob?.cancel()
+        tabPrefetchJob?.cancel()
         searchSeq++
         isSearching = false
         pendingFocusResults = false
@@ -748,6 +798,7 @@ if (!cachedHot.isNullOrEmpty()) {
     override fun onDestroy() {
         suggestJob?.cancel()
         searchJob?.cancel()
+        tabPrefetchJob?.cancel()
         bangumiOpenJob?.cancel()
         lanStartJob?.cancel()
         phoneQrJob?.cancel()
@@ -932,6 +983,7 @@ if (!cachedHot.isNullOrEmpty()) {
             resultAdapter.submitNewList(list)
             binding.rvSearchResults.scrollToPosition(0)
             prefetchResultCovers(list)
+            scheduleNeighborSearchTabPrefetch(keyword, reqType)
             val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
             imm?.hideSoftInputFromWindow(binding.etSearch.windowToken, 0)
             val forceFromPending = pendingFocusResults
