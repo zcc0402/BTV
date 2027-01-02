@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
+import android.util.LruCache
 import android.view.View
 import coil.imageLoader
 import coil.request.ImageRequest
@@ -47,15 +48,12 @@ class AmbientBackdropHelper(
     private val appContext: Context = context.applicationContext
     private val baseColor = Color.parseColor("#000000")
     private var currentGlowColor = Color.parseColor("#121214")
+    private val colorCache = LruCache<String, Int>(64)
     private val argbEvaluator = ArgbEvaluator()
-    private val gradientColors = intArrayOf(currentGlowColor, baseColor, baseColor)
-    private val accentColorCache = object : LinkedHashMap<String, Int>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean =
-            size > MAX_COLOR_CACHE_SIZE
-    }
+    private val glowColors = intArrayOf(currentGlowColor, baseColor, baseColor)
     private val bgDrawable = GradientDrawable(
         GradientDrawable.Orientation.TOP_BOTTOM,
-        gradientColors
+        glowColors
     )
     private var attached = false
     @Volatile
@@ -67,17 +65,14 @@ class AmbientBackdropHelper(
     fun onFocusCover(coverUrl: String) {
         if (released || coverUrl.isBlank() || coverUrl == lastUrl) return
         lastUrl = coverUrl
-        val normalizedUrl = ImageUrlOptimizer.forMiniCover(coverUrl)
         sampleJob?.cancel()
         sampleJob = scope.launch {
             // Wait until user actually rests on a card so rapid D-pad movement stays 60fps
             delay(380L)
             if (released) return@launch
-            val cached = synchronized(accentColorCache) { accentColorCache[normalizedUrl] }
-            val accent = cached ?: (sampleAccentColor(normalizedUrl)?.also { color ->
-                synchronized(accentColorCache) {
-                    accentColorCache[normalizedUrl] = color
-                }
+            val cached = colorCache.get(coverUrl)
+            val accent = cached ?: (sampleAccentColor(ImageUrlOptimizer.forCardCover(coverUrl))?.also { color ->
+                colorCache.put(coverUrl, color)
             } ?: return@launch)
             if (!released && shouldAnimateGlow(currentGlowColor, accent)) {
                 animateGlowTo(accent)
@@ -166,8 +161,8 @@ class AmbientBackdropHelper(
                 if (c != lastApplied) {
                     lastApplied = c
                     currentGlowColor = c
-                    gradientColors[0] = c
-                    bgDrawable.colors = gradientColors
+                    glowColors[0] = c
+                    bgDrawable.colors = glowColors
                 }
             }
             start()
