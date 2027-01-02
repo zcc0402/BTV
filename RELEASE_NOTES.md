@@ -1,3 +1,7 @@
+## v5.145.0 (194)
+- 首页“我的 / 动态”切栏提速：`MainActivity` 将“我的”分页的 `fetchFavFolders` 与 `fetchCollectedFavFolders` 改为 `coroutineScope` 并行拉取，首访收藏夹加载 RTT 减半；同时为“我的”收藏夹列表与“动态”关注 UP 列表增加 5 分钟元数据 TTL 缓存（切换账号自动失效）并补充单元测试，消除频繁切栏时的冗余请求。
+- 起播 CDN 选路统一与去重：`BiliVideoApi.fetchPlayStream` 的 `durl` 兜底路径统一改用三层国内官方镜像优先排序 `rankVodStreamUrls`，DASH 音轨直接复用已收集 URL 不再重复排序，且每条 URL 仅做一次小写归一化。
+
 ## v5.144.0 (193)
 - 修复详情页播放流预取重复取消：`DetailActivity.prefetchDetailStream` 新增 `inFlightDetailStreamKey` 去重，避免带 `EXTRA_CID` 进入详情页后 `fetchVideoDetail` 返回时误杀并重启正在进行中的同目标 `fetchPlayStream` 请求，提升详情页点播放的缓存命中率。
 - WBI 请求签名热路径零分配优化：`WbiSigner` 新增 `stripWbiChars` 与 ASCII `encodeUri` 零分配快路径、复用 `ThreadLocal` MD5 实例并用单 `StringBuilder` 拼接查询串，并补充单元测试。
