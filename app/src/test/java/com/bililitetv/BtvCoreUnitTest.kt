@@ -1487,4 +1487,13 @@ assertEquals(listOf(4.0, 5.0, 6.0), capped.map { it.timeSec })
         assertEquals(10.0, merged[1].timeSec, 0.0)
         assertEquals("666", merged[1].text)
     }
+
+@Test
+fun tvChannelFeed_shouldReusePrefetch_checksQnAndTtl() {
+    assertTrue(TvChannelFeed.shouldReusePrefetch(120, 120, 1_000L, 61_000L, 300_000L))
+    assertFalse(TvChannelFeed.shouldReusePrefetch(80, 120, 1_000L, 61_000L, 300_000L))
+    assertTrue(TvChannelFeed.shouldReusePrefetch(80, 0, 1_000L, 61_000L, 300_000L))
+    assertFalse(TvChannelFeed.shouldReusePrefetch(120, 120, 1_000L, 301_001L, 300_000L))
+    assertFalse(TvChannelFeed.shouldReusePrefetch(120, 120, 5_000L, 4_999L, 300_000L))
+}
 }
