@@ -23,7 +23,7 @@ class WbiSigner(
 ) {
 
     companion object {
-        private val WBI_FILTER_REGEX = Regex("[!'()*]")
+        private val md5Local = ThreadLocal.withInitial { MessageDigest.getInstance("MD5") }
         const val KEY_TTL_MS = 6L * 60L * 60L * 1000L
         private const val CST_OFFSET_MS = 8L * 60L * 60L * 1000L
         private const val DAY_MS = 24L * 60L * 60L * 1000L
@@ -42,6 +42,34 @@ class WbiSigner(
 
         /** Bilibili error codes that may indicate a stale/rotated WBI signature key. */
         fun isWbiRetryableCode(code: Int): Boolean = code == -403 || code == -400 || code == -352
+
+        internal fun stripWbiChars(value: String): String {
+            var sb: StringBuilder? = null
+            for (i in value.indices) {
+                val c = value[i]
+                if (c == '!' || c == '\'' || c == '(' || c == ')' || c == '*') {
+                    if (sb == null) {
+                        sb = StringBuilder(value.length - 1)
+                        sb.append(value, 0, i)
+                    }
+                } else {
+                    sb?.append(c)
+                }
+            }
+            return sb?.toString() ?: value
+        }
+
+        internal fun encodeUri(value: String): String {
+            for (i in value.indices) {
+                val c = value[i]
+                val unreserved = (c in 'A'..'Z') || (c in 'a'..'z') || (c in '0'..'9') ||
+                    c == '-' || c == '.' || c == '_' || c == '~'
+                if (!unreserved) {
+                    return URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+                }
+            }
+            return value
+        }
     }
 
     private val mixinKeyEncTab = intArrayOf(
@@ -161,23 +189,27 @@ class WbiSigner(
         val mixinKey = getMixinKey()
         val sorted = TreeMap<String, String>()
         for ((k, v) in params) {
-            sorted[k] = v.replace(WBI_FILTER_REGEX, "")
+            sorted[k] = stripWbiChars(v)
         }
         sorted["wts"] = (System.currentTimeMillis() / 1000L).toString()
 
-        val query = sorted.entries.joinToString("&") { (k, v) ->
-            "${encodeUri(k)}=${encodeUri(v)}"
+        val sb = StringBuilder(params.size * 24 + 48)
+        var first = true
+        for ((k, v) in sorted) {
+            if (!first) sb.append('&')
+            first = false
+            sb.append(encodeUri(k)).append('=').append(encodeUri(v))
         }
+        val query = sb.toString()
         val wRid = md5Hex(query + mixinKey)
         return "$query&w_rid=$wRid"
     }
 
-    private fun encodeUri(value: String): String =
-        URLEncoder.encode(value, "UTF-8").replace("+", "%20")
-
     private fun md5Hex(input: String): String {
-        val digest = MessageDigest.getInstance("MD5").digest(input.toByteArray(Charsets.UTF_8))
-              val out = CharArray(digest.size * 2)
+        val md = md5Local.get()!!
+        md.reset()
+        val digest = md.digest(input.toByteArray(Charsets.UTF_8))
+        val out = CharArray(digest.size * 2)
         for (i in digest.indices) {
             val v = digest[i].toInt() and 0xFF
             out[i * 2] = HEX_CHARS[v ushr 4]
