@@ -47,6 +47,11 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.zip.GZIPInputStream
 import java.util.zip.Inflater
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.SupervisorJob
+import java.util.concurrent.ConcurrentHashMap
 
 
 /**
@@ -54,9 +59,61 @@ import java.util.zip.Inflater
  */
 class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocialApi) {
 
+    private data class CachedDetail(val detail: VideoDetail, val cachedAtMs: Long)
+
+    private val apiScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val detailCacheLock = Any()
+    private val detailCache = object : LinkedHashMap<String, CachedDetail>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedDetail>?): Boolean = size > 32
+    }
+    private val inFlightDetails = ConcurrentHashMap<String, Deferred<VideoDetail>>()
+    private val inFlightStreams = ConcurrentHashMap<String, Deferred<PlayStreamInfo>>()
+
     companion object {
         private val PCDN_XY_REGEX = Regex("""//xy\d+x\d+""")
         private val PCDN_IPV4_PORT_REGEX = Regex("""//\d{1,3}(?:\.\d{1,3}){3}:\d+""")
+
+        internal const val DETAIL_CACHE_TTL_MS = 60_000L
+
+        internal fun isDetailCacheFresh(cachedAtMs: Long, nowMs: Long, ttlMs: Long = DETAIL_CACHE_TTL_MS): Boolean {
+            return cachedAtMs > 0L && nowMs >= cachedAtMs && (nowMs - cachedAtMs) <= ttlMs
+        }
+
+        internal suspend fun <K : Any, V> coalesceInFlight(
+            scope: CoroutineScope,
+            inFlight: ConcurrentHashMap<K, Deferred<V>>,
+            key: K,
+            block: suspend () -> V
+        ): V {
+            while (true) {
+                val existing = inFlight[key]
+                if (existing != null && !existing.isCompleted) {
+                    return existing.await()
+                }
+                var createdRef: Deferred<V>? = null
+                val created = scope.async(start = CoroutineStart.LAZY) {
+                    try {
+                        block()
+                    } finally {
+                        val ref = createdRef
+                        if (ref != null) inFlight.remove(key, ref)
+                    }
+                }
+                createdRef = created
+                val prev = if (existing == null) {
+                    inFlight.putIfAbsent(key, created)
+                } else {
+                    if (inFlight.replace(key, existing, created)) null else inFlight[key]
+                }
+                if (prev == null) {
+                    created.start()
+                    return created.await()
+                } else {
+                    created.cancel()
+                    if (!prev.isCompleted) return prev.await()
+                }
+            }
+        }
 
         private fun isPcdnUrlLower(low: String): Boolean {
             return low.contains(".mcdn.bilivideo.cn") ||
@@ -91,9 +148,25 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
         }
     }
 
-    suspend fun fetchVideoDetail(bvid: String): VideoDetail = withContext(Dispatchers.IO) {
+    suspend fun fetchVideoDetail(bvid: String): VideoDetail {
+        val accountKey = core.authStorage.dedeUserId.ifBlank { "guest" }
+        val key = "$accountKey:$bvid"
+        synchronized(detailCacheLock) {
+            val cached = detailCache[key]
+            if (cached != null && isDetailCacheFresh(cached.cachedAtMs, System.currentTimeMillis())) {
+                return cached.detail
+            }
+        }
+        return coalesceInFlight(apiScope, inFlightDetails, key) {
+            fetchVideoDetailNetwork(bvid)
+        }
+    }
+
+    private suspend fun fetchVideoDetailNetwork(bvid: String): VideoDetail = withContext(Dispatchers.IO) {
         val url = "https://api.bilibili.com/x/web-interface/view?bvid=$bvid"
-        core.httpClient.get(url).use { resp ->
+        val accountKey = core.authStorage.dedeUserId.ifBlank { "guest" }
+        val key = "$accountKey:$bvid"
+        val detail = core.httpClient.get(url).use { resp ->
             val root = core.parseBiliJson(resp.body?.string())
             if (root.optInt("code", -1) != 0) {
                 throw IllegalStateException("获取详情失败: ${root.optString("message")}")
@@ -138,6 +211,10 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                 upAvatarUrl = core.normalizeUrl(data.optJSONObject("owner")?.optString("face").orEmpty())
             )
         }
+        synchronized(detailCacheLock) {
+            detailCache[key] = CachedDetail(detail, System.currentTimeMillis())
+        }
+        detail
     }
 
     suspend fun fetchVideoTags(bvid: String): List<String> = withContext(Dispatchers.IO) {
@@ -286,6 +363,23 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
     }
 
     suspend fun fetchPlayStream(
+        bvid: String,
+        cid: Long,
+        targetQn: Int,
+        epId: Long = 0L,
+        excludeCodecIds: Set<Int> = emptySet()
+    ): PlayStreamInfo {
+        if (excludeCodecIds.isNotEmpty()) {
+            return fetchPlayStreamNetwork(bvid, cid, targetQn, epId, excludeCodecIds)
+        }
+        val accountKey = core.authStorage.dedeUserId.ifBlank { "guest" }
+        val key = "$accountKey:$bvid:$cid:$targetQn:$epId"
+        return coalesceInFlight(apiScope, inFlightStreams, key) {
+            fetchPlayStreamNetwork(bvid, cid, targetQn, epId, excludeCodecIds)
+        }
+    }
+
+    private suspend fun fetchPlayStreamNetwork(
         bvid: String,
         cid: Long,
         targetQn: Int,
