@@ -274,6 +274,7 @@ class CommentAdapter(
         holder.binding.layoutCommentAvatar.animate().cancel()
         holder.binding.layoutCommentAvatar.scaleX = 1f
         holder.binding.layoutCommentAvatar.scaleY = 1f
+        holder.boundItem = null
         super.onViewRecycled(holder)
     }
 
