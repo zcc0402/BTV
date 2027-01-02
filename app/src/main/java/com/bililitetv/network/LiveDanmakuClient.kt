@@ -31,6 +31,18 @@ class LiveDanmakuClient(
     companion object {
         private const val MAX_INFLATE_BYTES = 4 * 1024 * 1024
         private const val MAX_RECONNECT_ATTEMPTS = 8
+
+        internal fun isLikelyDanmuCommand(raw: String): Boolean = raw.contains("\"DANMU_MSG")
+
+        internal fun readIntBE(data: ByteArray, offset: Int): Int =
+            ((data[offset].toInt() and 0xFF) shl 24) or
+                ((data[offset + 1].toInt() and 0xFF) shl 16) or
+                ((data[offset + 2].toInt() and 0xFF) shl 8) or
+                (data[offset + 3].toInt() and 0xFF)
+
+        internal fun readShortBE(data: ByteArray, offset: Int): Int =
+            ((data[offset].toInt() and 0xFF) shl 8) or
+                (data[offset + 1].toInt() and 0xFF)
     }
 
     private val stateLock = Any()
@@ -185,11 +197,10 @@ class LiveDanmakuClient(
         if (depth > 4) return
         var offset = 0
         while (offset + 16 <= data.size) {
-            val buf = ByteBuffer.wrap(data, offset, 16)
-            val packetLen = buf.int
-            val headerLen = buf.short.toInt() and 0xFFFF
-            val protoVer = buf.short.toInt() and 0xFFFF
-            val op = buf.int
+            val packetLen = readIntBE(data, offset)
+            val headerLen = readShortBE(data, offset + 4)
+            val protoVer = readShortBE(data, offset + 6)
+            val op = readIntBE(data, offset + 8)
             if (packetLen <= headerLen || offset + packetLen > data.size) break
 
             val bodyStart = offset + headerLen
@@ -205,6 +216,7 @@ class LiveDanmakuClient(
     }
 
     private fun handleCommandJson(raw: String) {
+        if (!isLikelyDanmuCommand(raw)) return
         runCatching {
             val root = JSONObject(raw)
             val cmd = root.optString("cmd")
@@ -234,7 +246,7 @@ class LiveDanmakuClient(
         val inflater = Inflater()
         return try {
             inflater.setInput(src, offset, len)
-            val out = ByteArrayOutputStream()
+            val out = ByteArrayOutputStream((len * 3).coerceIn(1024, 65536))
             val buf = ByteArray(4096)
             var total = 0
             while (!inflater.finished()) {
