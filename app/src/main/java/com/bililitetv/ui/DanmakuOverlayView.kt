@@ -109,6 +109,9 @@ class DanmakuOverlayView @JvmOverloads constructor(
     private var cachedPad = 5
     private var cachedTextHeight = 1f
     private var cachedBaseline = 1f
+    private var cachedLineHeight = 1f
+    private var cachedTopMargin = 1f
+    private val textWidthCache = android.util.LruCache<String, Float>(128)
 
     init {
         refreshTextMetrics()
@@ -120,6 +123,16 @@ class DanmakuOverlayView @JvmOverloads constructor(
         val fm = textPaint.fontMetrics
         cachedTextHeight = (fm.descent - fm.ascent).coerceAtLeast(1f)
         cachedBaseline = cachedPad - fm.ascent
+        cachedLineHeight = textPaint.textSize * if (lineSpacingFactor > 0f) lineSpacingFactor else 1.32f
+        cachedTopMargin = textPaint.textSize + 12f
+    }
+
+    private fun measureTextCached(text: String): Float {
+        val cached = textWidthCache.get(text)
+        if (cached != null) return cached
+        val measured = textPaint.measureText(text)
+        textWidthCache.put(text, measured)
+        return measured
     }
 
     private var allItems: List<DanmakuItem> = emptyList()
@@ -362,6 +375,9 @@ i--
             resources.displayMetrics
         )
         val tf = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        if (textPaint.typeface != tf || textPaint.textSize != px) {
+            textWidthCache.evictAll()
+        }
         textPaint.typeface = tf
         strokePaint.typeface = tf
         textPaint.textSize = px
@@ -380,6 +396,7 @@ i--
         this.speedFactor = speedFactor.coerceIn(0.5f, 2.0f)
         this.maxOnScreen = maxOnScreen.coerceIn(10, 100)
         this.lineSpacingFactor = lineSpacing.coerceIn(1.05f, 1.8f)
+        refreshTextMetrics()
         this.blockTop = blockTop
         this.blockBottom = blockBottom
         this.blockScroll = blockScroll
@@ -393,7 +410,7 @@ i--
                 active.removeAt(i)
             } else {
                 recycleDanmakuBitmap(d)
-                val tw = textPaint.measureText(d.item.text)
+                val tw = measureTextCached(d.item.text)
                 val bmp = renderDanmakuBitmap(d.item.text, d.item.color, tw)
                 d.textWidth = tw
                 if ((d.item.mode == 4 || d.item.mode == 5) && width > 0) {
@@ -444,7 +461,7 @@ i--
         val lineHeight = textPaint.textSize * lineSpacingFactor
         val maxRows = ((height * areaRatio) / lineHeight).toInt().coerceAtLeast(3)
         rebuildRowBusyMaps(maxRows)
-        val tw = textPaint.measureText(item.text)
+        val tw = measureTextCached(item.text)
         val isFixed = item.mode == 4 || item.mode == 5
         val durationSec = if (isFixed) 3.6f / speedFactor.coerceAtMost(1.3f) else 7.5f / speedFactor
         val candSpeed = if (isFixed) 0f else (width + tw) / durationSec
@@ -511,7 +528,7 @@ i--
                 rebuildRowBusyMaps(maxRows)
                 rowMapsBuilt = true
             }
-            val tw = textPaint.measureText(item.text)
+            val tw = measureTextCached(item.text)
             val candDurationSec = 7.5f / speedFactor
             val candSpeed = if (item.mode == 4 || item.mode == 5) 0f else (width + tw) / candDurationSec
             val row = pickAvailableRowFast(item.mode, maxRows, candSpeed)
@@ -627,9 +644,9 @@ i--
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (!isDanmakuVisible || active.isEmpty()) return
-        val lineHeight = textPaint.textSize * lineSpacingFactor
-        val topMargin = textPaint.textSize + 12f
-        val drawStroke = strokePaint.strokeWidth >= 1.2f
+        val lineHeight = cachedLineHeight
+        val topMargin = cachedTopMargin
+        val drawStroke = cachedDrawStroke
         for (i in 0 until active.size) {
             val d = active[i]
             val y = if (d.item.mode == 4) {
