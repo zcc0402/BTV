@@ -1,3 +1,7 @@
+## v5.133.0 (182)
+- **播放器字幕轨缓存与零分配查找（SubtitleManager）**：新增 8 条 LRU 已解析字幕轨内存缓存，开关字幕或双语字幕切回 0ms 命中无需重复下载解析 JSON；`resolveCueAt()` 改为单/零字幕零 `ArrayList` 分配实现，降低 4K/8K 播放轮询 GC 压力。
+- **冷启动首页磁盘快照编解码减分配（HomeFeedDiskCache）**：`escape()` 增加无转义字符快速返回，`decode()` 改用索引逐行扫描替代 `lineSequence().filter().toList()` 中间集合分配。
+
 ## v5.132.0 (181)
 - **全链路 60 秒内存 DNS 缓存（IpPreferenceDns）**：为共享 `OkHttpClient`（API、Coil 图片、点播与直播 CDN）增加 64 条 / 60 秒内存 LRU DNS 缓存，同时保留 IPv4/IPv6 偏好设置实时生效，减少多图并发加载与起播/换台建连时的重复系统 DNS 查询开销。
 - **直播预取流缓存扩容（LiveStreamPrefetchCache）**：LRU 缓存容量由 8 条扩至 16 条，提升直播分区浏览与连续换台时的预取命中率。
