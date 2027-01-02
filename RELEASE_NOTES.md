@@ -1,3 +1,8 @@
+## v5.137.0 (186)
+- 自动连播相关推荐 0ms 瞬切 & 命中预取流（`PlayerActivity` 优先复用已加载的 `relatedVideos`，避免播完重复请求接口）
+- 遥控快进消除重复 HUD 刷新与字幕动画重启（`PlayerActivity.stepScrub` / `PlayerOverlays.showCustomController`）
+- 首页与搜索焦点流预取防抖缩短至 260ms（`MainActivity` / `SearchActivity` 提前约 190ms 预取点播与直播流）
+
 ## v5.136.0 (185)
 - **弹幕 60/120Hz 逐帧渲染零迭代器分配（DanmakuOverlayView）**：`doFrame` 与 `configureStyle` 改用倒序索引遍历，消除每帧 `Iterator` 分配。
 - **播控 HUD 与遥控快进零重复分配**：`PlayerOverlays.updatePlayerEndTime` 复用 `ThreadLocal<SimpleDateFormat>` 与 `Date`；`ChapterProgressBar.setSkipSegments` 增加引用/时长快路径并预解析 SponsorBlock 颜色常量。
