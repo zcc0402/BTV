@@ -15,6 +15,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Live room discovery, play info, offline detection, and live danmaku info APIs.
@@ -94,7 +99,14 @@ class BiliLiveApi(private val core: BiliApiCore) {
             if (lower != null) return lower
             return if (currentQn > 10000) 10000 else null
         }
+
+        internal fun roomMetaWaitTimeoutMs(hasPlayableUrls: Boolean, hasUid: Boolean): Long {
+            return if (hasPlayableUrls && hasUid) 120L else 2_500L
+        }
     }
+
+    private val liveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val inFlightLiveStreams = ConcurrentHashMap<String, Deferred<LiveStreamInfo>>()
 
     suspend fun fetchLiveAreaTabs(): List<LiveAreaTab> = withContext(Dispatchers.IO) {
         val base = listOf(
@@ -404,7 +416,15 @@ class BiliLiveApi(private val core: BiliApiCore) {
         val uname: String = ""
     )
 
-    suspend fun fetchLiveStreamInfo(roomId: Long, targetQn: Int = 10000): LiveStreamInfo =
+    suspend fun fetchLiveStreamInfo(roomId: Long, targetQn: Int = 10000): LiveStreamInfo = run {
+        val accountKey = core.authStorage.dedeUserId.ifBlank { "guest" }
+        val key = "$accountKey:$roomId:$targetQn"
+        BiliVideoApi.coalesceInFlight(liveScope, inFlightLiveStreams, key) {
+            fetchLiveStreamInfoNetwork(roomId, targetQn)
+        }
+    }
+
+    private suspend fun fetchLiveStreamInfoNetwork(roomId: Long, targetQn: Int): LiveStreamInfo =
         withContext(Dispatchers.IO) {
             coroutineScope {
                 val roomMetaDef = async {
@@ -490,7 +510,11 @@ class BiliLiveApi(private val core: BiliApiCore) {
                     }
                 }
 
-                val meta = roomMetaDef.await()
+               val metaTimeoutMs = roomMetaWaitTimeoutMs(rawUrls.isNotEmpty(), uid > 0L)
+                val meta = withTimeoutOrNull(metaTimeoutMs) { roomMetaDef.await() } ?: run {
+                    roomMetaDef.cancel()
+                    RoomMetaSnippet()
+                }
                 if (uid <= 0L) uid = meta.uid
                 if (liveStatus < 0) liveStatus = meta.liveStatus
                 val finalUrls = rankLiveStreamUrls(rawUrls.toList(), maxCount = 8)
