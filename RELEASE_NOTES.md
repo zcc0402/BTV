@@ -1,3 +1,8 @@
+## v5.128.0 (177)
+- **标签栏焦点防抖与零分配绑定（ChipAdapter）**：当标签列表不变仅切换选中项时改为 `setSelected` 局部 payload 刷新，避免 `notifyDataSetChanged()` 引发遥控器焦点跳动；点击与焦点监听移至 ViewHolder 初始化一次性注册。
+- **评论表情同步 LRU 缓存（CommentEmoteRenderer）**：新增 64 条表情 Drawable LRU 缓存，热门表情在单次 `SpannableStringBuilder` 渲染中同步命中，消除滚动评论时的文字跳图标闪烁与重复重排。
+- **直播弹幕零分配关键词过滤（DanmakuFilter）**：优化 `shouldAllowLive` 为直接索引遍历本地与云端关键词列表，消除每条直播弹幕的列表合并分配。
+
 ## v5.127.0 (2027-01-02)
 - **快进缩略图 3 页 LRU 缓存与 RGB_565 解码**：`VideoshotPreviewer` 由单页缓存升级为 3 页 LRU 缓存并使用 `Bitmap.Config.RGB_565` 解码雪碧图（单页内存减半），遥控器左右微调跨分片边界时 0ms 命中不再重复拉图/解码或闪烁空白。
 - **评论列表零分配绑定与快切优化**：`CommentAdapter` 在切换排序或切换视频时跳过无重叠主线程 `DiffUtil`，将头像/配图/卡片点击监听一次性绑定到 ViewHolder 并消除每项绑定时的临时集合与 `String.format` 分配，提升详情页与播放器评论侧边栏滚动流畅度。
