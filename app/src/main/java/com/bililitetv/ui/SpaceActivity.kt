@@ -49,24 +49,27 @@ class SpaceActivity : AppCompatActivity() {
         val span = (binding.rvUpVideos.layoutManager as? GridLayoutManager)?.spanCount ?: 4
         val start = focusedPos + 1
         val end = (start + span * 2).coerceAtMost(items.size)
-        val loader = applicationContext.imageLoader
-        for (i in start until end) {
-            val cover = ImageUrlOptimizer.forCardCover(items[i].coverUrl)
-            if (cover.isBlank() || !prefetchedSpaceCovers.add(cover)) continue
-            if (prefetchedSpaceCovers.size > 192) {
-                val iter = prefetchedSpaceCovers.iterator()
-                repeat(48) { if (iter.hasNext()) { iter.next(); iter.remove() } }
-            }
-            loader.enqueue(
-                ImageRequest.Builder(applicationContext)
-                    .data(cover)
-                    .size(VideoCardAdapter.COVER_WIDTH, VideoCardAdapter.COVER_HEIGHT)
-                    .allowRgb565(true)
-                    .memoryCachePolicy(CachePolicy.ENABLED)
-                    .diskCachePolicy(CachePolicy.ENABLED)
-                    .build()
-            )
+         for (i in start until end) {
+            enqueueSpaceCoverPrefetch(items[i].coverUrl)
         }
+    }
+
+    private fun enqueueSpaceCoverPrefetch(rawUrl: String) {
+        val cover = ImageUrlOptimizer.forCardCover(rawUrl)
+        if (cover.isBlank() || !prefetchedSpaceCovers.add(cover)) return
+        if (prefetchedSpaceCovers.size > 192) {
+            val iter = prefetchedSpaceCovers.iterator()
+            repeat(48) { if (iter.hasNext()) { iter.next(); iter.remove() } }
+        }
+        applicationContext.imageLoader.enqueue(
+            ImageRequest.Builder(applicationContext)
+                .data(cover)
+                .size(VideoCardAdapter.COVER_WIDTH, VideoCardAdapter.COVER_HEIGHT)
+                .allowRgb565(true)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .build()
+        )
     }
 
     private fun scheduleFocusStreamPrefetch(item: VideoItem) {
@@ -208,6 +211,7 @@ class SpaceActivity : AppCompatActivity() {
             finish()
         }
         binding.btnSortSpace.setOnClickListener {
+            saveCurrentCache()
             sortIndex = (sortIndex + 1) % sortOptions.size
             binding.btnSortSpace.text = "排序 · ${sortOptions[sortIndex].second}"
             focusGridAfterInitialLoad = false
@@ -309,6 +313,7 @@ class SpaceActivity : AppCompatActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_MENU && currentTab == SpaceTab.VIDEOS) {
+            saveCurrentCache()
             sortIndex = (sortIndex + 1) % sortOptions.size
             binding.btnSortSpace.text = "排序 · ${sortOptions[sortIndex].second}"
             focusGridAfterInitialLoad = false
@@ -392,21 +397,9 @@ class SpaceActivity : AppCompatActivity() {
 
     private fun prefetchCovers(items: List<VideoItem>) {
         if (isFinishing || isDestroyed) return
-        val loader = applicationContext.imageLoader
-        items.take(12).forEach { item ->
-            val url = ImageUrlOptimizer.forCardCover(item.coverUrl)
-            if (url.isNotBlank()) {
-                loader.enqueue(
-                    ImageRequest.Builder(applicationContext)
-                        .data(url)
-                        .size(VideoCardAdapter.COVER_WIDTH, VideoCardAdapter.COVER_HEIGHT)
-                        .allowRgb565(true)
-                        .memoryCachePolicy(CachePolicy.ENABLED)
-                        .diskCachePolicy(CachePolicy.ENABLED)
-                        .build()
-                )
-            }
-        }
+         items.take(12).forEach { item ->
+            enqueueSpaceCoverPrefetch(item.coverUrl)
+         }
     }
 
     private fun findRecyclerChild(rv: androidx.recyclerview.widget.RecyclerView, focused: View?): View? {
