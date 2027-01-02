@@ -57,8 +57,15 @@ object DanmakuFilter {
         blockColorful: Boolean
     ): Boolean {
         if (blockColorful && isColorful(item.color)) return false
-        val all = localKeywords + cloudKeywords
-        return all.none { kw -> kw.isNotBlank() && item.text.contains(kw, ignoreCase = true) }
+        for (i in localKeywords.indices) {
+            val kw = localKeywords[i]
+            if (kw.isNotBlank() && item.text.contains(kw, ignoreCase = true)) return false
+        }
+        for (i in cloudKeywords.indices) {
+            val kw = cloudKeywords[i]
+            if (kw.isNotBlank() && item.text.contains(kw, ignoreCase = true)) return false
+        }
+        return true
     }
 
     private fun isColorful(color: Int): Boolean {
