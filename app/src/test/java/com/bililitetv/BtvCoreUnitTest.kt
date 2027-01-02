@@ -1496,4 +1496,20 @@ fun tvChannelFeed_shouldReusePrefetch_checksQnAndTtl() {
     assertFalse(TvChannelFeed.shouldReusePrefetch(120, 120, 1_000L, 301_001L, 300_000L))
     assertFalse(TvChannelFeed.shouldReusePrefetch(120, 120, 5_000L, 4_999L, 300_000L))
 }
+
+    @Test
+    fun detailActivity_shouldStartDetailStreamPrefetch_deduplicatesInFlight() {
+    assertFalse(com.bililitetv.ui.DetailActivity.shouldStartDetailStreamPrefetch("BV1a:10:120", "BV1a:10:120", true, false))
+    assertTrue(com.bililitetv.ui.DetailActivity.shouldStartDetailStreamPrefetch("BV1a:10:120", "BV1a:10:120", false, false))
+    assertTrue(com.bililitetv.ui.DetailActivity.shouldStartDetailStreamPrefetch("BV1a:20:120", "BV1a:10:120", true, false))
+    assertFalse(com.bililitetv.ui.DetailActivity.shouldStartDetailStreamPrefetch("BV1a:10:120", "", false, true))
+    }
+
+    @Test
+    fun wbiSigner_stripAndEncode_preserveExpectedOutput() {
+        assertEquals("BV1ab2C3d", com.bililitetv.network.WbiSigner.stripWbiChars("BV1ab2C3d"))
+        assertEquals("abcdef", com.bililitetv.network.WbiSigner.stripWbiChars("a!b'c(d)e*f"))
+        assertEquals("BV1_a-b.c~1", com.bililitetv.network.WbiSigner.encodeUri("BV1_a-b.c~1"))
+        assertEquals("hello%20world", com.bililitetv.network.WbiSigner.encodeUri("hello world"))
+    }
 }
