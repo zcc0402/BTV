@@ -44,9 +44,25 @@ class CommentAdapter(
             val frac = tenths % 10
             return if (frac == 0) "${whole}万" else "${whole}.${frac}万"
         }
+
+        internal fun shouldTriggerNearEnd(
+            position: Int,
+            totalCount: Int,
+            lastNotifiedCount: Int,
+            threshold: Int = 4
+        ): Boolean = totalCount > 0 && position >= totalCount - threshold && totalCount != lastNotifiedCount
+
+        internal fun firstAuthorInitial(author: String): String {
+            for (i in 0 until author.length) {
+                val ch = author[i]
+                if (!ch.isWhitespace()) return ch.uppercaseChar().toString()
+            }
+            return "U"
+        }
     }
 
     private val items = mutableListOf<CommentItem>()
+    private var lastNearEndNotifiedSize: Int = -1
 
     init {
         setHasStableIds(true)
@@ -61,6 +77,7 @@ class CommentAdapter(
         if (items.isEmpty() || list.isEmpty()) {
             items.clear()
             items.addAll(list)
+            lastNearEndNotifiedSize = -1
             notifyDataSetChanged()
             return
         }
@@ -68,6 +85,7 @@ class CommentAdapter(
         if (list.none { it.rpid != 0L && it.rpid in oldIds }) {
             items.clear()
             items.addAll(list)
+            lastNearEndNotifiedSize = -1
             notifyDataSetChanged()
             return
         }
@@ -82,6 +100,7 @@ class CommentAdapter(
         })
         items.clear()
         items.addAll(list)
+        lastNearEndNotifiedSize = -1
         diff.dispatchUpdatesTo(this)
     }
 
@@ -92,6 +111,7 @@ class CommentAdapter(
         if (unique.isEmpty()) return
         val start = items.size
         items.addAll(unique)
+        lastNearEndNotifiedSize = -1
         notifyItemRangeInserted(start, unique.size)
     }
 
@@ -118,7 +138,7 @@ class CommentAdapter(
     override fun onBindViewHolder(holder: CommentHolder, position: Int) {
         val item = items[position]
         holder.boundItem = item
-        val initial = item.author.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "U"
+        val initial = firstAuthorInitial(item.author)
         holder.binding.tvCommentAvatarInitial.text = initial
         val avatarUrl = if (item.avatar.isNotBlank()) ImageUrlOptimizer.forAvatar(item.avatar) else ""
         if (avatarUrl != holder.boundAvatarUrl) {
@@ -258,9 +278,10 @@ class CommentAdapter(
             holder.binding.layoutPreviewReplies.visibility = View.GONE
         }
 
-        if (position >= items.size - 4) {
+       if (shouldTriggerNearEnd(position, items.size, lastNearEndNotifiedSize)) {
+            lastNearEndNotifiedSize = items.size
             onNearEnd()
-        }
+       }
     }
 
     override fun onViewDetachedFromWindow(holder: CommentHolder) {
