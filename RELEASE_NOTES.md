@@ -1,3 +1,7 @@
+## v5.152.0
+- **UP 主空间邻近标签与热门排序并行预取**：SpaceActivity 在首屏加载完成 350ms 后，通过 coroutineScope 并行预取邻近标签与次排序（如「最新发布」预取「动态 + 最多播放」、「动态」预取「专栏 + 最新发布」）写入 tabCache，遥控器切换空间标签与排序直接命中 0ms 缓存
+- **评论列表滚动触底去重与首字无拷贝提取**：CommentAdapter 按列表长度对 onNearEnd 去重（避免最后 4 条区间重复触发 4 次分页回调），并消除每次 bind 对作者名的 String.trim() 拷贝
+
 ## v5.151.0
 - **首页/搜索/空间网格滚动流畅度优化**：VideoCardAdapter 用线程局部 Calendar + StringBuilder 替代每张卡片 bind 时的 Date/SimpleDateFormat 分配，去除首字提取的 String.trim() 拷贝，改为 ViewHolder 初始化一次性绑定头像占位 Drawable 并按色值变化增量更新，非预览态短路 stopHoverPreview
 - **分页触底回调去重**：onBindViewHolder 按列表长度对 onNearEnd 去重，避免快速滚到底部 6 张卡片区间时连续重复触发 6 次分页回调
