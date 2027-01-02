@@ -12,6 +12,9 @@ object SearchResultCache {
     const val DEFAULT_TTL_MS = 180_000L
     private const val MAX_RESULT_ENTRIES = 16
     private const val MAX_SUGGEST_ENTRIES = 32
+const val HOT_WORDS_TTL_MS = 600_000L
+private var hotWordsCache: List<String> = emptyList()
+private var hotWordsSavedAtMs: Long = 0L
 
     data class CachedSearchPage(
         val items: List<VideoItem>,
@@ -94,9 +97,29 @@ object SearchResultCache {
         suggestCache[suggestKey(term)] = SuggestEntry(savedAtMs = nowMs, words = words.toList())
     }
 
+@Synchronized
+fun getHotWords(nowMs: Long = System.currentTimeMillis()): List<String>? {
+    if (hotWordsCache.isEmpty() || hotWordsSavedAtMs <= 0L) return null
+    if (nowMs < hotWordsSavedAtMs || nowMs - hotWordsSavedAtMs > HOT_WORDS_TTL_MS) {
+        hotWordsCache = emptyList()
+        hotWordsSavedAtMs = 0L
+        return null
+    }
+    return hotWordsCache
+}
+
+@Synchronized
+fun putHotWords(words: List<String>, nowMs: Long = System.currentTimeMillis()) {
+    if (words.isEmpty()) return
+    hotWordsCache = words.toList()
+    hotWordsSavedAtMs = nowMs
+}
+
     @Synchronized
     fun clear() {
         resultCache.clear()
         suggestCache.clear()
+hotWordsCache = emptyList()
+hotWordsSavedAtMs = 0L
     }
 }
