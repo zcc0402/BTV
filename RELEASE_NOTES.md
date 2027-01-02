@@ -1,3 +1,7 @@
+## v5.131.0 (180)
+- **详情页封面 0ms 内存命中与大屏统计可读性优化（DetailActivity）**：详情页封面加载规格对齐首页卡片（`480x270` + `RGB_565` + 禁用淡入）并按 URL 去重，直接命中 Coil 内存缓存消除打开瞬间的封面空白闪烁；播放/弹幕/点赞数改为 `万`/`亿` 紧凑格式提升远距大屏可读性。
+- **起播预取流缓存扩容（StreamPrefetchCache）**：LRU 预取流缓存容量由 8 条扩至 16 条，避免连续浏览多张卡片或分 P 时过早淘汰已预取的起播流地址。
+
 ## v5.130.0 (179)
 - **冷启动 WBI 密钥并行预热与零分配签名（BiliApp / WbiSigner）**：在 `BiliApp.onCreate()` 后台并行触发 `wbiSigner.prewarm()`，使首次冷启动的 `/x/web-interface/nav` 密钥拉取（或回访磁盘加载）与首页布局渲染并行重叠；`WbiSigner.md5Hex` 改为查表零 `String.format` 分配实现。
 - **搜索页热搜榜 0ms 缓存（SearchResultCache / SearchActivity）**：新增 10 分钟内存热搜词缓存，重复进入搜索页直接 0ms 渲染双列热搜榜，省去重复网络往返。
