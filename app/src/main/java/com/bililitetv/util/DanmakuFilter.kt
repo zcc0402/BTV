@@ -17,34 +17,69 @@ object DanmakuFilter {
         blockColorful: Boolean,
         mergeRepeats: Boolean
     ): List<DanmakuItem> {
-        val keywords = (localKeywords + cloudKeywords).filter { it.isNotBlank() }
-        val filtered = items.filter { item ->
-            if (blockColorful && isColorful(item.color)) return@filter false
-            keywords.none { kw -> item.text.contains(kw, ignoreCase = true) }
+        val keywords: List<String> = if (localKeywords.isEmpty() && cloudKeywords.isEmpty()) {
+            emptyList()
+        } else {
+            val collected = ArrayList<String>(localKeywords.size + cloudKeywords.size)
+            for (i in localKeywords.indices) {
+                val kw = localKeywords[i]
+                if (kw.isNotBlank()) collected.add(kw)
+            }
+            for (i in cloudKeywords.indices) {
+                val kw = cloudKeywords[i]
+                if (kw.isNotBlank()) collected.add(kw)
+            }
+            collected
+        }
+
+        val filtered = ArrayList<DanmakuItem>(items.size)
+        for (i in items.indices) {
+            val item = items[i]
+            if (blockColorful && isColorful(item.color)) continue
+            var blocked = false
+            for (k in keywords.indices) {
+                if (item.text.contains(keywords[k], ignoreCase = true)) {
+                    blocked = true
+                    break
+                }
+            }
+            if (!blocked) filtered.add(item)
         }
         if (!mergeRepeats || filtered.size <= 1) return filtered
 
-        val sorted = filtered.sortedBy { it.timeSec }
-        val result = ArrayList<DanmakuItem>(sorted.size)
-        val recentIndexByText = HashMap<String, Int>()
-        val recentCountByIndex = HashMap<Int, Int>()
-        val recentBaseTextByIndex = HashMap<Int, String>()
+        var isSorted = true
+        for (i in 1 until filtered.size) {
+            if (filtered[i].timeSec < filtered[i - 1].timeSec) {
+                isSorted = false
+                break
+            }
+        }
+        if (!isSorted) {
+            filtered.sortBy { it.timeSec }
+        }
 
-        for (item in sorted) {
+        val result = ArrayList<DanmakuItem>(filtered.size)
+        val recentIndexByText = HashMap<String, Int>()
+        val counts = IntArray(filtered.size)
+
+        for (i in filtered.indices) {
+            val item = filtered[i]
             val key = item.text.trim().lowercase()
             val prevIdx = recentIndexByText[key]
             if (prevIdx != null && item.timeSec - result[prevIdx].timeSec <= REPEAT_WINDOW_SEC) {
-                val nextCount = (recentCountByIndex[prevIdx] ?: 1) + 1
-                recentCountByIndex[prevIdx] = nextCount
-                val base = result[prevIdx]
-                val originalText = recentBaseTextByIndex[prevIdx] ?: base.text
-                result[prevIdx] = base.copy(text = "$originalText ×$nextCount")
+                counts[prevIdx]++
             } else {
                 val idx = result.size
                 result.add(item)
                 recentIndexByText[key] = idx
-                recentCountByIndex[idx] = 1
-                recentBaseTextByIndex[idx] = item.text
+                counts[idx] = 1
+            }
+        }
+        for (i in result.indices) {
+            val c = counts[i]
+            if (c > 1) {
+                val base = result[i]
+                result[i] = base.copy(text = "${base.text} ×$c")
             }
         }
         return result
@@ -85,7 +120,6 @@ class LiveAntiSpamFilter {
         private const val STANDARD_WINDOW_MS = 6_000L
         private const val STRICT_WINDOW_MS = 12_000L
         private const val STRICT_MAX_PER_SEC = 3
-        private val PUNCT_REGEX = Regex("[\\s!！?？.,，。~～·…_\\-+=()（）\\[\\]【】]+")
         private val LOTTERY_SPAM_PHRASES = listOf(
             "天选时刻", "天选之子", "参与抽奖", "接好运", "欧皇附体", "求抽中", "拉低中奖率", "已关注"
         )
@@ -94,22 +128,31 @@ class LiveAntiSpamFilter {
         )
 
         fun normalizeForSpam(raw: String): String {
-            val cleaned = PUNCT_REGEX.replace(raw.trim().lowercase(), "")
-            if (cleaned.length <= 2) return cleaned
-            val sb = StringBuilder(cleaned.length)
+            if (raw.isEmpty()) return ""
+            val sb = StringBuilder(raw.length)
             var prev = '\u0000'
             var run = 0
-            for (ch in cleaned) {
-                if (ch == prev) {
+            for (i in raw.indices) {
+                val ch = raw[i]
+                if (ch.isWhitespace() || isIgnoredPunct(ch)) continue
+                val lower = ch.lowercaseChar()
+                if (lower == prev) {
                     run++
-                    if (run <= 2) sb.append(ch)
+                    if (run <= 2) sb.append(lower)
                 } else {
-                    prev = ch
+                    prev = lower
                     run = 1
-                    sb.append(ch)
+                    sb.append(lower)
                 }
             }
             return sb.toString()
+        }
+
+        private fun isIgnoredPunct(ch: Char): Boolean = when (ch) {
+            '!', '！', '?', '？', '.', ',', '，', '。', '~', '～',
+            '·', '…', '_', '-', '+', '=', '(', ')', '（', '）',
+            '[', ']', '【', '】' -> true
+            else -> false
         }
 
         fun maxCharRunLength(raw: String): Int {
