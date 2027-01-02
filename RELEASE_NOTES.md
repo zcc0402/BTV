@@ -1,3 +1,7 @@
+## v5.144.0 (193)
+- 修复详情页播放流预取重复取消：`DetailActivity.prefetchDetailStream` 新增 `inFlightDetailStreamKey` 去重，避免带 `EXTRA_CID` 进入详情页后 `fetchVideoDetail` 返回时误杀并重启正在进行中的同目标 `fetchPlayStream` 请求，提升详情页点播放的缓存命中率。
+- WBI 请求签名热路径零分配优化：`WbiSigner` 新增 `stripWbiChars` 与 ASCII `encodeUri` 零分配快路径、复用 `ThreadLocal` MD5 实例并用单 `StringBuilder` 拼接查询串，并补充单元测试。
+
 ## v5.143.0 (192)
 - 随心看换台并行预取与并发去重：`TvChannelFeed.ensureBufferAndPrefetch` 将下一台/下下台流预取与推荐队列补充并行执行，消除推荐接口阻塞下一台预热；新增 `inFlightPrefetches` 防止连续快速换台重复拉流，并为预取缓存绑定目标清晰度 `qn` 及补充单元测试。
 - 搜索发现页适配器减重绘：`SearchActivity` 中 `HotWordAdapter.submit` 列表未变时跳过全量 `notifyDataSetChanged` 防止无谓焦点跳动，预解析排名颜色并将 `HotWordAdapter` / `KeypadAdapter` 点击监听移至 `ViewHolder` 创建期一次绑定。
