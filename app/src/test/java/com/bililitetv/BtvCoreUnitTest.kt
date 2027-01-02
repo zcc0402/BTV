@@ -1308,4 +1308,19 @@ assertTrue(feed.peekPrefetchTargets(2).isEmpty())
         assertEquals("05:42", com.bililitetv.ui.MiniRelatedAdapter.formatDurationFast(342))
         assertEquals("1:02:05", com.bililitetv.ui.MiniRelatedAdapter.formatDurationFast(3725))
     }
+
+    @Test
+    fun searchResultCache_cachesHotWordsWithinTtlAndExpires() {
+        com.bililitetv.util.SearchResultCache.clear()
+        val now = 1_000_000L
+        assertNull(com.bililitetv.util.SearchResultCache.getHotWords(now))
+        com.bililitetv.util.SearchResultCache.putHotWords(listOf("黑神话", "4K评测"), now)
+        assertEquals(listOf("黑神话", "4K评测"), com.bililitetv.util.SearchResultCache.getHotWords(now + 60_000L))
+        assertNull(
+            com.bililitetv.util.SearchResultCache.getHotWords(
+                now + com.bililitetv.util.SearchResultCache.HOT_WORDS_TTL_MS + 1L
+            )
+        )
+        com.bililitetv.util.SearchResultCache.clear()
+    }
 }
