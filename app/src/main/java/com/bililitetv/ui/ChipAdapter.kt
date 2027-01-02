@@ -31,7 +31,13 @@ class ChipAdapter(
     override fun getItemId(position: Int): Long = position.toLong()
 
     fun submit(list: List<String>, selected: Int = -1) {
-        if (labels == list && selectedPos == selected) return
+        if (labels == list) {
+            if (selectedPos != selected) {
+                cancelPendingFocusSwitch()
+                setSelected(selected)
+            }
+            return
+        }
         cancelPendingFocusSwitch()
         labels.clear()
         labels.addAll(list)
@@ -87,7 +93,7 @@ class ChipAdapter(
     }
 
     override fun onBindViewHolder(holder: ChipHolder, position: Int) {
-        holder.bind(position, labels[position], position == selectedPos)
+        holder.bind(labels[position], position == selectedPos)
     }
 
     override fun onBindViewHolder(holder: ChipHolder, position: Int, payloads: MutableList<Any>) {
@@ -103,29 +109,34 @@ class ChipAdapter(
     inner class ChipHolder(
         private val binding: ItemChipBinding
     ) : RecyclerView.ViewHolder(binding.root) {
-        fun bind(pos: Int, text: String, isSelected: Boolean) {
-            binding.tvChip.text = text
-            binding.tvChip.isSelected = isSelected
+        init {
             binding.tvChip.setOnClickListener {
-                cancelPendingFocusSwitch()
-                onClick(pos, text)
+                val pos = bindingAdapterPosition
+                if (pos in labels.indices) {
+                    cancelPendingFocusSwitch()
+                    onClick(pos, labels[pos])
+                }
             }
             if (selectOnFocus) {
                 binding.tvChip.setOnFocusChangeListener { v, hasFocus ->
+                    val pos = bindingAdapterPosition
                     if (hasFocus) {
-                        onItemFocused?.invoke(pos)
-                        cancelPendingFocusSwitch()
-                        if (pos != selectedPos) {
-                            val runnable = Runnable {
-                                pendingFocusSwitch = null
-                                pendingFocusPos = RecyclerView.NO_POSITION
-                                if (v.isAttachedToWindow && v.hasFocus() && pos != selectedPos && pos in labels.indices) {
-                                    onClick(pos, labels[pos])
+                        if (pos in labels.indices) {
+                            onItemFocused?.invoke(pos)
+                            cancelPendingFocusSwitch()
+                            if (pos != selectedPos) {
+                                val runnable = Runnable {
+                                    pendingFocusSwitch = null
+                                    pendingFocusPos = RecyclerView.NO_POSITION
+                                    val currentPos = bindingAdapterPosition
+                                    if (v.isAttachedToWindow && v.hasFocus() && currentPos in labels.indices && currentPos != selectedPos) {
+                                        onClick(currentPos, labels[currentPos])
+                                    }
                                 }
+                                pendingFocusSwitch = runnable
+                                pendingFocusPos = pos
+                                mainHandler.postDelayed(runnable, FOCUS_SWITCH_DEBOUNCE_MS)
                             }
-                            pendingFocusSwitch = runnable
-                            pendingFocusPos = pos
-                            mainHandler.postDelayed(runnable, FOCUS_SWITCH_DEBOUNCE_MS)
                         }
                     } else {
                         cancelPendingFocusSwitch()
@@ -133,11 +144,15 @@ class ChipAdapter(
                 }
             } else if (onItemFocused != null) {
                 binding.tvChip.setOnFocusChangeListener { _, hasFocus ->
-                    if (hasFocus) onItemFocused.invoke(pos)
+                    val pos = bindingAdapterPosition
+                    if (hasFocus && pos in labels.indices) onItemFocused.invoke(pos)
                 }
-            } else {
-                binding.tvChip.onFocusChangeListener = null
             }
+        }
+
+        fun bind(text: String, isSelected: Boolean) {
+            binding.tvChip.text = text
+            binding.tvChip.isSelected = isSelected
         }
 
         fun bindSelectionOnly(isSelected: Boolean) {
