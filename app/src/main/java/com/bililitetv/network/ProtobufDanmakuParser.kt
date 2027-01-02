@@ -4,81 +4,91 @@ import com.bililitetv.model.DanmakuItem
 
 /**
  * Zero-dependency Protobuf wire-format parser for Bilibili DmSegMobileReply (/x/v2/dm/web/seg.so).
- * Avoids Gradle protoc plugin issues while delivering full segmented danmaku for long videos.
+ * Uses a single reusable cursor to avoid per-varint Pair/Long/Int boxing during video playback.
  */
 object ProtobufDanmakuParser {
 
+    private class Cursor(var pos: Int = 0, var value: Long = 0L)
+
     fun parseSegment(bytes: ByteArray): List<DanmakuItem> {
-        val result = mutableListOf<DanmakuItem>()
-        var idx = 0
-        while (idx < bytes.size) {
-            val (tag, nextIdx) = readVarint(bytes, idx)
-            if (nextIdx <= idx) break
-            idx = nextIdx
+        if (bytes.isEmpty()) return emptyList()
+        val result = ArrayList<DanmakuItem>(64)
+        val cursor = Cursor()
+        val size = bytes.size
+        while (cursor.pos < size) {
+            val tagStart = cursor.pos
+            if (!readVarint(bytes, cursor, size) || cursor.pos <= tagStart) break
+            val tag = cursor.value
             val fieldNum = (tag ushr 3).toInt()
             val wireType = (tag and 0x7L).toInt()
             if (fieldNum == 1 && wireType == 2) {
-                val (len, bodyStart) = readVarint(bytes, idx)
-                val remaining = (bytes.size - bodyStart).toLong()
+                val lenStart = cursor.pos
+                if (!readVarint(bytes, cursor, size) || cursor.pos <= lenStart) break
+                val len = cursor.value
+                val bodyStart = cursor.pos
+                val remaining = (size - bodyStart).toLong()
                 if (len < 0L || len > remaining) break
                 val end = bodyStart + len.toInt()
-                parseElem(bytes, bodyStart, end)?.let { result.add(it) }
-                if (end <= idx) break
-                idx = end
+                parseElem(bytes, bodyStart, end, cursor)?.let { result.add(it) }
+                if (end <= lenStart) break
+                cursor.pos = end
             } else {
-                val next = skipField(bytes, idx, wireType)
-                if (next <= idx) break
-                idx = next
+                val skipStart = cursor.pos
+                val next = skipField(bytes, cursor, wireType, size)
+                if (next <= skipStart) break
+                cursor.pos = next
             }
         }
-        return result.sortedBy { it.timeSec }
+        result.sortBy { it.timeSec }
+        return result
     }
 
-    private fun parseElem(bytes: ByteArray, start: Int, end: Int): DanmakuItem? {
-        var idx = start
+    private fun parseElem(bytes: ByteArray, start: Int, end: Int, cursor: Cursor): DanmakuItem? {
+        cursor.pos = start
         var progressMs = 0L
         var mode = 1
         var color = 0xFFFFFF
         var content = ""
 
-        while (idx < end) {
-            val (tag, nextIdx) = readVarint(bytes, idx, end)
-            if (nextIdx <= idx || nextIdx > end) break
-            idx = nextIdx
+        while (cursor.pos < end) {
+            val tagStart = cursor.pos
+            if (!readVarint(bytes, cursor, end) || cursor.pos <= tagStart || cursor.pos > end) break
+            val tag = cursor.value
             val fieldNum = (tag ushr 3).toInt()
             val wireType = (tag and 0x7L).toInt()
             when {
                 fieldNum == 2 && wireType == 0 -> {
-                    val (v, n) = readVarint(bytes, idx, end)
-                    if (n <= idx || n > end) break
-                    progressMs = v
-                    idx = n
+                    val vStart = cursor.pos
+                    if (!readVarint(bytes, cursor, end) || cursor.pos <= vStart || cursor.pos > end) break
+                    progressMs = cursor.value
                 }
                 fieldNum == 3 && wireType == 0 -> {
-                    val (v, n) = readVarint(bytes, idx, end)
-                    if (n <= idx || n > end) break
-                    mode = v.toInt()
-                    idx = n
+                    val vStart = cursor.pos
+                    if (!readVarint(bytes, cursor, end) || cursor.pos <= vStart || cursor.pos > end) break
+                    mode = cursor.value.toInt()
                 }
                 fieldNum == 5 && wireType == 0 -> {
-                    val (v, n) = readVarint(bytes, idx, end)
-                    if (n <= idx || n > end) break
-                    color = v.toInt()
-                    idx = n
+                    val vStart = cursor.pos
+                    if (!readVarint(bytes, cursor, end) || cursor.pos <= vStart || cursor.pos > end) break
+                    color = cursor.value.toInt()
                 }
                 fieldNum == 7 && wireType == 2 -> {
-                    val (len, s) = readVarint(bytes, idx, end)
+                    val lenStart = cursor.pos
+                    if (!readVarint(bytes, cursor, end) || cursor.pos <= lenStart || cursor.pos > end) break
+                    val len = cursor.value
+                    val s = cursor.pos
                     val remaining = (end - s).toLong()
-                    if (s <= idx || len < 0L || s > end || len > remaining) break
+                    if (len < 0L || len > remaining) break
                     val e = s + len.toInt()
                     content = String(bytes, s, e - s, Charsets.UTF_8).trim()
-                    if (e <= idx) break
-                    idx = e
+                    if (e <= lenStart) break
+                    cursor.pos = e
                 }
                 else -> {
-                    val next = skipField(bytes, idx, wireType, end)
-                    if (next <= idx || next > end) break
-                    idx = next
+                    val skipStart = cursor.pos
+                    val next = skipField(bytes, cursor, wireType, end)
+                    if (next <= skipStart || next > end) break
+                    cursor.pos = next
                 }
             }
         }
@@ -91,31 +101,39 @@ object ProtobufDanmakuParser {
         )
     }
 
-    private fun readVarint(bytes: ByteArray, start: Int, limit: Int = bytes.size): Pair<Long, Int> {
+    private fun readVarint(bytes: ByteArray, cursor: Cursor, limit: Int): Boolean {
         val safeLimit = limit.coerceAtMost(bytes.size)
         var shift = 0
         var value = 0L
-        var i = start
+        var i = cursor.pos
+        if (i >= safeLimit) return false
         while (i < safeLimit && shift < 64) {
             val b = bytes[i++].toInt() and 0xFF
             value = value or ((b and 0x7F).toLong() shl shift)
             if ((b and 0x80) == 0) break
             shift += 7
         }
-        return value to i
+        cursor.value = value
+        cursor.pos = i
+        return true
     }
 
-    private fun skipField(bytes: ByteArray, start: Int, wireType: Int, limit: Int = bytes.size): Int {
+    private fun skipField(bytes: ByteArray, cursor: Cursor, wireType: Int, limit: Int): Int {
         val safeLimit = limit.coerceAtMost(bytes.size)
         return when (wireType) {
-            0 -> readVarint(bytes, start, safeLimit).second
-            1 -> (start + 8).coerceAtMost(safeLimit)
+            0 -> {
+                readVarint(bytes, cursor, safeLimit)
+                cursor.pos
+            }
+            1 -> (cursor.pos + 8).coerceAtMost(safeLimit)
             2 -> {
-                val (len, s) = readVarint(bytes, start, safeLimit)
+                if (!readVarint(bytes, cursor, safeLimit)) return safeLimit
+                val len = cursor.value
+                val s = cursor.pos
                 val remaining = (safeLimit - s).toLong()
                 if (len < 0L || s > safeLimit || len > remaining) safeLimit else s + len.toInt()
             }
-            5 -> (start + 4).coerceAtMost(safeLimit)
+            5 -> (cursor.pos + 4).coerceAtMost(safeLimit)
             else -> safeLimit
         }
     }
