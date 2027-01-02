@@ -647,13 +647,13 @@ class BtvCoreUnitTest {
         cache.put("BV1test000002", 102L, 80, dummy(80), nowMs = 1_000L)
         assertFalse(cache.containsFresh("BV1test000002", 102L, 80, nowMs = 300_000L))
         assertNull(cache.take("BV1test000002", 102L, 80, nowMs = 300_000L))
-        // LRU eviction capped at 8
-        for (i in 1..10) {
+        // LRU eviction capped at 16
+        for (i in 1..18) {
             cache.put("BV1lru00000$i", 200L + i, 80, dummy(80), nowMs = 5_000L + i)
         }
-        assertEquals(8, cache.size())
+        assertEquals(16, cache.size())
         assertNull(cache.take("BV1lru000001", 201L, 80, nowMs = 6_000L))
-        assertNotNull(cache.take("BV1lru0000010", 210L, 80, nowMs = 6_000L))
+        assertNotNull(cache.take("BV1lru0000018", 218L, 80, nowMs = 6_000L))
         cache.clear()
     }
 
