@@ -1373,4 +1373,35 @@ val plain = "4K 60fps 实拍评测"
 assertEquals(plain, BiliHtmlParser.unescapeHtml(plain))
 assertEquals("A&B <C> 'D'", BiliHtmlParser.unescapeHtml("&#65;&amp;&#x42; &lt;C&gt; &#39;D&#39;"))
 }
+
+    @Test
+    fun protobufDanmakuParser_parsesMultipleUnsortedElemsInChronologicalOrder() {
+        assertTrue(ProtobufDanmakuParser.parseSegment(ByteArray(0)).isEmpty())
+        fun makeElem(progressMs: Int, text: String): ByteArray {
+            val out = ByteArrayOutputStream()
+            out.write(0x10)
+            var v = progressMs
+            while (v >= 0x80) {
+                out.write((v and 0x7F) or 0x80)
+                v = v ushr 7
+            }
+            out.write(v)
+            out.write(0x18); out.write(0x01)
+            val utf8 = text.toByteArray(Charsets.UTF_8)
+            out.write(0x3A); out.write(utf8.size); out.write(utf8)
+            return out.toByteArray()
+        }
+        val late = makeElem(5000, "second")
+        val early = makeElem(1200, "first")
+        val packet = ByteArrayOutputStream().apply {
+            write(0x0A); write(late.size); write(late)
+            write(0x0A); write(early.size); write(early)
+        }.toByteArray()
+        val parsed = ProtobufDanmakuParser.parseSegment(packet)
+        assertEquals(2, parsed.size)
+        assertEquals("first", parsed[0].text)
+        assertEquals(1.2, parsed[0].timeSec, 0.001)
+        assertEquals("second", parsed[1].text)
+        assertEquals(5.0, parsed[1].timeSec, 0.001)
+    }
 }
