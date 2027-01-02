@@ -1631,4 +1631,22 @@ assertEquals("影视飓风", com.bililitetv.ui.VideoCardAdapter.formatAuthorWith
 assertEquals("影", com.bililitetv.ui.VideoCardAdapter.firstAvatarLetter("  影视飓风"))
 assertEquals("B", com.bililitetv.ui.VideoCardAdapter.firstAvatarLetter("   "))
 }
+
+    @Test
+    fun spaceActivity_spacePrefetchTargetKeys_mapsNeighborsAndPopularSort() {
+        assertEquals(listOf("DYNAMICS", "VIDEOS_1"), com.bililitetv.ui.SpaceActivity.spacePrefetchTargetKeys("VIDEOS_0"))
+        assertEquals(listOf("DYNAMICS", "VIDEOS_2"), com.bililitetv.ui.SpaceActivity.spacePrefetchTargetKeys("VIDEOS_1"))
+        assertEquals(listOf("ARTICLES", "VIDEOS_0"), com.bililitetv.ui.SpaceActivity.spacePrefetchTargetKeys("DYNAMICS"))
+        assertEquals(listOf("DYNAMICS", "VIDEOS_0"), com.bililitetv.ui.SpaceActivity.spacePrefetchTargetKeys("ARTICLES"))
+    }
+
+    @Test
+    fun commentAdapter_scrollHelpers_deduplicateNearEndAndExtractInitial() {
+        assertTrue(com.bililitetv.ui.CommentAdapter.shouldTriggerNearEnd(16, 20, -1))
+        assertFalse(com.bililitetv.ui.CommentAdapter.shouldTriggerNearEnd(17, 20, 20))
+        assertFalse(com.bililitetv.ui.CommentAdapter.shouldTriggerNearEnd(15, 20, -1))
+        assertFalse(com.bililitetv.ui.CommentAdapter.shouldTriggerNearEnd(0, 0, -1))
+        assertEquals("A", com.bililitetv.ui.CommentAdapter.firstAuthorInitial("  alice"))
+        assertEquals("U", com.bililitetv.ui.CommentAdapter.firstAuthorInitial("   "))
+    }
 }
