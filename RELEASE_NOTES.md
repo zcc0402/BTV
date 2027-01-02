@@ -1,3 +1,7 @@
+## v5.146.0 (195)
+- 直播相邻台并行预取与关注状态去重：`LivePlayerActivity.scheduleNextLiveRoomPrefetch` 将上一台与下一台直播流预取由串行改为 `coroutineScope` 并行拉取，缩短双相邻房间预热耗时；同主播切清晰度/刷新线路时跳过重复 `checkFollowing` 请求。
+- UP 主空间排序切回焦点恢复与封面预取去重：`SpaceActivity` 在点击排序按钮或按菜单键切换排序前先保存当前列表与焦点位置，修复切排序再切回时焦点重置到第 1 项的问题；提取 `enqueueSpaceCoverPrefetch` 统一去重封面预取队列。
+
 ## v5.145.0 (194)
 - 首页“我的 / 动态”切栏提速：`MainActivity` 将“我的”分页的 `fetchFavFolders` 与 `fetchCollectedFavFolders` 改为 `coroutineScope` 并行拉取，首访收藏夹加载 RTT 减半；同时为“我的”收藏夹列表与“动态”关注 UP 列表增加 5 分钟元数据 TTL 缓存（切换账号自动失效）并补充单元测试，消除频繁切栏时的冗余请求。
 - 起播 CDN 选路统一与去重：`BiliVideoApi.fetchPlayStream` 的 `durl` 兜底路径统一改用三层国内官方镜像优先排序 `rankVodStreamUrls`，DASH 音轨直接复用已收集 URL 不再重复排序，且每条 URL 仅做一次小写归一化。
