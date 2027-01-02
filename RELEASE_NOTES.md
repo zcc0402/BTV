@@ -1,3 +1,6 @@
+## v5.150.0
+- **搜索邻近分类 Tab 并行预取**：SearchActivity 在当前分类结果展示 350ms 后，通过 coroutineScope 并行预取左右邻近两个分类（如视频页预取专栏与直播，支持循环边界）写入 SearchResultCache，按方向键或 CH+/CH- 切分类直接命中 0ms 缓存
+
 ## v5.149.0
 - **直播起播与换台在途请求合并**：BiliLiveApi.fetchLiveStreamInfo 按账号与 (roomId, targetQn) 复用共享在途任务；焦点预取或邻台预取尚未落盘即进房/换台时，直接衔接已有在途请求剩余耗时而非取消重发
 - **直播元数据尾延迟封顶**：当 getRoomPlayInfo 已返回可用流地址与主播 UID 时，将 getInfoByRoom 元数据等待上限收紧至 120ms 并超时自动取消子任务，避免标题接口抖动拖慢直播首帧起播
