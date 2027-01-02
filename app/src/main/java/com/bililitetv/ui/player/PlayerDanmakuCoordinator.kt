@@ -23,6 +23,87 @@ class PlayerDanmakuCoordinator(
 ) {
     companion object {
         private const val MAX_LOADED_DANMAKU = 15_000
+
+        internal fun mergeSortedDanmaku(
+            base: List<DanmakuItem>,
+            incoming: List<DanmakuItem>,
+            maxCount: Int = MAX_LOADED_DANMAKU
+        ): List<DanmakuItem> {
+            if (maxCount <= 0) return emptyList()
+            val sortedIncoming = if (incoming.size > 1) {
+                var isSorted = true
+                for (i in 1 until incoming.size) {
+                    if (incoming[i].timeSec < incoming[i - 1].timeSec) {
+                        isSorted = false
+                        break
+                    }
+                }
+                if (isSorted) incoming else incoming.sortedBy { it.timeSec }
+            } else {
+                incoming
+            }
+            if (base.isEmpty()) {
+                val drop = (sortedIncoming.size - maxCount).coerceAtLeast(0)
+                return if (drop == 0) sortedIncoming else sortedIncoming.subList(drop, sortedIncoming.size).toList()
+            }
+            if (sortedIncoming.isEmpty()) {
+                val drop = (base.size - maxCount).coerceAtLeast(0)
+                return if (drop == 0) base else base.subList(drop, base.size).toList()
+            }
+            val total = base.size + sortedIncoming.size
+            val drop = (total - maxCount).coerceAtLeast(0)
+            val result = ArrayList<DanmakuItem>(total - drop)
+            if (base.last().timeSec <= sortedIncoming.first().timeSec) {
+                var skipped = 0
+                for (i in 0 until base.size) {
+                    if (skipped < drop) {
+                        skipped++
+                    } else {
+                        result.add(base[i])
+                    }
+                }
+                for (i in 0 until sortedIncoming.size) {
+                    if (skipped < drop) {
+                        skipped++
+                    } else {
+                        result.add(sortedIncoming[i])
+                    }
+                }
+                return result
+            }
+            var i = 0
+            var j = 0
+            var skipped = 0
+            while (i < base.size && j < sortedIncoming.size) {
+                val next = if (base[i].timeSec <= sortedIncoming[j].timeSec) {
+                    base[i++]
+                } else {
+                    sortedIncoming[j++]
+                }
+                if (skipped < drop) {
+                    skipped++
+                } else {
+                    result.add(next)
+                }
+            }
+            while (i < base.size) {
+                val next = base[i++]
+                if (skipped < drop) {
+                    skipped++
+                } else {
+                    result.add(next)
+                }
+            }
+            while (j < sortedIncoming.size) {
+                val next = sortedIncoming[j++]
+                if (skipped < drop) {
+                    skipped++
+                } else {
+                    result.add(next)
+                }
+            }
+            return result
+        }
     }
 
     private val loadedSegs = HashSet<Int>()
@@ -97,15 +178,7 @@ class PlayerDanmakuCoordinator(
                     if (sessionGen != currentGen) return@withLock
                     val baseSnapshot = allLoaded.toList()
                     val mergedSorted = withContext(Dispatchers.Default) {
-                        val combined = ArrayList<DanmakuItem>(baseSnapshot.size + segItems.size)
-                        combined.addAll(baseSnapshot)
-                        combined.addAll(segItems)
-                        combined.sortBy { it.timeSec }
-                        if (combined.size > MAX_LOADED_DANMAKU) {
-                            combined.subList(combined.size - MAX_LOADED_DANMAKU, combined.size).toList()
-                        } else {
-                            combined
-                        }
+                        mergeSortedDanmaku(baseSnapshot, segItems, MAX_LOADED_DANMAKU)
                     }
                     if (sessionGen != currentGen) return@withLock
                     allLoaded.clear()
