@@ -40,6 +40,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 
 class MainActivity : AppCompatActivity() {
@@ -62,6 +64,19 @@ class MainActivity : AppCompatActivity() {
         }
 
         internal fun shouldShowUndoButton(historySize: Int): Boolean = historySize > 0
+
+        private const val TAB_META_TTL_MS = 5L * 60_000L
+
+        internal fun shouldRefreshMetaCache(
+            hasCachedItems: Boolean,
+            syncedAtMs: Long,
+            nowMs: Long,
+            ttlMs: Long = TAB_META_TTL_MS
+        ): Boolean {
+            if (!hasCachedItems || syncedAtMs <= 0L) return true
+            val age = nowMs - syncedAtMs
+            return age < 0L || age >= ttlMs
+        }
     }
 
     private enum class Section { RECOMMEND, DISCOVER, DYNAMIC, BANGUMI, LIVE, LIBRARY }
@@ -85,6 +100,9 @@ class MainActivity : AppCompatActivity() {
     private var liveAreasSynced = false
     private var librarySubIndex = 0 // 0 = 历史, 1 = 稍后再看, 2 = 我的关注, 3+ = 收藏夹
     private var favFolders: List<FavFolder> = emptyList()
+    private var dynamicUpsSyncedAtMs: Long = 0L
+    private var favFoldersSyncedAtMs: Long = 0L
+    private var syncedMetaAccountKey: String = ""
 
     private var pageIndex = 1
     private var dynamicOffset = ""
@@ -837,15 +855,26 @@ class MainActivity : AppCompatActivity() {
                 val initIdx = currentDynamicChipIndex()
                 submitSubTabsPreservingFocus(DYNAMIC_FILTER_CHIPS + dynamicUps.map { it.second }, initIdx)
                 binding.tvSectionHint.text = "关注动态 · 左侧独立切换 全部 / 视频 / 图文，右侧直选 UP 主"
-                lifecycleScope.launch {
-                    val ups = runCatching { biliApi.fetchDynamicPortalUps() }
-                        .onFailure { if (it is CancellationException) throw it }
-                        .getOrDefault(emptyList())
-                    if (!isFinishing && !isDestroyed && ups.isNotEmpty() && currentSection == Section.DYNAMIC) {
-                        val changed = ups != dynamicUps
-                        dynamicUps = ups
-                        if (changed) {
-                            submitSubTabsPreservingFocus(DYNAMIC_FILTER_CHIPS + ups.map { it.second }, currentDynamicChipIndex())
+                val accountKey = currentAccountKey()
+                if (accountKey != syncedMetaAccountKey) {
+                    dynamicUpsSyncedAtMs = 0L
+                    favFoldersSyncedAtMs = 0L
+                    syncedMetaAccountKey = accountKey
+                }
+                if (shouldRefreshMetaCache(dynamicUps.isNotEmpty(), dynamicUpsSyncedAtMs, SystemClock.elapsedRealtime())) {
+                    lifecycleScope.launch {
+                        val ups = runCatching { biliApi.fetchDynamicPortalUps() }
+                            .onFailure { if (it is CancellationException) throw it }
+                            .getOrDefault(emptyList())
+                        if (!isFinishing && !isDestroyed && ups.isNotEmpty()) {
+                            dynamicUpsSyncedAtMs = SystemClock.elapsedRealtime()
+                            if (currentSection == Section.DYNAMIC) {
+                                val changed = ups != dynamicUps
+                                dynamicUps = ups
+                                if (changed) {
+                                    submitSubTabsPreservingFocus(DYNAMIC_FILTER_CHIPS + ups.map { it.second }, currentDynamicChipIndex())
+                                }
+                            }
                         }
                     }
                 }
@@ -878,16 +907,37 @@ class MainActivity : AppCompatActivity() {
                 binding.rvFavFolders.visibility = View.VISIBLE
                 refreshLibraryChips()
                 binding.tvSectionHint.text = "历史记录 · 稍后再看（点击队列连播） · 我的关注（点进空间） · 我的收藏夹"
-                lifecycleScope.launch {
-                    val created = runCatching { biliApi.fetchFavFolders() }
-                        .onFailure { if (it is CancellationException) throw it }
-                        .getOrDefault(emptyList())
-                    val collected = runCatching { biliApi.fetchCollectedFavFolders() }
-                        .onFailure { if (it is CancellationException) throw it }
-                        .getOrDefault(emptyList())
-                    if (!isFinishing && !isDestroyed && currentSection == Section.LIBRARY) {
-                        favFolders = created + collected
-                        refreshLibraryChips()
+                val accountKey = currentAccountKey()
+                if (accountKey != syncedMetaAccountKey) {
+                    dynamicUpsSyncedAtMs = 0L
+                    favFoldersSyncedAtMs = 0L
+                    syncedMetaAccountKey = accountKey
+                }
+                if (shouldRefreshMetaCache(favFolders.isNotEmpty(), favFoldersSyncedAtMs, SystemClock.elapsedRealtime())) {
+                    lifecycleScope.launch {
+                        val (created, collected) = coroutineScope {
+                            val createdDeferred = async {
+                                runCatching { biliApi.fetchFavFolders() }
+                                    .onFailure { if (it is CancellationException) throw it }
+                                    .getOrDefault(emptyList())
+                            }
+                            val collectedDeferred = async {
+                                runCatching { biliApi.fetchCollectedFavFolders() }
+                                    .onFailure { if (it is CancellationException) throw it }
+                                    .getOrDefault(emptyList())
+                            }
+                            createdDeferred.await() to collectedDeferred.await()
+                        }
+                        if (!isFinishing && !isDestroyed) {
+                            val merged = created + collected
+                            if (merged.isNotEmpty()) {
+                                favFoldersSyncedAtMs = SystemClock.elapsedRealtime()
+                            }
+                            if (currentSection == Section.LIBRARY) {
+                                favFolders = merged
+                                refreshLibraryChips()
+                            }
+                        }
                     }
                 }
             }
