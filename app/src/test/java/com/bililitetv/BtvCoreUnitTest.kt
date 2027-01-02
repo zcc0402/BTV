@@ -1404,4 +1404,13 @@ assertEquals("A&B <C> 'D'", BiliHtmlParser.unescapeHtml("&#65;&amp;&#x42; &lt;C&
         assertEquals("second", parsed[1].text)
         assertEquals(5.0, parsed[1].timeSec, 0.001)
     }
+
+@Test
+fun playerActivity_formatMsFast_handlesEdgeCases() {
+assertEquals("00:00", com.bililitetv.ui.PlayerActivity.formatMsFast(-500L))
+assertEquals("00:00", com.bililitetv.ui.PlayerActivity.formatMsFast(0L))
+assertEquals("00:05", com.bililitetv.ui.PlayerActivity.formatMsFast(5_000L))
+assertEquals("01:05", com.bililitetv.ui.PlayerActivity.formatMsFast(65_000L))
+assertEquals("1:01:01", com.bililitetv.ui.PlayerActivity.formatMsFast(3_661_000L))
+}
 }
