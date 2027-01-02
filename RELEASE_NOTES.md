@@ -1,3 +1,7 @@
+## v5.136.0 (185)
+- **弹幕 60/120Hz 逐帧渲染零迭代器分配（DanmakuOverlayView）**：`doFrame` 与 `configureStyle` 改用倒序索引遍历，消除每帧 `Iterator` 分配。
+- **播控 HUD 与遥控快进零重复分配**：`PlayerOverlays.updatePlayerEndTime` 复用 `ThreadLocal<SimpleDateFormat>` 与 `Date`；`ChapterProgressBar.setSkipSegments` 增加引用/时长快路径并预解析 SponsorBlock 颜色常量。
+
 ## v5.135.0 (184)
 - **点播弹幕 Protobuf 零装箱解析（ProtobufDanmakuParser）**：改用单次复用的 `Cursor` 替代每个 varint 的 `Pair<Long, Int>` 装箱分配，并原地按时间排序，消除起播与 6 分钟长视频弹幕分段加载时的数万次临时对象分配。
 - **直播线路单次分区排序（BiliLiveApi）**：`rankLiveStreamUrls` 改为单次遍历直接分区 `officialHls` / `officialOther` / `pcdn`，`isLivePcdnUrl` 移除重复 `lowercase()` 字符串分配，加快直播起播与换台线路准备。
