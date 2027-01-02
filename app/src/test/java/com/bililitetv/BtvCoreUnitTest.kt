@@ -1271,4 +1271,32 @@ assertTrue(feed.peekPrefetchTargets(2).isEmpty())
         assertEquals("1.3万", com.bililitetv.ui.CommentAdapter.formatCompactCount(12_600))
         assertEquals("2万", com.bililitetv.ui.CommentAdapter.formatCompactCount(19_950))
     }
+
+    @Test
+    fun commentEmoteRenderer_findsMultipleEmotesAndDefinesCacheBound() {
+        assertEquals(64, com.bililitetv.util.CommentEmoteRenderer.MAX_EMOTE_CACHE_SIZE)
+        val emotes = mapOf(
+            "[doge]" to "emote_doge.png",
+            "[打call]" to "emote_call.png",
+            "" to "emote_blank.png",
+            "[empty]" to " "
+        )
+        val matches = com.bililitetv.util.CommentEmoteRenderer.findEmoteMatches("好耶[doge][打call][doge]", emotes)
+        assertEquals(3, matches.size)
+        val dogeMatches = matches.filter { it.url == "emote_doge.png" }
+        assertEquals(2, dogeMatches.size)
+        assertEquals(2, dogeMatches[0].start)
+        assertEquals(8, dogeMatches[0].end)
+        assertTrue(com.bililitetv.util.CommentEmoteRenderer.findEmoteMatches("纯文本无表情", emotes).isEmpty())
+    }
+
+    @Test
+    fun danmakuFilter_shouldAllowLiveChecksLocalAndCloudKeywordsCaseInsensitively() {
+        val clean = DanmakuItem(1.0, 1, 0xFFFFFFFF.toInt(), "太强了")
+        val cloudHit = DanmakuItem(2.0, 1, 0xFFFFFFFF.toInt(), "这是 SPAM 广告")
+        val localHit = DanmakuItem(3.0, 1, 0xFFFFFFFF.toInt(), "剧透慎入")
+        assertTrue(DanmakuFilter.shouldAllowLive(clean, listOf(" ", "剧透"), listOf("spam"), blockColorful = true))
+        assertFalse(DanmakuFilter.shouldAllowLive(cloudHit, listOf("剧透"), listOf("spam"), blockColorful = false))
+        assertFalse(DanmakuFilter.shouldAllowLive(localHit, listOf("剧透"), listOf("spam"), blockColorful = false))
+    }
 }
