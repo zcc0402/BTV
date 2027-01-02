@@ -1,3 +1,7 @@
+## v5.148.0
+- **起播与详情页在途请求合并**：BiliVideoApi 对并发的 fetchPlayStream 与 fetchVideoDetail 请求按账号与目标键合并到共享在途任务；焦点预取尚未返回时即按确认起播，播放器直接复用在途请求剩余耗时而非重发重复请求（硬解回退重试时自动绕过合并以确保拿到新编码流）
+- **视频详情 60s 短期 LRU 缓存**：BiliVideoApi 为 fetchVideoDetail 增加按账号隔离的 32 条 60s 内存 LRU 缓存，消除「焦点预取 → 详情页 → 播放器」链路中重复的 /x/web-interface/view 网络往返
+
 ## v5.147.0 (196)
 - 首页相邻分区并发预取：`MainActivity.scheduleNeighborTabPrefetch` 将最多 3 个相邻分区/子标签的预取由串行循环改为 `coroutineScope` 内 `async`/`awaitAll` 并行拉取，总预热耗时由 `3 × RTT` 降至 `1 × RTT`；登录态下在「推荐」页同时并行预取「热门 / 动态 / 直播」并补充单元测试。
 
