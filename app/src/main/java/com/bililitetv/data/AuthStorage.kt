@@ -18,6 +18,10 @@ class AuthStorage(context: Context) : com.bililitetv.network.WbiKeyStore {
     private var cachedIpPref: Int? = null
     @Volatile
     private var cachedBlockedDmKeys: Set<String>? = null
+    @Volatile
+    private var cachedBlockedKeywords: List<String>? = null
+    @Volatile
+    private var cachedBlockedTitleKeywords: List<String>? = null
 
     var sessdata: String
         get() = prefs.getString("sessdata", "").orEmpty()
@@ -105,14 +109,26 @@ class AuthStorage(context: Context) : com.bililitetv.network.WbiKeyStore {
 
     var danmakuBlockKeywords: String
         get() = prefs.getString("danmaku_block_keywords", "").orEmpty()
-        set(value) = prefs.edit().putString("danmaku_block_keywords", value).apply()
+        set(value) {
+            prefs.edit().putString("danmaku_block_keywords", value).apply()
+            cachedBlockedKeywords = null
+        }
 
     var playerSidebarAlpha: Float
         get() = prefs.getFloat("player_sidebar_alpha", 0.90f)
         set(value) = prefs.edit().putFloat("player_sidebar_alpha", value).apply()
 
-    fun getBlockedKeywordList(): List<String> =
-        danmakuBlockKeywords.split(",", "，", "\n").map { it.trim() }.filter { it.isNotBlank() }
+    fun getBlockedKeywordList(): List<String> {
+        cachedBlockedKeywords?.let { return it }
+        val raw = danmakuBlockKeywords
+        val parsed = if (raw.isBlank()) {
+            emptyList()
+        } else {
+            raw.split(",", "，", "\n").map { it.trim() }.filter { it.isNotBlank() }
+        }
+        cachedBlockedKeywords = parsed
+        return parsed
+    }
 
     fun addBlockedKeyword(kw: String) {
         val clean = kw.trim()
@@ -383,10 +399,22 @@ class AuthStorage(context: Context) : com.bililitetv.network.WbiKeyStore {
 
     var blockedTitleKeywords: String
         get() = prefs.getString("blocked_title_keywords", "").orEmpty()
-        set(value) = prefs.edit().putString("blocked_title_keywords", value).apply()
+        set(value) {
+            prefs.edit().putString("blocked_title_keywords", value).apply()
+            cachedBlockedTitleKeywords = null
+        }
 
-    fun getBlockedTitleKeywordList(): List<String> =
-        blockedTitleKeywords.split(",", "，", "\n").map { it.trim() }.filter { it.isNotEmpty() }
+    fun getBlockedTitleKeywordList(): List<String> {
+        cachedBlockedTitleKeywords?.let { return it }
+        val raw = blockedTitleKeywords
+        val parsed = if (raw.isBlank()) {
+            emptyList()
+        } else {
+            raw.split(",", "，", "\n").map { it.trim() }.filter { it.isNotEmpty() }
+        }
+        cachedBlockedTitleKeywords = parsed
+        return parsed
+    }
 
     fun addBlockedTitleKeyword(kw: String) {
         val clean = kw.trim()
