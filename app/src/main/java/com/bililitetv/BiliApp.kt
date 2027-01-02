@@ -105,6 +105,9 @@ class BiliApp : Application(), ImageLoaderFactory {
         appScope.launch {
             runCatching { coil.Coil.imageLoader(this@BiliApp) }
         }
+appScope.launch {
+wbiSigner.prewarm()
+}
     }
 
     override fun newImageLoader(): ImageLoader {
