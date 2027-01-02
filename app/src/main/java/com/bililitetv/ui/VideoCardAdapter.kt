@@ -84,7 +84,8 @@ class VideoCardAdapter(
     }
 
     private val items = mutableListOf<VideoItem>()
-
+    private var thumbOutlineProvider: ViewOutlineProvider? = null
+    
     init {
         setHasStableIds(true)
     }
@@ -157,12 +158,15 @@ class VideoCardAdapter(
             parent,
             false
         )
-        val radiusPx = 14f * parent.resources.displayMetrics.density
-        binding.thumbContainer.outlineProvider = object : ViewOutlineProvider() {
+        val provider = thumbOutlineProvider ?: run {
+            val radiusPx = 14f * parent.resources.displayMetrics.density
+        object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
                 outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
             }
+        }.also { thumbOutlineProvider = it }
         }
+        binding.thumbContainer.outlineProvider = provider
         binding.thumbContainer.clipToOutline = true
         // Hardware-accelerated oval clipping eliminates CPU CircleCropTransformation bitmap copies
         binding.ivAvatar.outlineProvider = OVAL_OUTLINE_PROVIDER
