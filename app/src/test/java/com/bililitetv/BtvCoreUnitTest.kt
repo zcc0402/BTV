@@ -1365,4 +1365,12 @@ assertTrue(feed.peekPrefetchTargets(2).isEmpty())
         assertNull(com.bililitetv.util.SubtitleManager.resolveCueAt(cues, 6.0, maxDurationSec = 4.0))
         assertEquals("第三行", com.bililitetv.util.SubtitleManager.resolveCueAt(cues, 8.0, maxDurationSec = 4.0))
     }
+
+@Test
+fun commentLinkParserAndHtmlParser_fastPathPreservesPlainAndEntityOutput() {
+assertTrue(CommentLinkParser.parse("普通热评没有任何链接或时间点", null).isEmpty())
+val plain = "4K 60fps 实拍评测"
+assertEquals(plain, BiliHtmlParser.unescapeHtml(plain))
+assertEquals("A&B <C> 'D'", BiliHtmlParser.unescapeHtml("&#65;&amp;&#x42; &lt;C&gt; &#39;D&#39;"))
+}
 }
