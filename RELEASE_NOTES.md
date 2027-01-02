@@ -1,3 +1,7 @@
+## v5.130.0 (179)
+- **冷启动 WBI 密钥并行预热与零分配签名（BiliApp / WbiSigner）**：在 `BiliApp.onCreate()` 后台并行触发 `wbiSigner.prewarm()`，使首次冷启动的 `/x/web-interface/nav` 密钥拉取（或回访磁盘加载）与首页布局渲染并行重叠；`WbiSigner.md5Hex` 改为查表零 `String.format` 分配实现。
+- **搜索页热搜榜 0ms 缓存（SearchResultCache / SearchActivity）**：新增 10 分钟内存热搜词缓存，重复进入搜索页直接 0ms 渲染双列热搜榜，省去重复网络往返。
+
 ## v5.129.0 (178)
 - **播放器关联列表滚动优化（MiniRelatedAdapter）**：用零 `String.format` 分配的 `formatDurationFast` 替代正则格式化，并在 `submit()` 增加空列表快速路径，避免首次打开关联列表时构造临时键集合。
 - **首页/搜索卡片与图片 URL 零分配优化（VideoCardAdapter / ImageUrlOptimizer）**：`VideoCardAdapter` 复用单个圆角 `ViewOutlineProvider` 实例；`ImageUrlOptimizer.appendBiliResize` 移除每张封面与头像绑定时的 `lowercase()` 与多余 `trim()` 临时字符串分配。
