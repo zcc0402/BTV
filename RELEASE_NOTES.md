@@ -1,3 +1,7 @@
+## v5.135.0 (184)
+- **点播弹幕 Protobuf 零装箱解析（ProtobufDanmakuParser）**：改用单次复用的 `Cursor` 替代每个 varint 的 `Pair<Long, Int>` 装箱分配，并原地按时间排序，消除起播与 6 分钟长视频弹幕分段加载时的数万次临时对象分配。
+- **直播线路单次分区排序（BiliLiveApi）**：`rankLiveStreamUrls` 改为单次遍历直接分区 `officialHls` / `officialOther` / `pcdn`，`isLivePcdnUrl` 移除重复 `lowercase()` 字符串分配，加快直播起播与换台线路准备。
+
 ## v5.134.0 (183)
 - **评论链接解析零正则快速路径（CommentLinkParser）**：对无 `jumpUrl`、无链接/BV/cv/冒号的普通评论直接零分配返回空列表，并按需触发对应正则，加快详情页与播放器侧栏评论翻页解析速度。
 - **HTML 实体解码快速路径（BiliHtmlParser）**：`unescapeHtml()` 对不含 `&` 的普通标题与正文直接原串返回，且仅在含 `&#` 时执行数字/十六进制实体正则，减少搜索结果、动态与专栏解析分配。
