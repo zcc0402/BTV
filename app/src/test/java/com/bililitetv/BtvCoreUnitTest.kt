@@ -1323,4 +1323,15 @@ assertTrue(feed.peekPrefetchTargets(2).isEmpty())
         )
         com.bililitetv.util.SearchResultCache.clear()
     }
+
+    @Test
+    fun detailActivity_formatCompactStatAndStreamCacheCapacity() {
+        assertEquals(16, com.bililitetv.util.StreamPrefetchCache.MAX_ENTRIES)
+        assertEquals("0", com.bililitetv.ui.DetailActivity.formatCompactStat(-10L))
+        assertEquals("9999", com.bililitetv.ui.DetailActivity.formatCompactStat(9999L))
+        assertEquals("1.0万", com.bililitetv.ui.DetailActivity.formatCompactStat(10_000L))
+        assertEquals("12.9万", com.bililitetv.ui.DetailActivity.formatCompactStat(128_540L))
+        assertEquals("1.0亿", com.bililitetv.ui.DetailActivity.formatCompactStat(100_000_000L))
+        assertEquals("2.4亿", com.bililitetv.ui.DetailActivity.formatCompactStat(235_000_000L))
+    }
 }
