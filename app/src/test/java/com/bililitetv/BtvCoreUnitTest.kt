@@ -1594,4 +1594,12 @@ assertTrue(com.bililitetv.ui.MainActivity.shouldRefreshMetaCache(true, 5_000L, 4
             assertEquals("recovered", recovered)
         }
     }
+
+    @Test
+    fun biliLiveApi_roomMetaWaitTimeoutMs_capsWhenPlayableStreamReady() {
+        assertEquals(120L, com.bililitetv.network.BiliLiveApi.roomMetaWaitTimeoutMs(hasPlayableUrls = true, hasUid = true))
+        assertEquals(2_500L, com.bililitetv.network.BiliLiveApi.roomMetaWaitTimeoutMs(hasPlayableUrls = false, hasUid = true))
+        assertEquals(2_500L, com.bililitetv.network.BiliLiveApi.roomMetaWaitTimeoutMs(hasPlayableUrls = true, hasUid = false))
+        assertEquals(2_500L, com.bililitetv.network.BiliLiveApi.roomMetaWaitTimeoutMs(hasPlayableUrls = false, hasUid = false))
+    }
 }
