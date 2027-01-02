@@ -9,7 +9,7 @@ import com.bililitetv.model.PlayStreamInfo
  */
 object StreamPrefetchCache {
 
-    private const val MAX_ENTRIES = 8
+    internal const val MAX_ENTRIES = 16
     const val DEFAULT_TTL_MS = 240_000L
 
     data class ResolvedEntry(
@@ -25,7 +25,7 @@ object StreamPrefetchCache {
         val info: PlayStreamInfo
     )
 
-    private val cache = object : LinkedHashMap<String, Entry>(16, 0.75f, true) {
+    private val cache = object : LinkedHashMap<String, Entry>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean {
             return size > MAX_ENTRIES
         }
