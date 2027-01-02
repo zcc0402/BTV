@@ -1458,4 +1458,33 @@ maxCount = 3
 )
 assertEquals(listOf(4.0, 5.0, 6.0), capped.map { it.timeSec })
 }
+
+    @Test
+    fun danmakuFilter_mergeAndNormalize_behaveEquivalently() {
+        assertEquals(
+            "hahahaha66",
+            com.bililitetv.util.LiveAntiSpamFilter.normalizeForSpam("  HaHaHaha!!! 【6666】 ")
+        )
+        assertEquals(
+            "打卡",
+            com.bililitetv.util.LiveAntiSpamFilter.normalizeForSpam("打卡！！！")
+        )
+        val merged = com.bililitetv.util.DanmakuFilter.filterAndMerge(
+            items = listOf(
+                DanmakuItem(10.0, 1, 0xFFFFFFFF.toInt(), "666"),
+                DanmakuItem(1.0, 1, 0xFFFFFFFF.toInt(), "666"),
+                DanmakuItem(3.0, 1, 0xFFFFFFFF.toInt(), "666"),
+                DanmakuItem(4.0, 1, 0xFFFFFFFF.toInt(), " 666 ")
+            ),
+            localKeywords = emptyList(),
+            cloudKeywords = emptyList(),
+            blockColorful = false,
+            mergeRepeats = true
+        )
+        assertEquals(2, merged.size)
+        assertEquals(1.0, merged[0].timeSec, 0.0)
+        assertEquals("666 ×3", merged[0].text)
+        assertEquals(10.0, merged[1].timeSec, 0.0)
+        assertEquals("666", merged[1].text)
+    }
 }
