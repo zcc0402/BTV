@@ -60,6 +60,21 @@ import kotlinx.coroutines.launch
 class PlayerActivity : AppCompatActivity() {
 
     companion object {
+        internal fun formatMsFast(ms: Long): String {
+            val totalSec = (ms / 1000L).coerceAtLeast(0L)
+            val h = totalSec / 3600L
+            val m = (totalSec % 3600L) / 60L
+            val s = totalSec % 60L
+            val sb = StringBuilder(8)
+            if (h > 0L) {
+                sb.append(h).append(':')
+            }
+            if (m < 10L) sb.append('0')
+            sb.append(m).append(':')
+            if (s < 10L) sb.append('0')
+            sb.append(s)
+            return sb.toString()
+        }
         internal fun danmakuLookaheadSegment(posSec: Double, durationSec: Double): Int? {
             if (posSec < 0.0) return null
             val posInt = posSec.toInt()
@@ -2467,7 +2482,7 @@ class PlayerActivity : AppCompatActivity() {
         if (item.cid > 0L && com.bililitetv.util.StreamPrefetchCache.containsFresh(targetBvid, item.cid, qn)) return
         if (item.cid <= 0L && com.bililitetv.util.StreamPrefetchCache.containsFreshForBvid(targetBvid, qn)) return
         shelfFocusPrefetchJob = lifecycleScope.launch {
-            delay(450L)
+            delay(260L)
             if (isFinishing || isDestroyed || binding.layoutRelatedShelf.visibility != View.VISIBLE) return@launch
             runCatching {
                 val resolvedCid = if (item.cid > 0L) item.cid else biliApi.fetchVideoDetail(targetBvid).cid
@@ -2504,6 +2519,7 @@ class PlayerActivity : AppCompatActivity() {
         val qn = currentQn
         val key = "$nextBvid:$nextCid:$qn"
         if (nextCid > 0L && prefetchedStreams.containsKey(key)) return
+        if ((nextCid > 0L && com.bililitetv.util.StreamPrefetchCache.containsFresh(nextBvid, nextCid, qn)) || (nextCid <= 0L && com.bililitetv.util.StreamPrefetchCache.containsFreshForBvid(nextBvid, qn))) return
 
         prefetchNextJob?.cancel()
         prefetchNextJob = lifecycleScope.launch {
@@ -2514,6 +2530,7 @@ class PlayerActivity : AppCompatActivity() {
                 if (resolvedCid <= 0L || isFinishing || isDestroyed) return@runCatching
                 val resolvedKey = "$nextBvid:$resolvedCid:$qn"
                 if (prefetchedStreams.containsKey(resolvedKey)) return@runCatching
+                if (com.bililitetv.util.StreamPrefetchCache.containsFresh(nextBvid, resolvedCid, qn)) return@runCatching
                 val info = biliApi.fetchPlayStream(nextBvid, resolvedCid, qn, epId = nextEpId)
                 if (isFinishing || isDestroyed) return@runCatching
                 if (prefetchedStreams.size >= 4) {
@@ -2521,6 +2538,7 @@ class PlayerActivity : AppCompatActivity() {
                     if (oldest != null) prefetchedStreams.remove(oldest)
                 }
                 prefetchedStreams[resolvedKey] = System.currentTimeMillis() to info
+                com.bililitetv.util.StreamPrefetchCache.put(nextBvid, resolvedCid, qn, info)
                 BiliApp.httpClient.prewarmStreamConnections(info.videoUrls.firstOrNull(), info.audioUrls.firstOrNull())
             }.onFailure { err ->
                 if (err is kotlinx.coroutines.CancellationException) throw err
@@ -2563,11 +2581,7 @@ class PlayerActivity : AppCompatActivity() {
 
 
     internal fun formatMs(ms: Long): String {
-        val totalSec = (ms / 1000L).coerceAtLeast(0L)
-        val h = totalSec / 3600L
-        val m = (totalSec % 3600L) / 60L
-        val s = totalSec % 60L
-        return if (h > 0L) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+        return formatMsFast(ms)
     }
 
 
