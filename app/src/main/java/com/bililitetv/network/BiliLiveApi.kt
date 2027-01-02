@@ -37,15 +37,14 @@ class BiliLiveApi(private val core: BiliApiCore) {
             LiveAreaTab(parentAreaId = 13, name = "赛事")
         )
 
-        private val LIVE_PCDN_REGEX = Regex("""//xy\d+x\d+""")
+        private val LIVE_PCDN_REGEX = Regex("""//xy\d+x\d+""", RegexOption.IGNORE_CASE)
 
         fun isLivePcdnUrl(url: String): Boolean {
-            val low = url.lowercase()
-            return low.contains(".mcdn.bilivideo.cn") ||
-                low.contains(".szbdyd.com") ||
-                low.contains("mcdn.bilivideo") ||
-                low.contains("pcdn") ||
-                LIVE_PCDN_REGEX.containsMatchIn(low)
+            return url.contains(".mcdn.bilivideo.cn", ignoreCase = true) ||
+                url.contains(".szbdyd.com", ignoreCase = true) ||
+                url.contains("mcdn.bilivideo", ignoreCase = true) ||
+                url.contains("pcdn", ignoreCase = true) ||
+                LIVE_PCDN_REGEX.containsMatchIn(url)
         }
 
         /**
@@ -60,19 +59,34 @@ class BiliLiveApi(private val core: BiliApiCore) {
                 .toList()
             if (dedup.isEmpty()) return emptyList()
 
-            val official = dedup.filterNot(::isLivePcdnUrl)
-            val pcdn = dedup.filter(::isLivePcdnUrl)
-            val officialHls = official.filter { it.contains(".m3u8", ignoreCase = true) }
-            val officialOther = official.filterNot { it.contains(".m3u8", ignoreCase = true) }
+            val officialHls = ArrayList<String>(dedup.size)
+            val officialOther = ArrayList<String>(dedup.size)
+            val pcdn = ArrayList<String>()
+            for (url in dedup) {
+                if (isLivePcdnUrl(url)) {
+                    pcdn.add(url)
+                } else if (url.contains(".m3u8", ignoreCase = true)) {
+                    officialHls.add(url)
+                } else {
+                    officialOther.add(url)
+                }
+            }
 
-            val ranked = ArrayList<String>(dedup.size)
+            val limit = maxCount.coerceAtLeast(1)
+            val ranked = ArrayList<String>(minOf(dedup.size, limit))
             val maxOfficial = maxOf(officialHls.size, officialOther.size)
             for (i in 0 until maxOfficial) {
-                if (i < officialHls.size) ranked.add(officialHls[i])
-                if (i < officialOther.size) ranked.add(officialOther[i])
+                if (i < officialHls.size && ranked.size < limit) ranked.add(officialHls[i])
+                if (i < officialOther.size && ranked.size < limit) ranked.add(officialOther[i])
+                if (ranked.size >= limit) break
             }
-            ranked.addAll(pcdn)
-            return ranked.take(maxCount.coerceAtLeast(1))
+            if (ranked.size < limit) {
+                for (url in pcdn) {
+                    ranked.add(url)
+                    if (ranked.size >= limit) break
+                }
+            }
+            return ranked
         }
 
         fun pickLowerLiveQn(currentQn: Int, availableQns: List<Int>): Int? {
