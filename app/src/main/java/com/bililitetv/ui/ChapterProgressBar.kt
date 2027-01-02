@@ -21,6 +21,12 @@ class ChapterProgressBar @JvmOverloads constructor(
 
     data class SegmentSpan(val startFrac: Float, val endFrac: Float, val color: Int)
 
+    companion object {
+        private val COLOR_SPONSOR = Color.parseColor("#E6F59E0B")
+        private val COLOR_SELFPROMO = Color.parseColor("#CC67E8F9")
+        private val COLOR_SKIP_DEFAULT = Color.parseColor("#CC34D399")
+    }
+
     private val density = resources.displayMetrics.density
 
     var max: Int = 1000
@@ -49,6 +55,8 @@ class ChapterProgressBar @JvmOverloads constructor(
 
     private var chapterFractions: List<Float> = emptyList()
     private var skipSpans: List<SegmentSpan> = emptyList()
+    private var lastSkipSegmentsRef: List<SkipSegment>? = null
+    private var lastSkipDurationSec: Double = -1.0
     private var heatmapCurve: FloatArray = FloatArray(0)
     private val heatmapFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#22FFFFFF")
@@ -172,6 +180,9 @@ class ChapterProgressBar @JvmOverloads constructor(
     }
 
     fun setSkipSegments(segments: List<SkipSegment>, durationSec: Double) {
+        if (segments === lastSkipSegmentsRef && durationSec == lastSkipDurationSec) return
+        lastSkipSegmentsRef = segments
+        lastSkipDurationSec = durationSec
         if (segments.isEmpty() || durationSec <= 1.0) {
             if (skipSpans.isNotEmpty()) {
                 skipSpans = emptyList()
@@ -184,9 +195,9 @@ class ChapterProgressBar @JvmOverloads constructor(
             val e = (seg.endSec / durationSec).toFloat().coerceIn(0f, 1f)
             if (e <= s) null else {
                 val c = when (seg.category) {
-                    "sponsor" -> Color.parseColor("#E6F59E0B")
-                    "selfpromo" -> Color.parseColor("#CC67E8F9")
-                    else -> Color.parseColor("#CC34D399")
+                   "sponsor" -> COLOR_SPONSOR
+                    "selfpromo" -> COLOR_SELFPROMO
+                    else -> COLOR_SKIP_DEFAULT
                 }
                 SegmentSpan(s, e, c)
             }
