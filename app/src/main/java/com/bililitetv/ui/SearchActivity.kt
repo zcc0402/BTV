@@ -323,14 +323,23 @@ class SearchActivity : AppCompatActivity() {
             }
         }
 
-        lifecycleScope.launch {
-            hotWords = runCatching { biliApi.fetchHotSearchWords() }.getOrElse { err ->
-                if (err is kotlinx.coroutines.CancellationException) throw err
-                emptyList()
-            }
-            if (isFinishing || isDestroyed) return@launch
-            refreshDiscoveryPane()
+       val cachedHot = com.bililitetv.util.SearchResultCache.getHotWords()
+if (!cachedHot.isNullOrEmpty()) {
+    hotWords = cachedHot
+    refreshDiscoveryPane()
+} else {
+    lifecycleScope.launch {
+        hotWords = runCatching { biliApi.fetchHotSearchWords() }.getOrElse { err ->
+            if (err is kotlinx.coroutines.CancellationException) throw err
+            emptyList()
         }
+        if (hotWords.isNotEmpty()) {
+            com.bililitetv.util.SearchResultCache.putHotWords(hotWords)
+        }
+        if (isFinishing || isDestroyed) return@launch
+        refreshDiscoveryPane()
+    }
+}
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
