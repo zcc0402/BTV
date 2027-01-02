@@ -1049,17 +1049,19 @@ if (!cachedHot.isNullOrEmpty()) {
         private val onKeyClick: (String) -> Unit
     ) : RecyclerView.Adapter<KeypadAdapter.VH>() {
 
-        class VH(val tv: TextView) : RecyclerView.ViewHolder(tv)
+        class VH(val tv: TextView) : RecyclerView.ViewHolder(tv) {
+            var boundKey: String = ""
+        }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
             val v = LayoutInflater.from(parent.context).inflate(R.layout.item_search_key, parent, false) as TextView
-            return VH(v)
+            return VH(v).also { holder -> holder.tv.setOnClickListener { if (holder.boundKey.isNotEmpty()) onKeyClick(holder.boundKey) } }
         }
 
         override fun onBindViewHolder(holder: VH, position: Int) {
             val k = keys[position]
+            holder.boundKey = k
             holder.tv.text = k
-            holder.tv.setOnClickListener { onKeyClick(k) }
         }
 
         override fun getItemCount(): Int = keys.size
@@ -1070,8 +1072,11 @@ if (!cachedHot.isNullOrEmpty()) {
     ) : RecyclerView.Adapter<HotWordAdapter.VH>() {
 
         private val items = mutableListOf<String>()
+        private val topRankColor = Color.parseColor("#22D3EE")
+        private val normalRankColor = Color.parseColor("#8E96A4")
 
         fun submit(list: List<String>) {
+            if (items == list) return
             items.clear()
             items.addAll(list)
             notifyDataSetChanged()
@@ -1080,22 +1085,23 @@ if (!cachedHot.isNullOrEmpty()) {
         class VH(view: View) : RecyclerView.ViewHolder(view) {
             val tvRank: TextView = view.findViewById(R.id.tvHotRank)
             val tvWord: TextView = view.findViewById(R.id.tvHotWord)
+            var boundWord: String = ""
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
             val v = LayoutInflater.from(parent.context).inflate(R.layout.item_hot_word, parent, false)
-            return VH(v)
+            return VH(v).also { holder -> holder.itemView.setOnClickListener { if (holder.boundWord.isNotEmpty()) onClick(holder.boundWord) } }
         }
 
         override fun onBindViewHolder(holder: VH, position: Int) {
             val word = items[position]
+            holder.boundWord = word
             val rank = position + 1
             holder.tvRank.text = rank.toString()
             holder.tvRank.setTextColor(
-                if (rank <= 3) Color.parseColor("#22D3EE") else Color.parseColor("#8E96A4")
+                if (rank <= 3) topRankColor else normalRankColor
             )
             holder.tvWord.text = word
-            holder.itemView.setOnClickListener { onClick(word) }
         }
 
         override fun getItemCount(): Int = items.size
