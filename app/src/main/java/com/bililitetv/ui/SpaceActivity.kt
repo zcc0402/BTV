@@ -21,6 +21,10 @@ import com.bililitetv.model.VideoItem
 import com.bililitetv.network.BiliApi
 import com.bililitetv.util.ImageUrlOptimizer
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 
 class SpaceActivity : AppCompatActivity() {
 
@@ -37,10 +41,20 @@ class SpaceActivity : AppCompatActivity() {
             if (count <= 0) return -1
             return (currentIdx + delta).coerceIn(0, count - 1)
         }
+
+        internal fun spacePrefetchTargetKeys(currentKey: String): List<String> = when (currentKey) {
+            "VIDEOS_0" -> listOf("DYNAMICS", "VIDEOS_1")
+            "VIDEOS_1" -> listOf("DYNAMICS", "VIDEOS_2")
+            "VIDEOS_2" -> listOf("DYNAMICS", "VIDEOS_0")
+            "DYNAMICS" -> listOf("ARTICLES", "VIDEOS_0")
+            "ARTICLES" -> listOf("DYNAMICS", "VIDEOS_0")
+            else -> listOf("DYNAMICS", "VIDEOS_0")
+        }
     }
 
     private val prefetchedSpaceCovers = LinkedHashSet<String>()
     private var focusStreamPrefetchJob: kotlinx.coroutines.Job? = null
+    private var spaceTabPrefetchJob: kotlinx.coroutines.Job? = null
 
     private fun prefetchSpaceCoversAhead(focusedPos: Int) {
         if (isFinishing || isDestroyed || focusedPos < 0) return
@@ -355,6 +369,53 @@ class SpaceActivity : AppCompatActivity() {
         )
     }
 
+    private fun scheduleSpaceTabPrefetch(currentKey: String) {
+        spaceTabPrefetchJob?.cancel()
+        val targets = spacePrefetchTargetKeys(currentKey).filter { it != currentKey && !tabCache.containsKey(it) }
+        if (targets.isEmpty()) return
+        spaceTabPrefetchJob = lifecycleScope.launch {
+            delay(350L)
+            if (isFinishing || isDestroyed) return@launch
+            coroutineScope {
+                targets.map { targetKey ->
+                    async {
+                        if (isFinishing || isDestroyed || tabCache.containsKey(targetKey)) return@async
+                        runCatching {
+                            val entry = when (targetKey) {
+                                "VIDEOS_0" -> {
+                                    val items = biliApi.fetchUpSpaceVideos(mid, 1, sortOptions[0].first)
+                                    SpaceTabCache(items, page = 1, dynamicOffset = "", hasMore = items.isNotEmpty())
+                                }
+                                "VIDEOS_1" -> {
+                                    val items = biliApi.fetchUpSpaceVideos(mid, 1, sortOptions[1].first)
+                                    SpaceTabCache(items, page = 1, dynamicOffset = "", hasMore = items.isNotEmpty())
+                                }
+                                "VIDEOS_2" -> {
+                                    val items = biliApi.fetchUpSpaceVideos(mid, 1, sortOptions[2].first)
+                                    SpaceTabCache(items, page = 1, dynamicOffset = "", hasMore = items.isNotEmpty())
+                                }
+                                "DYNAMICS" -> {
+                                    val res = biliApi.fetchUpSpaceDynamics(mid, "")
+                                    SpaceTabCache(res.items, page = 1, dynamicOffset = res.nextOffset, hasMore = res.nextOffset.isNotBlank())
+                                }
+                                "ARTICLES" -> {
+                                    val items = biliApi.fetchUpSpaceArticles(mid, 1)
+                                    SpaceTabCache(items, page = 1, dynamicOffset = "", hasMore = items.isNotEmpty())
+                                }
+                                else -> null
+                            }
+                            if (entry != null && !isFinishing && !isDestroyed && !tabCache.containsKey(targetKey)) {
+                                tabCache[targetKey] = entry
+                            }
+                        }.onFailure { err ->
+                            if (err is kotlinx.coroutines.CancellationException) throw err
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+    }
+
     private fun visibleHeaderButtons(): List<View> =
         listOf(binding.btnUpLive, binding.btnSpaceHome, binding.btnSortSpace, binding.btnFollowUp)
             .filter { it.visibility == View.VISIBLE }
@@ -642,6 +703,7 @@ class SpaceActivity : AppCompatActivity() {
                     adapter.appendItems(list)
                 }
                 saveCurrentCache()
+                if (reset) scheduleSpaceTabPrefetch(cacheKeySnapshot)
             }.onFailure { err ->
                 if (err is kotlinx.coroutines.CancellationException) throw err
                 if (isFinishing || isDestroyed || mySeq != spaceLoadSeq || tabSnapshot != currentTab || cacheKeySnapshot != currentCacheKey()) {
