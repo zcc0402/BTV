@@ -1,3 +1,7 @@
+## v5.139.0 (188)
+- 下一集/自动连播流预取共享 `StreamPrefetchCache`：`PlayerActivity.scheduleNextStreamPrefetch` 预取前先查全局缓存去重，解析后同步写入 `StreamPrefetchCache`，消除 `cid==0` 自动连播时的二次详情请求并共享 CDN 预热；下拉推荐货架焦点流预取防抖由 `450ms` 缩短至 `260ms`。
+- 播控时间格式化零 `Formatter` 分配：`PlayerActivity.formatMsFast` 改用 `StringBuilder` 整数拼接并补充边界单测。
+
 ## v5.138.0 (187)
 - 直播起播首帧优先与换台提速（`LivePlayerActivity` 改为先拉流再延迟 `450ms` 连接弹幕 WebSocket，避免首帧带宽竞争与快速连按换台时的无效弹幕握手；相邻直播间预取延迟从 `1200ms` 缩短至 `1000ms`）
 - 详情页与 UP 主个人空间焦点流预取统一提速（`DetailActivity` 相关视频与 `SpaceActivity` 投稿卡片防抖由 `450ms` 缩短至 `260ms`，分 P/合集选集由 `300ms` 缩短至 `200ms`）
