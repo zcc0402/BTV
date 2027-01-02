@@ -58,8 +58,7 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
         private val PCDN_XY_REGEX = Regex("""//xy\d+x\d+""")
         private val PCDN_IPV4_PORT_REGEX = Regex("""//\d{1,3}(?:\.\d{1,3}){3}:\d+""")
 
-        internal fun isPcdnUrl(url: String): Boolean {
-            val low = url.lowercase()
+        private fun isPcdnUrlLower(low: String): Boolean {
             return low.contains(".mcdn.bilivideo.cn") ||
                 low.contains(".szbdyd.com") ||
                 low.contains("mcdn.bilivideo") ||
@@ -69,8 +68,9 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                 PCDN_IPV4_PORT_REGEX.containsMatchIn(low)
         }
 
-        private fun isOfficialDomesticMirror(url: String): Boolean {
-            val low = url.lowercase()
+        internal fun isPcdnUrl(url: String): Boolean = isPcdnUrlLower(url.lowercase())
+
+        private fun isOfficialDomesticMirrorLower(low: String): Boolean {
             return low.contains("upos-sz-mirror") && !low.contains("mirrorakam")
         }
 
@@ -80,9 +80,10 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
             val tier1Official = mutableListOf<String>()
             val tier2Pcdn = mutableListOf<String>()
             for (u in urls) {
+                val low = u.lowercase()
                 when {
-                    isPcdnUrl(u) -> tier2Pcdn.add(u)
-                    isOfficialDomesticMirror(u) -> tier0Mirror.add(u)
+                    isPcdnUrlLower(low) -> tier2Pcdn.add(u)
+                    isOfficialDomesticMirrorLower(low) -> tier0Mirror.add(u)
                     else -> tier1Official.add(u)
                 }
             }
@@ -434,7 +435,11 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                             val aacLabel = if (bwKbps > 0L) "标准立体声 AAC (${bwKbps}k)" else "标准立体声 AAC"
                             audioTracks.add(com.bililitetv.model.AudioTrackOption(aacLabel, aacFallbackUrls))
                         }
-                        val audioUrls = collectStreamUrls(chosenAudio)
+                        val audioUrls = when {
+                            chosenAudio != null && chosenAudio === dolbyAudio -> dolbyUrls
+                            chosenAudio != null && chosenAudio === flacAudio -> flacUrls
+                            else -> aacFallbackUrls
+                        }
                         val activeAudioIndex = audioTracks.indexOfFirst { it.urls == audioUrls }.coerceAtLeast(0)
                         val fallbackAudioUrls = if (chosenAudio !== bestAac && aacFallbackUrls.isNotEmpty()) {
                             aacFallbackUrls
@@ -484,7 +489,7 @@ class BiliVideoApi(private val core: BiliApiCore, private val social: BiliSocial
                     }
                 }
                 if (durlList.isNotEmpty()) {
-                    val orderedDurl = durlList.filterNot { isPcdnUrl(it) } + durlList.filter { isPcdnUrl(it) }
+                    val orderedDurl = rankVodStreamUrls(durlList)
                     val q = data.optInt("quality", targetQn)
                     return@withContext PlayStreamInfo(
                         videoUrls = orderedDurl,
