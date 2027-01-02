@@ -9,7 +9,7 @@ import com.bililitetv.model.LiveStreamInfo
  */
 object LiveStreamPrefetchCache {
     const val DEFAULT_TTL_MS = 90_000L
-    private const val MAX_ENTRIES = 8
+    internal const val MAX_ENTRIES = 16
 
     @Volatile
     var onLiveStreamCached: ((LiveStreamInfo) -> Unit)? = null
@@ -20,7 +20,7 @@ object LiveStreamPrefetchCache {
     )
 
     private val lock = Any()
-    private val map = LinkedHashMap<String, Entry>(16, 0.75f, true)
+    private val map = LinkedHashMap<String, Entry>(32, 0.75f, true)
 
     private fun keyOf(roomId: Long, qn: Int): String = "$roomId:$qn"
 
