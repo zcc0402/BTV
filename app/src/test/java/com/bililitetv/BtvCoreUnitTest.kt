@@ -1299,4 +1299,13 @@ assertTrue(feed.peekPrefetchTargets(2).isEmpty())
         assertFalse(DanmakuFilter.shouldAllowLive(cloudHit, listOf("剧透"), listOf("spam"), blockColorful = false))
         assertFalse(DanmakuFilter.shouldAllowLive(localHit, listOf("剧透"), listOf("spam"), blockColorful = false))
     }
+
+    @Test
+    fun miniRelatedAdapter_formatDurationFastFormatsMinutesAndHours() {
+        assertEquals("", com.bililitetv.ui.MiniRelatedAdapter.formatDurationFast(0))
+        assertEquals("", com.bililitetv.ui.MiniRelatedAdapter.formatDurationFast(-5))
+        assertEquals("00:09", com.bililitetv.ui.MiniRelatedAdapter.formatDurationFast(9))
+        assertEquals("05:42", com.bililitetv.ui.MiniRelatedAdapter.formatDurationFast(342))
+        assertEquals("1:02:05", com.bililitetv.ui.MiniRelatedAdapter.formatDurationFast(3725))
+    }
 }
