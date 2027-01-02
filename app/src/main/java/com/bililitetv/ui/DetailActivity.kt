@@ -257,7 +257,7 @@ class DetailActivity : AppCompatActivity() {
         if (item.cid > 0L && com.bililitetv.util.StreamPrefetchCache.containsFresh(item.bvid, item.cid, qn)) return
         if (item.cid <= 0L && com.bililitetv.util.StreamPrefetchCache.containsFreshForBvid(item.bvid, qn)) return
         relatedFocusPrefetchJob = lifecycleScope.launch {
-            delay(450L)
+            delay(260L)
             if (isFinishing || isDestroyed) return@launch
             runCatching {
                 val cid = if (item.cid > 0L) item.cid else biliApi.fetchVideoDetail(item.bvid).cid
@@ -510,7 +510,7 @@ class DetailActivity : AppCompatActivity() {
         if (initialCid > 0L && com.bililitetv.util.StreamPrefetchCache.containsFresh(targetBvid, initialCid, qn)) return
         if (initialCid <= 0L && com.bililitetv.util.StreamPrefetchCache.containsFreshForBvid(targetBvid, qn)) return
         partFocusPrefetchJob = lifecycleScope.launch {
-            delay(300L)
+            delay(200L)
             if (isFinishing || isDestroyed) return@launch
             runCatching {
                 val resolvedCid = if (initialCid > 0L) initialCid else biliApi.fetchVideoDetail(targetBvid).cid
