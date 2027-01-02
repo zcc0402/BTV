@@ -264,8 +264,8 @@ class LivePlayerActivity : AppCompatActivity() {
                     .getOrDefault(emptyList())
             }
         }
-        startLiveDanmaku(authStorage.dedeUserId.toLongOrNull() ?: 0L)
         loadLiveStream(currentLiveQn)
+        startLiveDanmaku(authStorage.dedeUserId.toLongOrNull() ?: 0L)
         scheduleHideHud()
     }
 
@@ -320,6 +320,7 @@ class LivePlayerActivity : AppCompatActivity() {
             }
         }
         liveDanmuConnectJob = lifecycleScope.launch {
+            delay(450L)
             val info = runCatching { biliApi.fetchLiveDanmuInfo(targetRoomId) }
                 .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                 .getOrNull() ?: return@launch
@@ -369,7 +370,7 @@ class LivePlayerActivity : AppCompatActivity() {
 
         livePrefetchJob?.cancel()
         livePrefetchJob = lifecycleScope.launch {
-            delay(1_200L)
+            delay(1_000L)
             for (targetRoomId in targetRoomIds) {
                 if (isFinishing || isDestroyed) return@launch
                 if (com.bililitetv.util.LiveStreamPrefetchCache.containsFresh(targetRoomId, qn)) continue
@@ -1170,8 +1171,8 @@ class LivePlayerActivity : AppCompatActivity() {
         binding.tvLiveMeta.text = "切换直播间 (${roomQueueIndex + 1}/${roomQueueIds.size})…"
         binding.layoutLiveHud.visibility = View.VISIBLE
         scheduleHideHud()
-        startLiveDanmaku(authStorage.dedeUserId.toLongOrNull() ?: 0L)
         loadLiveStream(currentLiveQn)
+        startLiveDanmaku(authStorage.dedeUserId.toLongOrNull() ?: 0L)
     }
 
     private fun switchNextLiveLine() {
