@@ -1602,4 +1602,15 @@ assertTrue(com.bililitetv.ui.MainActivity.shouldRefreshMetaCache(true, 5_000L, 4
         assertEquals(2_500L, com.bililitetv.network.BiliLiveApi.roomMetaWaitTimeoutMs(hasPlayableUrls = true, hasUid = false))
         assertEquals(2_500L, com.bililitetv.network.BiliLiveApi.roomMetaWaitTimeoutMs(hasPlayableUrls = false, hasUid = false))
     }
+
+    @Test
+    fun searchActivity_neighborSearchTypes_wrapsAndDeduplicates() {
+        val types = listOf("video", "article", "media_ft", "media_bangumi", "bili_user", "live_room")
+        assertEquals(listOf("article", "live_room"), com.bililitetv.ui.SearchActivity.neighborSearchTypes("video", types))
+        assertEquals(listOf("media_ft", "video"), com.bililitetv.ui.SearchActivity.neighborSearchTypes("article", types))
+        assertEquals(listOf("video", "bili_user"), com.bililitetv.ui.SearchActivity.neighborSearchTypes("live_room", types))
+        assertEquals(listOf("video"), com.bililitetv.ui.SearchActivity.neighborSearchTypes("article", listOf("video", "article")))
+        assertEquals(emptyList<String>(), com.bililitetv.ui.SearchActivity.neighborSearchTypes("video", listOf("video")))
+        assertEquals(emptyList<String>(), com.bililitetv.ui.SearchActivity.neighborSearchTypes("video", types, maxCount = 0))
+    }
 }
