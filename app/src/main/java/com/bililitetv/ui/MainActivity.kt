@@ -271,7 +271,7 @@ class MainActivity : AppCompatActivity() {
             val liveQn = 10000
             if (com.bililitetv.util.LiveStreamPrefetchCache.containsFresh(targetRoomId, liveQn)) return
             focusStreamPrefetchJob = lifecycleScope.launch {
-                kotlinx.coroutines.delay(450L)
+                kotlinx.coroutines.delay(260L)
                 if (isFinishing || isDestroyed) return@launch
                 if (com.bililitetv.util.LiveStreamPrefetchCache.containsFresh(targetRoomId, liveQn)) return@launch
                 runCatching {
@@ -292,7 +292,7 @@ class MainActivity : AppCompatActivity() {
         if (item.cid > 0L && com.bililitetv.util.StreamPrefetchCache.containsFresh(item.bvid, item.cid, qn)) return
         if (item.cid <= 0L && com.bililitetv.util.StreamPrefetchCache.containsFreshForBvid(item.bvid, qn)) return
         focusStreamPrefetchJob = lifecycleScope.launch {
-            kotlinx.coroutines.delay(450L)
+            kotlinx.coroutines.delay(260L)
             if (isFinishing || isDestroyed) return@launch
             runCatching {
                 val resolvedCid = if (item.cid > 0L) item.cid else biliApi.fetchVideoDetail(item.bvid).cid
