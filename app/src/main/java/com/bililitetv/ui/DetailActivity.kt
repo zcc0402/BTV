@@ -58,6 +58,17 @@ class DetailActivity : AppCompatActivity() {
             return if (intentProgressSec > 3) intentProgressSec else 0
         }
 
+        internal fun shouldStartDetailStreamPrefetch(
+            requestKey: String,
+            inFlightKey: String,
+            isInFlightActive: Boolean,
+            isCachedFresh: Boolean
+        ): Boolean {
+            if (requestKey.isBlank() || isCachedFresh) return false
+            if (isInFlightActive && requestKey == inFlightKey) return false
+            return true
+        }
+
         internal fun formatCompactStat(count: Long): String {
             val safe = count.coerceAtLeast(0L)
             return when {
@@ -489,6 +500,7 @@ class DetailActivity : AppCompatActivity() {
     }
 
     private var detailStreamPrefetchJob: kotlinx.coroutines.Job? = null
+    private var inFlightDetailStreamKey: String = ""
     private var partFocusPrefetchJob: kotlinx.coroutines.Job? = null
 
     private fun schedulePartFocusStreamPrefetch(idx: Int) {
@@ -530,17 +542,23 @@ class DetailActivity : AppCompatActivity() {
     private fun prefetchDetailStream(targetBvid: String, targetCid: Long) {
         if (!targetBvid.startsWith("BV", ignoreCase = true) || targetCid <= 0L) return
         val qn = BiliApp.authStorage.preferredQn
-        if (com.bililitetv.util.StreamPrefetchCache.containsFresh(targetBvid, targetCid, qn)) return
+        val key = "$targetBvid:$targetCid:$qn"
+        if (!shouldStartDetailStreamPrefetch(key, inFlightDetailStreamKey, detailStreamPrefetchJob?.isActive == true, com.bililitetv.util.StreamPrefetchCache.containsFresh(targetBvid, targetCid, qn))) return
         detailStreamPrefetchJob?.cancel()
+        inFlightDetailStreamKey = key
         detailStreamPrefetchJob = lifecycleScope.launch {
-            runCatching {
-                val info = biliApi.fetchPlayStream(targetBvid, targetCid, qn)
-                if (!isFinishing && !isDestroyed) {
-                    com.bililitetv.util.StreamPrefetchCache.put(targetBvid, targetCid, qn, info)
-                    BiliApp.httpClient.prewarmStreamConnections(info.videoUrls.firstOrNull(), info.audioUrls.firstOrNull())
+            try {
+                runCatching {
+                    val info = biliApi.fetchPlayStream(targetBvid, targetCid, qn)
+                    if (!isFinishing && !isDestroyed) {
+                        com.bililitetv.util.StreamPrefetchCache.put(targetBvid, targetCid, qn, info)
+                        BiliApp.httpClient.prewarmStreamConnections(info.videoUrls.firstOrNull(), info.audioUrls.firstOrNull())
+                    }
+                }.onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
                 }
-            }.onFailure { err ->
-                if (err is kotlinx.coroutines.CancellationException) throw err
+            } finally {
+                if (inFlightDetailStreamKey == key) inFlightDetailStreamKey = ""
             }
         }
     }
