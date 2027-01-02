@@ -16,9 +16,6 @@ import coil.request.CachePolicy
 import com.bililitetv.databinding.ItemVideoCardBinding
 import com.bililitetv.model.VideoItem
 import com.bililitetv.util.ImageUrlOptimizer
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 class VideoCardAdapter(
     private val onClick: (VideoItem) -> Unit,
@@ -39,8 +36,8 @@ class VideoCardAdapter(
                 outline.setOval(0, 0, view.width, view.height)
             }
         }
-        private val DATE_FMT = object : ThreadLocal<SimpleDateFormat>() {
-            override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+        private val REUSABLE_CAL = object : ThreadLocal<java.util.Calendar>() {
+            override fun initialValue(): java.util.Calendar = java.util.Calendar.getInstance()
         }
         private val FALLBACK_AVATAR_COLORS = intArrayOf(
             Color.parseColor("#3A6EA5"),
@@ -81,10 +78,50 @@ class VideoCardAdapter(
             views > 0L -> "▶ $views"
             else -> ""
         }
+
+        internal fun shouldTriggerNearEnd(
+            position: Int,
+            totalCount: Int,
+            lastNotifiedCount: Int,
+            threshold: Int = 6
+        ): Boolean = totalCount > 0 && position >= totalCount - threshold && totalCount != lastNotifiedCount
+
+        internal fun formatAuthorWithDate(
+            authorName: String,
+            pubDateSec: Long,
+            timeZone: java.util.TimeZone? = null
+        ): String {
+            if (pubDateSec <= 0L) return authorName
+            val cal = if (timeZone != null) {
+                java.util.Calendar.getInstance(timeZone)
+            } else {
+                REUSABLE_CAL.get() ?: java.util.Calendar.getInstance()
+            }
+            cal.timeInMillis = pubDateSec * 1000L
+            val y = cal.get(java.util.Calendar.YEAR)
+            val m = cal.get(java.util.Calendar.MONTH) + 1
+            val d = cal.get(java.util.Calendar.DAY_OF_MONTH)
+            val sb = StringBuilder(authorName.length + 13)
+            sb.append(authorName).append(" · ").append(y).append('-')
+            if (m < 10) sb.append('0')
+            sb.append(m).append('-')
+            if (d < 10) sb.append('0')
+            sb.append(d)
+            return sb.toString()
+        }
+
+        internal fun firstAvatarLetter(authorName: String): String {
+            for (i in 0 until authorName.length) {
+                val ch = authorName[i]
+                if (!ch.isWhitespace()) return ch.toString()
+            }
+            return "B"
+        }
     }
 
     private val items = mutableListOf<VideoItem>()
     private var thumbOutlineProvider: ViewOutlineProvider? = null
+    private var lastNearEndNotifiedSize: Int = -1
     
     init {
         setHasStableIds(true)
@@ -103,6 +140,7 @@ class VideoCardAdapter(
         if (items.isEmpty() || newItems.isEmpty()) {
             items.clear()
             items.addAll(newItems)
+            lastNearEndNotifiedSize = -1
             notifyDataSetChanged()
             return
         }
@@ -111,6 +149,7 @@ class VideoCardAdapter(
         if (overlap == 0) {
             items.clear()
             items.addAll(newItems)
+            lastNearEndNotifiedSize = -1
             notifyDataSetChanged()
             return
         }
@@ -125,6 +164,7 @@ class VideoCardAdapter(
         })
         items.clear()
         items.addAll(newItems)
+        lastNearEndNotifiedSize = -1
         diff.dispatchUpdatesTo(this)
     }
 
@@ -135,6 +175,7 @@ class VideoCardAdapter(
         if (filtered.isEmpty()) return
         val start = items.size
         items.addAll(filtered)
+        lastNearEndNotifiedSize = -1
         notifyItemRangeInserted(start, filtered.size)
     }
 
@@ -142,6 +183,7 @@ class VideoCardAdapter(
         val idx = items.indexOfFirst { it.bvid == bvid }
         if (idx >= 0) {
             items.removeAt(idx)
+            lastNearEndNotifiedSize = -1
             notifyItemRemoved(idx)
         }
     }
@@ -188,7 +230,8 @@ class VideoCardAdapter(
 
     override fun onBindViewHolder(holder: VideoViewHolder, position: Int) {
         holder.bind(items[position])
-        if (position >= items.size - 6) {
+        if (shouldTriggerNearEnd(position, items.size, lastNearEndNotifiedSize)) {
+            lastNearEndNotifiedSize = items.size
             onNearEnd()
         }
     }
@@ -228,8 +271,15 @@ class VideoCardAdapter(
         private var boundCoverUrl = ""
         private var boundAvatarUrl = ""
         private var boundItem: VideoItem? = null
+        private var boundFallbackColor: Int = 0
+        private val fallbackCircleDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            val strokePx = (1.2f * binding.root.resources.displayMetrics.density).toInt().coerceAtLeast(1)
+            setStroke(strokePx, Color.parseColor("#55FFFFFF"))
+        }
 
         init {
+            binding.tvAvatarLetter.background = fallbackCircleDrawable
             binding.root.setOnClickListener {
                 boundItem?.let(onClick)
             }
@@ -294,6 +344,7 @@ class VideoCardAdapter(
         private var frameCycleRunnable: Runnable? = null
 
         fun stopHoverPreview(restoreCoverUrl: String?) {
+            if (!previewActive && hoverStartRunnable == null && frameCycleRunnable == null) return
             hoverStartRunnable?.let { binding.root.removeCallbacks(it) }
             frameCycleRunnable?.let { binding.root.removeCallbacks(it) }
             hoverStartRunnable = null
@@ -347,12 +398,6 @@ class VideoCardAdapter(
             binding.root.postDelayed(startTask, 1500L)
         }
 
-        private val fallbackCircleDrawable = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            val strokePx = (1.2f * binding.root.resources.displayMetrics.density).toInt().coerceAtLeast(1)
-            setStroke(strokePx, Color.parseColor("#55FFFFFF"))
-        }
-
         fun bind(item: VideoItem) {
             boundItem = item
             previewBoundBvid = item.bvid
@@ -368,14 +413,14 @@ class VideoCardAdapter(
             applyTypographyIfNeeded(largeFont)
             binding.tvTitle.text = item.title
             val authorName = item.author.ifBlank { "哔哩哔哩" }
-            val dateText = if (item.pubDateSec > 0L) {
-                " · " + (DATE_FMT.get()?.format(Date(item.pubDateSec * 1000L)) ?: "")
-            } else ""
-            binding.tvAuthor.text = "$authorName$dateText"
-            binding.tvAvatarLetter.text = authorName.trim().firstOrNull()?.toString() ?: "B"
+            binding.tvAuthor.text = formatAuthorWithDate(authorName, item.pubDateSec)
+            binding.tvAvatarLetter.text = firstAvatarLetter(authorName)
             val colorIdx = (authorName.hashCode() and 0x7fffffff) % FALLBACK_AVATAR_COLORS.size
-            fallbackCircleDrawable.setColor(FALLBACK_AVATAR_COLORS[colorIdx])
-            binding.tvAvatarLetter.background = fallbackCircleDrawable
+            val nextColor = FALLBACK_AVATAR_COLORS[colorIdx]
+            if (boundFallbackColor != nextColor) {
+                boundFallbackColor = nextColor
+                fallbackCircleDrawable.setColor(nextColor)
+            }
             binding.tvAvatarLetter.visibility = View.VISIBLE
 
             val targetAvatar = if (item.avatarUrl.isNotBlank()) ImageUrlOptimizer.forAvatar(item.avatarUrl) else ""
