@@ -1350,4 +1350,19 @@ assertTrue(feed.peekPrefetchTargets(2).isEmpty())
         assertEquals(listOf(ipv4), com.bililitetv.network.IpPreferenceDns.applyIpPreference(mixed, 2))
         assertEquals(listOf(ipv6), com.bililitetv.network.IpPreferenceDns.applyIpPreference(listOf(ipv6), 2))
     }
+
+    @Test
+    fun subtitleManager_resolveCueAtHandlesNoneSingleAndOverlapping() {
+        assertEquals(8, com.bililitetv.util.SubtitleManager.MAX_CACHED_TRACKS)
+        val cues = listOf(
+            com.bililitetv.model.SubtitleCue(1.0, 4.0, "第一行"),
+            com.bililitetv.model.SubtitleCue(2.5, 5.0, "第二行"),
+            com.bililitetv.model.SubtitleCue(7.0, 9.0, "第三行")
+        )
+        assertNull(com.bililitetv.util.SubtitleManager.resolveCueAt(cues, 0.5, maxDurationSec = 4.0))
+        assertEquals("第一行", com.bililitetv.util.SubtitleManager.resolveCueAt(cues, 1.5, maxDurationSec = 4.0))
+        assertEquals("第一行\n第二行", com.bililitetv.util.SubtitleManager.resolveCueAt(cues, 3.0, maxDurationSec = 4.0))
+        assertNull(com.bililitetv.util.SubtitleManager.resolveCueAt(cues, 6.0, maxDurationSec = 4.0))
+        assertEquals("第三行", com.bililitetv.util.SubtitleManager.resolveCueAt(cues, 8.0, maxDurationSec = 4.0))
+    }
 }
