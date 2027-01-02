@@ -42,6 +42,7 @@ object BiliHtmlParser {
     private val HEX_ENTITY_REGEX = Regex("&#x([0-9a-fA-F]+);")
 
     fun unescapeHtml(raw: String): String {
+        if (raw.indexOf('&') < 0) return raw
         var s = raw
             .replace("&nbsp;", " ")
             .replace("&lt;", "<")
@@ -49,14 +50,18 @@ object BiliHtmlParser {
             .replace("&quot;", "\"")
             .replace("&#39;", "'")
             .replace("&apos;", "'")
+        if (s.contains("&#")) {    
         s = DEC_ENTITY_REGEX.replace(s) { m ->
             val cp = m.groupValues[1].toIntOrNull()
             if (cp != null && cp > 0 && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else m.value
         }
+            if (s.contains("&#x", ignoreCase = true)) {
         s = HEX_ENTITY_REGEX.replace(s) { m ->
             val cp = m.groupValues[1].toIntOrNull(16)
             if (cp != null && cp > 0 && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else m.value
         }
+            }
+        }    
         return s.replace("&amp;", "&")
     }
 }
