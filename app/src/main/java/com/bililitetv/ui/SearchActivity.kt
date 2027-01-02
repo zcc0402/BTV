@@ -520,7 +520,7 @@ if (!cachedHot.isNullOrEmpty()) {
             val liveQn = 10000
             if (com.bililitetv.util.LiveStreamPrefetchCache.containsFresh(targetRoomId, liveQn)) return
             focusStreamPrefetchJob = lifecycleScope.launch {
-                delay(450L)
+                delay(260L)
                 if (isFinishing || isDestroyed) return@launch
                 if (com.bililitetv.util.LiveStreamPrefetchCache.containsFresh(targetRoomId, liveQn)) return@launch
                 runCatching {
@@ -541,7 +541,7 @@ if (!cachedHot.isNullOrEmpty()) {
         if (item.cid > 0L && com.bililitetv.util.StreamPrefetchCache.containsFresh(item.bvid, item.cid, qn)) return
         if (item.cid <= 0L && com.bililitetv.util.StreamPrefetchCache.containsFreshForBvid(item.bvid, qn)) return
         focusStreamPrefetchJob = lifecycleScope.launch {
-            delay(450L)
+            delay(260L)
             if (isFinishing || isDestroyed) return@launch
             runCatching {
                 val cid = if (item.cid > 0L) item.cid else biliApi.fetchVideoDetail(item.bvid).cid
