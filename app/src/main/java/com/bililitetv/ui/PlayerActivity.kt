@@ -926,6 +926,12 @@ class PlayerActivity : AppCompatActivity() {
             }
             com.bililitetv.ui.player.PlayerEndAction.ZAP_CHANNEL -> zapChannel(+1)
             com.bililitetv.ui.player.PlayerEndAction.AUTO_RELATED -> {
+                val cachedNext = relatedVideos.firstOrNull()
+                if (cachedNext != null) {
+                    showNotice("自动连播相关推荐：${cachedNext.title}")
+                    switchToVideoInPlace(cachedNext)
+                    return
+                }
                 val endGen = partSessionGen
                 val curBvid = bvid
                 lifecycleScope.launch {
@@ -1743,7 +1749,6 @@ class PlayerActivity : AppCompatActivity() {
 
         val deltaLabel = if (scrubAccumDeltaSec >= 0L) "+${scrubAccumDeltaSec}s" else "${scrubAccumDeltaSec}s"
         showCustomController()
-        updateCustomControllerProgress()
         showSeekPreview(scrubTargetMs, deltaLabel)
         binding.layoutCustomController.removeCallbacks(commitSeekRunnable)
         val commitDelay = com.bililitetv.ui.player.PlayerKeyRouter.scrubCommitDelayMs(scrubKeyHeld)
