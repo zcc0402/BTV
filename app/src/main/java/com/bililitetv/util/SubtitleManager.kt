@@ -21,6 +21,12 @@ class SubtitleManager(private val httpClient: BiliHttpClient) {
 
     private val selectionSeq = AtomicLong(0L)
 
+    private val cacheLock = Any()
+    private val trackCueCache = object : LinkedHashMap<String, List<SubtitleCue>>(MAX_CACHED_TRACKS, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<SubtitleCue>>?): Boolean =
+            size > MAX_CACHED_TRACKS
+    }
+
     var tracks: List<SubtitleTrack> = emptyList()
         private set
 
@@ -52,7 +58,9 @@ class SubtitleManager(private val httpClient: BiliHttpClient) {
             else -> raw
         }
         if (!url.startsWith("https://", ignoreCase = true)) return@withContext false
-        val loaded = try {
+
+        val cached = synchronized(cacheLock) { trackCueCache[url] }
+        val loaded = cached ?: try {
             httpClient.get(url).use { resp ->
                 if (!resp.isSuccessful) return@use emptyList<SubtitleCue>()
                 val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("body")
@@ -74,6 +82,12 @@ class SubtitleManager(private val httpClient: BiliHttpClient) {
             throw ce
         } catch (_: Throwable) {
             emptyList()
+        }
+
+        if (cached == null && loaded.isNotEmpty()) {
+            synchronized(cacheLock) {
+                trackCueCache[url] = loaded
+            }
         }
 
         // Ignore stale responses if user switched tracks or reset while fetching.
@@ -112,6 +126,8 @@ class SubtitleManager(private val httpClient: BiliHttpClient) {
     fun cueAt(posSec: Double): String? = resolveCueAt(cues, posSec, maxCueDurationSec)
 
     companion object {
+        internal const val MAX_CACHED_TRACKS = 8
+
         fun resolveCueAt(list: List<SubtitleCue>, posSec: Double, maxDurationSec: Double = Double.POSITIVE_INFINITY): String? {
             if (list.isEmpty()) return null
             var low = 0
@@ -127,20 +143,28 @@ class SubtitleManager(private val httpClient: BiliHttpClient) {
                 }
             }
             if (candidate < 0) return null
-            val active = ArrayList<String>(2)
+            var firstHit: String? = null
+            var multiHits: ArrayList<String>? = null
             var idx = candidate
             while (idx >= 0) {
                 val cue = list[idx]
                 if (posSec - cue.fromSec > maxDurationSec) break
                 if (posSec <= cue.toSec) {
-                    active.add(cue.content)
+                    if (firstHit == null) {
+                        firstHit = cue.content
+                    } else {
+                        val hits = multiHits ?: ArrayList<String>(3).also {
+                            it.add(firstHit)
+                            multiHits = it
+                        }
+                        hits.add(cue.content)
+                    }
                 }
                 idx--
             }
-            if (active.isEmpty()) return null
-            if (active.size == 1) return active[0]
-            active.reverse()
-            return active.joinToString("\n")
+            val hits = multiHits ?: return firstHit
+            hits.reverse()
+            return hits.joinToString("\n")
         }
     }
 }
