@@ -1,3 +1,7 @@
+## v5.140.0 (189)
+- 直播弹幕热路径降载：`LiveDanmakuClient` 在构造 `JSONObject` 前先做 `isLikelyDanmuCommand` 预检直接跳过非弹幕大 JSON 指令包，包头改用无分配大端字节解析并预估 zlib 解压缓冲；`AuthStorage` 对弹幕与标题屏蔽词列表新增内存缓存，消除高人气直播间逐条弹幕过滤的重复分词分配，并补充单元测试。
+- 首页环境光采样零冗余请求：`AmbientBackdropHelper` 复用首页卡片已预取的 `forCardCover` 封面缓存，新增 64 条封面主题色 `LruCache` 并复用渐变色数组，减少焦点浏览时的重复网络请求与逐帧分配。
+
 ## v5.139.0 (188)
 - 下一集/自动连播流预取共享 `StreamPrefetchCache`：`PlayerActivity.scheduleNextStreamPrefetch` 预取前先查全局缓存去重，解析后同步写入 `StreamPrefetchCache`，消除 `cid==0` 自动连播时的二次详情请求并共享 CDN 预热；下拉推荐货架焦点流预取防抖由 `450ms` 缩短至 `260ms`。
 - 播控时间格式化零 `Formatter` 分配：`PlayerActivity.formatMsFast` 改用 `StringBuilder` 整数拼接并补充边界单测。
