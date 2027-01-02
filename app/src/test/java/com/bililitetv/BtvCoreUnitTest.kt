@@ -1512,4 +1512,13 @@ fun tvChannelFeed_shouldReusePrefetch_checksQnAndTtl() {
         assertEquals("BV1_a-b.c~1", com.bililitetv.network.WbiSigner.encodeUri("BV1_a-b.c~1"))
         assertEquals("hello%20world", com.bililitetv.network.WbiSigner.encodeUri("hello world"))
     }
+
+@Test
+fun mainActivity_shouldRefreshMetaCache_handlesTtlAndEmptyState() {
+assertTrue(com.bililitetv.ui.MainActivity.shouldRefreshMetaCache(false, 1_000L, 2_000L, 300_000L))
+assertTrue(com.bililitetv.ui.MainActivity.shouldRefreshMetaCache(true, 0L, 2_000L, 300_000L))
+assertFalse(com.bililitetv.ui.MainActivity.shouldRefreshMetaCache(true, 1_000L, 60_000L, 300_000L))
+assertTrue(com.bililitetv.ui.MainActivity.shouldRefreshMetaCache(true, 1_000L, 301_000L, 300_000L))
+assertTrue(com.bililitetv.ui.MainActivity.shouldRefreshMetaCache(true, 5_000L, 4_000L, 300_000L))
+}
 }
