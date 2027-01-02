@@ -1,3 +1,7 @@
+## v5.143.0 (192)
+- 随心看换台并行预取与并发去重：`TvChannelFeed.ensureBufferAndPrefetch` 将下一台/下下台流预取与推荐队列补充并行执行，消除推荐接口阻塞下一台预热；新增 `inFlightPrefetches` 防止连续快速换台重复拉流，并为预取缓存绑定目标清晰度 `qn` 及补充单元测试。
+- 搜索发现页适配器减重绘：`SearchActivity` 中 `HotWordAdapter.submit` 列表未变时跳过全量 `notifyDataSetChanged` 防止无谓焦点跳动，预解析排名颜色并将 `HotWordAdapter` / `KeypadAdapter` 点击监听移至 `ViewHolder` 创建期一次绑定。
+
 ## v5.142.0 (191)
 - 弹幕批量过滤与直播防刷屏减分配：`DanmakuFilter.filterAndMerge` 对已排序分段跳过重复 `sortedBy`，5 秒重复合并改用单个 `HashMap` + 原始 `IntArray` 延迟拼接 `×N`；`LiveAntiSpamFilter.normalizeForSpam` 移除每条弹幕的正则替换，改为单遍字符扫描并补充单元测试。
 - 弹幕文本测量与绘制指标缓存：`DanmakuOverlayView` 新增 128 条 `textWidthCache` 减少高频重复弹幕的 `measureText` 调用，并在 `onDraw` 中直接复用缓存的行高、顶边距与描边状态。
