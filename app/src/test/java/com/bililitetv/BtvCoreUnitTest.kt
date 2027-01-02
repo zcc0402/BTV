@@ -19,6 +19,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.async
 
 class BtvCoreUnitTest {
 
@@ -1552,14 +1553,14 @@ assertTrue(com.bililitetv.ui.MainActivity.shouldRefreshMetaCache(true, 5_000L, 4
             val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
             val calls = java.util.concurrent.atomic.AtomicInteger(0)
 
-            val first = kotlinx.coroutines.async {
+            val first = async {
                 com.bililitetv.network.BiliVideoApi.coalesceInFlight(scope, inFlight, "k1") {
                     calls.incrementAndGet()
                     gate.await()
                     "ok"
                 }
             }
-            val second = kotlinx.coroutines.async {
+            val second = async {
                 while (!inFlight.containsKey("k1")) {
                     kotlinx.coroutines.delay(5L)
                 }
