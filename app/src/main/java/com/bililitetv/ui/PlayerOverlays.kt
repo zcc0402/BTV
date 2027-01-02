@@ -16,6 +16,10 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+private val END_TIME_FMT = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
+}
+private val reusableEndDate = Date()
 
 /**
  * Player HUD, custom controller, progress-tracking seek preview, center feedback,
@@ -171,7 +175,8 @@ internal fun PlayerActivity.updatePlayerEndTime() {
     val pos = if (isScrubbing) scrubTargetMs else (exo?.currentPosition ?: 0L).coerceAtLeast(0L)
     val speed = speedSteps.getOrElse(speedIndex) { 1.0f }.coerceAtLeast(0.25f)
     val remRealMs = ((dur - pos).coerceAtLeast(0L) / speed).toLong()
-    val endStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(System.currentTimeMillis() + remRealMs))
+    reusableEndDate.time = System.currentTimeMillis() + remRealMs
+    val endStr = END_TIME_FMT.get()?.format(reusableEndDate).orEmpty()
     binding.tvPlayerEndTime.text = "预计 $endStr 播完"
     binding.tvPlayerEndTime.visibility = View.VISIBLE
 }
