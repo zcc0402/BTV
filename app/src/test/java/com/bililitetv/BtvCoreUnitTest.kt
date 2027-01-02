@@ -1413,4 +1413,15 @@ assertEquals("00:05", com.bililitetv.ui.PlayerActivity.formatMsFast(5_000L))
 assertEquals("01:05", com.bililitetv.ui.PlayerActivity.formatMsFast(65_000L))
 assertEquals("1:01:01", com.bililitetv.ui.PlayerActivity.formatMsFast(3_661_000L))
 }
+
+    @Test
+    fun liveDanmakuClient_preFilterAndHeaderReaders_workCorrectly() {
+        assertTrue(com.bililitetv.network.LiveDanmakuClient.isLikelyDanmuCommand("""{"cmd":"DANMU_MSG","info":[]}"""))
+        assertTrue(com.bililitetv.network.LiveDanmakuClient.isLikelyDanmuCommand("""{"cmd": "DANMU_MSG:4:0:2:2:2:0","info":[]}"""))
+        assertFalse(com.bililitetv.network.LiveDanmakuClient.isLikelyDanmuCommand("""{"cmd":"INTERACT_WORD","data":{}}"""))
+        assertFalse(com.bililitetv.network.LiveDanmakuClient.isLikelyDanmuCommand("""{"cmd":"SEND_GIFT","data":{}}"""))
+        assertEquals(258, com.bililitetv.network.LiveDanmakuClient.readIntBE(byteArrayOf(0x00, 0x00, 0x01, 0x02), 0))
+        assertEquals(16, com.bililitetv.network.LiveDanmakuClient.readShortBE(byteArrayOf(0x00, 0x10, 0x00, 0x02), 0))
+        assertEquals(2, com.bililitetv.network.LiveDanmakuClient.readShortBE(byteArrayOf(0x00, 0x10, 0x00, 0x02), 2))
+    }
 }
